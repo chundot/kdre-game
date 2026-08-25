@@ -1,0 +1,99 @@
+package kd.res;
+
+import haxe.io.Bytes;
+
+/**
+ * SoundBank — 音频系统 (KD/BGM + KD/Sound, 8-bit PCM WAV)。
+ * 惰性加载 + 缓存; 经 hxd.fs.BytesFileSystem 包装为 hxd.res.Sound 播放。
+ * BGM 单通道切换; SE 一次性播放。
+ */
+class SoundBank {
+
+	static var cache = new Map<String, hxd.res.Sound>();
+	static var pending = new Map<String, Bool>();
+
+	public static var bgmChannel:Null<hxd.snd.Channel> = null;
+	public static var currentBgm = "";
+	public static var muted = false;
+	public static var bgmVolume = 1.0;
+	public static var seVolume = 1.0;
+
+	/** SE 播放 (KD/Sound/{name}.wav) */
+	public static function playSe(name:String) {
+		if( muted ) return;
+		ensure("Sound/" + name + ".wav", s -> s.play(false, seVolume, null, null));
+	}
+
+	/** BGM 播放 (KD/BGM/{name}.wav); 同名不重启; 404 时回退 Stage00 */
+	public static function playBgm(name:String, ?loop:Bool = true) {
+		if( name == currentBgm ) return;
+		ensure("BGM/" + name + ".wav", s -> {
+			stopBgm();
+			currentBgm = name;
+			bgmChannel = s.play(loop, bgmVolume, null, null);
+		}, "Stage00");
+	}
+
+	public static function stopBgm() {
+		if( bgmChannel != null ) {
+			bgmChannel.stop();
+			bgmChannel = null;
+		}
+		currentBgm = "";
+	}
+
+	/** 状态切换时直接指定并强制 (同名也重启, 用于重开战斗) */
+	public static function playBgmForce(name:String, ?loop:Bool = true) {
+		if( name == currentBgm ) {
+			stopBgm();
+		}
+		playBgm(name, loop);
+	}
+
+	static function ensure(path:String, cb:hxd.res.Sound->Void, ?fallback:String) {
+		var s = cache.get(path);
+		if( s != null ) {
+			cb(s);
+			return;
+		}
+		if( pending.exists(path) ) return;
+		pending.set(path, true);
+		Kd.load(path, b -> b, bytes -> {
+			if( bytes == null ) {
+				pending.remove(path);
+				if( fallback != null ) {
+					ensure("BGM/" + fallback + ".wav", cb);
+				}
+				return;
+			}
+			var sound = makeSound(path, bytes);
+			cache.set(path, sound);
+			pending.remove(path);
+			cb(sound);
+		});
+	}
+
+	static function makeSound(path:String, bytes:Bytes):hxd.res.Sound {
+		var fs = new OneFileFs(path, bytes);
+		var loader = new hxd.res.Loader(fs);
+		var any = loader.load(path);
+		var s = new hxd.res.Sound(any.entry);
+		// 预解析 (WavData 支持 8-bit UI8)
+		s.getData();
+		return s;
+	}
+}
+
+/** 单文件内存文件系统 (包装一个 wav 为 hxd.res.Sound) */
+private class OneFileFs extends hxd.fs.BytesFileSystem {
+	var path:String;
+	var bytes:Bytes;
+	public function new(path:String, bytes:Bytes) {
+		super();
+		this.path = path;
+		this.bytes = bytes;
+	}
+	override function getBytes(p:String):Bytes {
+		return p == path ? bytes : null;
+	}
+}

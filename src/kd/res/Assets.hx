@@ -1,0 +1,118 @@
+package kd.res;
+
+import kd.parsers.Bmp;
+import kd.parsers.CharData;
+import kd.parsers.CharGraphic;
+import kd.parsers.Palette;
+import kd.parsers.StageData;
+import kd.parsers.TilePat;
+import kd.parsers.Types;
+
+/**
+ * 全局资源注册表 — 一次性加载 (等价 viewer main.ts loadAssets)
+ * 全部数据与 KD/ 目录原始文件一一对应。
+ */
+class Assets {
+
+	// ---- 全局 ----
+	public static var chars:Array<CharacterDef> = [];
+	public static var skinColors:Map<Int, Array<SkinColorEntry>> = new Map();
+	public static var spGraphic1:Array<ActionMapping> = []; // 美铃 Misuzu
+	public static var spGraphic2:Array<ActionMapping> = []; // 双截龙 Double Dragon
+	public static var palettes:Array<ColorPalette> = [];         // [0]=01p .. [12]=13p
+	public static var headBmp:Null<BMPImage> = null;        // Head.bmp
+	public static var faceBmp:Null<BMPImage> = null;        // Face.bmp
+
+	// ---- 角色图库 ----
+	public static var bodyBmps:Array<BMPImage> = [];        // Body01..05
+	public static var baseCg:Array<CharGraphicFrame> = [];  // CharGraphic00.dat
+	public static var baseTp:Array<TilePattern> = [];       // TilePat00.dat
+	public static var specCg:Array<Array<CharGraphicFrame>> = []; // [0]=01..[4]=05
+	public static var specTp:Array<Array<TilePattern>> = [];      // [0]=01..[4]=05
+
+	// ---- Boss 图库 ----
+	public static var misuzuBmp:Null<BMPImage> = null;
+	public static var misuzuCg:Array<CharGraphicFrame> = [];
+	public static var misuzuTp:Array<TilePattern> = [];
+	public static var ddBmp:Null<BMPImage> = null;
+	public static var ddCg:Array<CharGraphicFrame> = [];
+	public static var ddTp:Array<TilePattern> = [];
+
+	// ---- 武器 ----
+	public static var weaponBmp:Null<BMPImage> = null;
+	public static var weaponCg:Array<CharGraphicFrame> = [];
+	public static var weaponTp:Array<TilePattern> = [];
+
+	public static var onLoaded:Void->Void = null;
+
+	static function p2(s:Int):String {
+		return StringTools.lpad(Std.string(s), "0", 2);
+	}
+
+	public static function loadAll() {
+		Kd.loadText("CharData.txt", t -> { chars = CharData.parse(t); log('CharData ${chars.length} 角色'); });
+		Kd.loadText("Graphic/SkinColor.txt", t -> { skinColors = CharData.parseSkinColors(t); log('SkinColor ${Lambda.count(skinColors)} 条目'); });
+		Kd.loadText("Graphic/SpCharGraphic01.txt", t -> { spGraphic1 = CharData.parseSpCharGraphic(t); log('SpCharGraphic01(Misuzu) ${spGraphic1.length} 条'); });
+		Kd.loadText("Graphic/SpCharGraphic02.txt", t -> { spGraphic2 = CharData.parseSpCharGraphic(t); log('SpCharGraphic02(DD) ${spGraphic2.length} 条'); });
+
+		for( i in 0...13 ) {
+			var idx = i;
+			Kd.load('Graphic/${p2(idx + 1)}pPalette.bin', b -> Palette.parse(b), pal -> { palettes[idx] = pal; log('调色板 ${idx + 1}p 加载'); });
+		}
+
+		Kd.load("Graphic/Head.bmp", b -> Bmp.parse(b), bmp -> { headBmp = bmp; log('Head.bmp ${bmp.width}x${bmp.height}'); });
+		Kd.load("Graphic/Face.bmp", b -> Bmp.parse(b), bmp -> { faceBmp = bmp; log('Face.bmp ${bmp.width}x${bmp.height}'); });
+
+		for( i in 0...5 ) {
+			var idx = i;
+			Kd.load('Graphic/Body${p2(idx + 1)}.bmp', b -> Bmp.parse(b), bmp -> { bodyBmps[idx] = bmp; log('Body${p2(idx + 1)}.bmp'); });
+		}
+
+		Kd.load("Data/CharGraphic00.dat", b -> CharGraphic.parse(b), cg -> { baseCg = cg; log('CharGraphic00.dat ${cg.length} 帧'); });
+		Kd.load("Data/TilePat00.dat", b -> TilePat.parse(b), tp -> { baseTp = tp; log('TilePat00.dat ${tp.length} 模式'); });
+
+		for( i in 0...5 ) {
+			var n = i + 1;
+			Kd.load('Data/CharGraphic${p2(n)}.dat', b -> CharGraphic.parse(b), cg -> { specCg[i] = cg; log('CharGraphic${p2(n)}.dat ${cg.length} 帧'); });
+			Kd.load('Data/TilePat${p2(n)}.dat', b -> TilePat.parse(b), tp -> { specTp[i] = tp; log('TilePat${p2(n)}.dat ${tp.length} 模式'); });
+		}
+
+		Kd.load("Graphic/misuzu.bmp", b -> Bmp.parse(b), bmp -> { misuzuBmp = bmp; log('misuzu.bmp'); });
+		Kd.load("Data/misuzu_cg.dat", b -> CharGraphic.parse(b), cg -> { misuzuCg = cg; log('misuzu_cg.dat ${cg.length} 帧'); });
+		Kd.load("Data/misuzu_tp.dat", b -> TilePat.parse(b), tp -> { misuzuTp = tp; log('misuzu_tp.dat ${tp.length} 模式'); });
+
+		Kd.load("Graphic/Double_Dragon.bmp", b -> Bmp.parse(b), bmp -> { ddBmp = bmp; log('Double_Dragon.bmp'); });
+		Kd.load("Data/Double_Dragon_CG.dat", b -> CharGraphic.parse(b), cg -> { ddCg = cg; log('Double_Dragon_CG.dat ${cg.length} 帧'); });
+		Kd.load("Data/Double_Dragon_TP.dat", b -> TilePat.parse(b), tp -> { ddTp = tp; log('Double_Dragon_TP.dat ${tp.length} 模式'); });
+
+		Kd.load("Graphic/Weapon.bmp", b -> Bmp.parse(b), bmp -> { weaponBmp = bmp; log('Weapon.bmp'); });
+		Kd.load("Data/WeaponCG.dat", b -> CharGraphic.parse(b), cg -> { weaponCg = cg; log('WeaponCG.dat ${cg.length} 帧'); });
+		Kd.load("Data/WeaponTP.dat", b -> TilePat.parse(b), tp -> { weaponTp = tp; log('WeaponTP.dat ${tp.length} 模式'); });
+
+		// 全部排入队列后由 Kd 串行执行; 全部完成时轮询检查
+		checkDone();
+	}
+
+	static var logCount = 0;
+	static function log(msg:String) {
+		logCount++;
+		trace('[ASSETS $logCount] $msg');
+	}
+
+	static function checkDone() {
+		// 期望文件数: 4 文本 + 13 调色板 + 2 bmp + 5 body + 5+5 cg + 5+5 tp + 3 misuzu + 3 dd + 3 weapon = 53
+		var done = chars.length > 0 && palettes.length >= 13 && headBmp != null && faceBmp != null
+			&& bodyBmps.length >= 5 && baseCg.length > 0 && baseTp.length > 0
+			&& specCg.length >= 5 && specTp.length >= 5
+			&& misuzuBmp != null && misuzuCg.length > 0 && ddBmp != null && ddCg.length > 0;
+		if( done ) {
+			if( onLoaded != null ) {
+				var cb = onLoaded;
+				onLoaded = null;
+				cb();
+			}
+			return;
+		}
+		haxe.Timer.delay(checkDone, 100);
+	}
+}

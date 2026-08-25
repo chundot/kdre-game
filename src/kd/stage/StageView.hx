@@ -1,0 +1,183 @@
+package kd.stage;
+
+import kd.gfx.Bmp2Tile;
+import kd.gfx.FighterSprite;
+import kd.parsers.Bmp;
+import kd.parsers.StageData;
+import kd.parsers.Types;
+import kd.res.Assets;
+import kd.res.Kd;
+
+/**
+ * StageView — 战斗场景视图。
+ * 背景 BMP (整图滚动) + 机关物件动画 (#INIT/#PUT/#MOVE, 30fps tick,
+ * ScreenY = BaseY + Y + Z) + 角色 FighterSprite 列表 + 脚底阴影。
+ */
+class StageView {
+
+	public var root:h2d.Object;
+	public var stageId:Int;
+	public var stageW:Int = 0;
+	public var stageH:Int = 176;
+	public var scrollX:Float = 0;
+
+	var bgBitmap:h2d.Bitmap;
+	var objRoot:h2d.Object;
+	var objSprites:Array<h2d.Bitmap> = [];
+	var objData:Null<StageObjData>;
+	var objTile:h2d.Tile;
+	var objPatterns:Array<{ srcX:Int, srcY:Int, width:Int, height:Int }> = [];
+	var tick = 0;
+	var map:Null<StageMap>;
+	var shadowTile:h2d.Tile;
+	public var charRoot:h2d.Object;
+
+	/** 角色精灵挂载 (世界坐标空间, 与背景同级滚动) */
+	public function addCharSprite(sp:kd.gfx.FighterSprite) {
+		if( charRoot == null ) {
+			charRoot = new h2d.Object(root);
+		}
+		charRoot.addChild(sp);
+	}
+
+	public function setMap(d:StageMapData) {
+		if( map == null ) map = new StageMap(d, stageW);
+		else map.data = d;
+	}
+
+	public function getMap():Null<StageMapData> {
+		return map == null ? null : map.data;
+	}
+
+	public function mapReady():Bool {
+		return map != null && map.data != null;
+	}
+
+	/** 每格 8px 的地形参考线 (调试) */
+
+	public function new(stageId:Int, scrollX:Float = 0) {
+		this.stageId = stageId;
+		this.scrollX = scrollX;
+		root = new h2d.Object();
+		// 176px 高舞台在 640x480 逻辑画面中垂直居中
+		root.y = 152;
+	}
+
+	public function load(parent:h2d.Object, onDone:Void->Void) {
+		parent.addChild(root);
+		var n = StringTools.lpad(Std.string(stageId), "0", 2);
+
+		var remain = 3;
+		var done = function() {
+			remain--;
+			if( remain <= 0 ) {
+				if( onDone != null ) onDone();
+			}
+		};
+
+		// 背景
+		Kd.load('Stage/Stage$n.bmp', b -> Bmp.parse(b), bmp -> {
+			stageW = bmp.width;
+			stageH = bmp.height;
+			this.map = new StageMap(null, stageW);
+			var tile = Bmp2Tile.get('stage$n', bmp, bmp.palette, -1);
+			bgBitmap = new h2d.Bitmap(tile, root);
+			done();
+		});
+
+		// 地形碰撞
+		Kd.load('Stage/Stage$n.dat', b -> StageData.parseMap(b), d -> {
+			if( map == null ) map = new StageMap(d, stageW);
+			else map.data = d;
+			done();
+		});
+
+		// 物件
+		Kd.loadText('Stage/Stage${n}_Obj.txt', t -> {
+			setupObjs(t == null ? null : StageData.parseObj(t));
+			done();
+		});
+
+		// 影子
+		Kd.load("Graphic/Shadow.bmp", b -> Bmp.parse(b), bmp -> {
+			shadowTile = Bmp2Tile.get("shadow", bmp, bmp.palette, 0);
+		});
+	}
+
+	function setupObjs(o:Null<StageObjData>) {
+		objData = o;
+		if( o == null || o.patterns.length == 0 && o.instances.length == 0 ) return;
+		objRoot = new h2d.Object(root);
+
+		for( pat in o.patterns ) {
+			var count = pat.numPatterns > 0 ? pat.numPatterns : 1;
+			for( p in 0...count ) {
+				objPatterns.push({
+					srcX: pat.srcX + p * pat.width,
+					srcY: pat.srcY,
+					width: pat.width,
+					height: pat.height
+				});
+			}
+		}
+		// Obj 图
+		if( o.bmpPath != null ) {
+			var p = StringTools.replace(o.bmpPath, "\\", "/");
+			Kd.load(p, b -> Bmp.parse(b), bmp -> {
+				objTile = Bmp2Tile.get('obj_$p', bmp, bmp.palette, 0);
+				for( i in 0...o.instances.length ) {
+					var b = new h2d.Bitmap(null, objRoot);
+					b.visible = false;
+					objSprites.push(b);
+				}
+			});
+		}
+	}
+
+	/** 场景 + 物件动画更新 (30fps: 由外部按半频调用) */
+	public function tickObjs() {
+		tick++;
+		if( objRoot == null || objTile == null ) return;
+		var total = objSprites.length;
+		var used = 0;
+		for( i in 0...objData.instances.length ) {
+			if( i >= total ) break;
+			var inst = objData.instances[i];
+			var anim = objData.anims.get(inst.animName);
+			if( anim == null || anim.length == 0 ) continue;
+			var totalDur = 0;
+			for( f in anim ) totalDur += f.durationTicks;
+			if( totalDur <= 0 ) totalDur = 1;
+			var cur = tick % totalDur;
+			var acc = 0;
+			var activePat = anim[0].patIndex;
+			for( f in anim ) {
+				acc += f.durationTicks;
+				if( cur < acc ) { activePat = f.patIndex; break; }
+			}
+			if( activePat < 0 || activePat >= objPatterns.length ) continue;
+			var pat = objPatterns[activePat];
+			var sp = objSprites[i];
+			sp.tile = objTile.sub(pat.srcX, pat.srcY, pat.width, pat.height);
+			sp.x = inst.x - scrollX;
+			sp.y = inst.y + inst.z;
+			sp.visible = true;
+			used++;
+		}
+		for( i in used...total ) objSprites[i].visible = false;
+		objRoot.x = -scrollX;
+	}
+
+	/** 背景滚动 */
+	public function updateScroll() {
+		if( bgBitmap != null ) {
+			bgBitmap.x = -scrollX;
+		}
+		if( objRoot != null ) objRoot.x = -scrollX;
+		if( charRoot != null ) charRoot.x = -scrollX;
+	}
+
+	public function charGfx(f:kd.fighter.Fighter):FighterSprite {
+		return f.sprite;
+	}
+}

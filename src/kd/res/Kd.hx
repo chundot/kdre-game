@@ -1,0 +1,87 @@
+package kd.res;
+
+import haxe.io.Bytes;
+
+/**
+ * 资源加载器：与 viewer 相同的 /KD/ 约定，运行时 XHR 读取仓库 KD/ 原始资源。
+ * - 二进制: XHR arraybuffer → haxe.io.Bytes
+ * - 文本:   TextDecoder('shift-jis') 解码 (浏览器原生)
+ * 串行队列，前一项完成后推下一项。
+ */
+class Kd {
+
+	static var queue : Array<(Void->Void)->Void> = [];
+	static var running = false;
+	public static var root = "/KD/";
+
+	public static function load<T>(path:String, parse:Bytes->T, cb:T->Void) {
+		queue.push((done:Void->Void) -> {
+			fetch(path, bytes -> {
+				var r : T = try parse(bytes) catch(e:Dynamic) {
+					trace('[KD] PARSE FAIL $path : $e');
+					null;
+				}
+				cb(r);
+				done();
+			});
+		});
+		pump();
+	}
+
+	public static function loadText(path:String, cb:String->Void) {
+		queue.push((done:Void->Void) -> {
+			fetch(path, bytes -> {
+				cb(bytes == null ? null : bytesToSjis(bytes));
+				done();
+			});
+		});
+		pump();
+	}
+
+	public static function fetch(path:String, cb:Bytes->Void) {
+		#if js
+		var p : js.lib.Promise<Dynamic> = js.Syntax.code("fetch({0} + {1})", root, path);
+		p.then(function(r:Dynamic) {
+			if( !r.ok ) throw "HTTP " + r.status;
+			return r.arrayBuffer();
+		}).then(function(ab:Dynamic) {
+			cb(haxe.io.Bytes.ofData(ab));
+		}).catchError(function(e:Dynamic) {
+			trace('[KD] FAIL $path : $e');
+			cb(null);
+		});
+		#else
+		cb(null);
+		#end
+	}
+
+	static function pump() {
+		if( running ) return;
+		running = true;
+		run();
+	}
+
+	static function run() {
+		if( queue.length == 0 ) {
+			running = false;
+			return;
+		}
+		var f = queue.shift();
+		f(() -> run());
+	}
+
+	/** Shift-JIS(CP932) → UTF-8 字符串 (浏览器 TextDecoder) */
+	public static function bytesToSjis(b:Bytes):String {
+		if( b == null ) return "";
+		#if js
+		return js.Syntax.code("new TextDecoder('shift-jis').decode({0})", b.getData());
+		#else
+		return b.toString();
+		#end
+	}
+
+	/** UTF-8 → haxe.io.Bytes */
+	public static function utf8(s:String):Bytes {
+		return haxe.io.Bytes.ofString(s);
+	}
+}

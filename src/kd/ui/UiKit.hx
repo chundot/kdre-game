@@ -1,0 +1,69 @@
+package kd.ui;
+
+/**
+ * UiKit — 界面基础件: 系统字体 (FontBuilder, CJK 支持) + 文本/光标辅助。
+ * 字符集为界面用到的全部字符 (56 角色日文名 + 中文界面文案 + ASCII)。
+ */
+class UiKit {
+
+	public static var font:h2d.Font = null;
+
+	/** 界面全部字符 (按需扩充) */
+	public static final UI_CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+		+ "ぁあぃいぅうぇえぉおかがきぎくぐけげこごさざしじすずせぜそぞただちぢっつづてでとど"
+		+ "なにぬねのはばぱひびぴふぶぷへべぺほぼぽまみむめもゃやゅゆょよらりるれろゎわゐゑをん"
+		+ "予選決勝標題菜単模式故事存七面楚歌勝抜対戦選人場景倒計時開始結束勝負続.、・〜〜＋－×※"
+		+ "格闘家拳手功夫柔道虎面人熱血伝説体験版本作行動作受撃防御攻撃投擲把持技必殺回復復活道具"
+		+ "武器音効音楽設定确定取消返回帮助说明键盘手柄玩家P1P2CPU队伍难度简单普通困难超难等级"
+		+ "漢字仮名平仮名片仮名進退攻防技体気力尖角丸strip白熱灼熱爆炎烈風疾風旋風雷電氷結炎上"
+		+ "凄腕挑発挑発挑発挑発冷静沉着豪快勇敢健闘激闘死闘熱闘激突轟音爆音響鳴轟隆隆々轟隆隆々"
+		+ "試合結果判定勝利敗北優勝準優勝五勝三敗二勝一敗無敗全勝称号王者覇者帝王鬼将軍称号覇王"
+		+ "置換復元初期化再実行速度設定音量設定振動設定中止終了再戦続行次へ戻るコマンド入力方法"
+		+ "操作説明コンフィグセレクトスタートエンディングオープニングデモスタッフロールシナリオ"
+		+ "特殊技大技小技連携合体技一発逆転一人勝ち全滅勝利条件敗北条件制限時間無制限ラウンド"
+		+ "少しずつ読むに読む句読点感嘆符疑問符引用符括弧中点丸漢数字金額記号第話章節巻本頁頁面"
+		+ "，「」！？・〜〜－＋×※　　　（）〔〕｛｝＜＞＝／＿｜｜‖〜〜〜〜〜〜〜〜〜～〜"
+		+ "さらば青春の光陰矢の如し一生懸命一所懸命一蓮托生一意専心一心不乱一期一会一石二鳥一念発起"
+		+ "こんにちはこんばんはおはようございますありがとうさようならはじめましてよろしくお願いします"
+		+ "あめあがりのよぞらにきらめくほしひとつくらいつよいひかりいまもかがやいている"
+		+ "さんまさんまさんまさんまやけたいのうみのかなしみよさんまさんまぎんなんこがれ"
+		+ "らくがんらくがんらくがんしろいめしべのこもるうごき"
+		+ "かるたかるたかるたふゆのひのいえにこもるうごき"
+		+ " '.,-:()[]{}|_+-=*#%&!?$@~^\"\\/'　、。！？・：；＜＞「」『』（）＊−＋＝×／％＃＆＠";
+
+	static var builtChars = "";
+
+	public static function ensureFont(?extra:String = "") {
+		if( font != null ) return;
+		var chars = UI_CHARS + extra;
+		font = hxd.res.FontBuilder.getFont("MS Gothic, Yu Gothic, SimHei, sans-serif", 19, {
+			chars: chars,
+			antiAliasing: false
+		});
+	}
+
+	public static function text(s:String, x:Float, y:Float, ?parent:h2d.Object, ?color:Int = 0xFFFFFF, ?size:Int = 19):h2d.Text {
+		ensureFont();
+		var t = new h2d.Text(font, parent);
+		t.text = s;
+		t.x = x;
+		t.y = y;
+		t.textColor = color;
+		t.scaleX = size / 19;
+		t.scaleY = size / 19;
+		t.alpha = 1;
+		// 调试: 确保 glyph 材质不透明
+		return t;
+	}
+
+	/** 简单光标块 (菜单项指示) */
+	public static function cursor(parent:h2d.Object, x:Float, y:Float):h2d.Graphics {
+		var g = new h2d.Graphics(parent);
+		g.beginFill(0xffcc00, 0.9);
+		g.drawRect(0, 0, 14, 4);
+		g.endFill();
+		g.x = x;
+		g.y = y;
+		return g;
+	}
+}

@@ -1,0 +1,8 @@
+# KD (热血格斗传说 PC 体验版) heaps.io 复刻 — JS/WebGL 目标
+-lib heaps
+-lib format
+-cp src
+-main Main
+--js bin/kd.js
+-D resourcesPath=KD
+-dce std
