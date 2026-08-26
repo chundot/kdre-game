@@ -22,6 +22,14 @@ class Game {
 	var stateObj:h2d.Object = null;
 	var stateTick:Void->Void = null;
 
+	// UI 切换黑幕动效 (复刻 KD.exe sub_4532F2 左右开合黑幕)
+	var transPhase:Int = 0; // 0=None, 1=Opening (开帘), 2=Closing (关帘)
+	var transTick:Int = 0;
+	var transNext:Void->Void = null;
+	var curtainRoot:h2d.Object;
+	var curtainLeft:h2d.Bitmap;
+	var curtainRight:h2d.Bitmap;
+
 	// 跨状态数据
 	public var mode:Int = 0;            // 0=对战 1=故事 2=生存 3=胜抜き 4=七面楚歌
 	public var stageId:Int = 1;
@@ -40,11 +48,74 @@ class Game {
 		s2d = app.s2d;
 		root = new h2d.Object();
 		s2d.addChild(root);
+
+		// 黑幕图层位于顶层
+		curtainRoot = new h2d.Object();
+		s2d.addChild(curtainRoot);
+		curtainLeft = new h2d.Bitmap(h2d.Tile.fromColor(0x000000, 1, 240, 1.0), curtainRoot);
+		curtainRight = new h2d.Bitmap(h2d.Tile.fromColor(0x000000, 1, 240, 1.0), curtainRoot);
+		curtainLeft.visible = false;
+		curtainRight.visible = false;
+
 		UiKit.ensureFont();
-		gotoTitle();
+		// 开局直接进入标题并播放开帘动画
+		kd.res.SoundBank.playBgm("Title");
+		var s = new TitleState(this);
+		switchTo(s, () -> s.tick());
+		transPhase = 1;
+		transTick = 0;
 	}
 
+	public function inTransition():Bool return transPhase != 0;
+
 	public function tick(dt:Float) {
+		// 执行黑幕开合动效 (sub_4532F2)
+		if( transPhase != 0 ) {
+			var k = (transTick >= 3 && transTick <= 10) ? Std.int(transTick / 2) + 4 : (2 * transTick);
+			if( transPhase == 2 ) {
+				// 关帘: 左右两端黑条向中心汇聚
+				var w = 20 * k;
+				curtainLeft.visible = true;
+				curtainRight.visible = true;
+				curtainLeft.x = 0;
+				curtainLeft.scaleX = w;
+				curtainRight.x = 320 - w;
+				curtainRight.scaleX = w;
+				transTick++;
+				if( transTick >= 10 ) {
+					// 关帘完成，切换状态并启动开帘
+					if( transNext != null ) {
+						var cb = transNext;
+						transNext = null;
+						cb();
+					}
+					transPhase = 1;
+					transTick = 0;
+				}
+			} else if( transPhase == 1 ) {
+				// 开帘: 中心向两侧退开
+				var leftW = 160 - 20 * k;
+				if( leftW <= 0 ) {
+					curtainLeft.visible = false;
+					curtainRight.visible = false;
+					transPhase = 0;
+				} else {
+					curtainLeft.visible = true;
+					curtainRight.visible = true;
+					curtainLeft.x = 0;
+					curtainLeft.scaleX = leftW;
+					curtainRight.x = 160 + 20 * k;
+					curtainRight.scaleX = leftW;
+					transTick++;
+					if( transTick >= 10 ) {
+						curtainLeft.visible = false;
+						curtainRight.visible = false;
+						transPhase = 0;
+					}
+				}
+			}
+		}
+
 		if( stateTick != null ) stateTick();
 	}
 
@@ -59,51 +130,75 @@ class Game {
 		root.addChild(stateObj);
 	}
 
+	/**
+	 * 带原版左右黑幕动效的状态切换
+	 */
+	public function transitionTo(createNext:Void->Void) {
+		if( transPhase == 2 ) return; // 正在关帘中
+		transPhase = 2;
+		transTick = 0;
+		transNext = createNext;
+	}
+
 	// ---------- 状态转移 ----------
 
 	public function gotoTitle() {
-		kd.res.SoundBank.playBgm("Title");
-		var s = new TitleState(this);
-		switchTo(s, () -> s.tick());
+		transitionTo(() -> {
+			kd.res.SoundBank.playBgm("Title");
+			var s = new TitleState(this);
+			switchTo(s, () -> s.tick());
+		});
 	}
 
 	public function gotoMenu() {
-		kd.res.SoundBank.playBgm("Menu");
-		var s = new MenuState(this);
-		switchTo(s, () -> s.tick());
+		transitionTo(() -> {
+			kd.res.SoundBank.playBgm("Menu");
+			var s = new MenuState(this);
+			switchTo(s, () -> s.tick());
+		});
 	}
 
 	public function gotoCharSelect() {
-		kd.res.SoundBank.playBgm("CharSel");
-		var s = new CharSelectState(this);
-		switchTo(s, () -> s.tick());
+		transitionTo(() -> {
+			kd.res.SoundBank.playBgm("CharSel");
+			var s = new CharSelectState(this);
+			switchTo(s, () -> s.tick());
+		});
 	}
 
 	public function gotoStageSelect() {
-		kd.res.SoundBank.playBgm("Menu");
-		var s = new StageSelectState(this);
-		switchTo(s, () -> s.tick());
+		transitionTo(() -> {
+			kd.res.SoundBank.playBgm("Menu");
+			var s = new StageSelectState(this);
+			switchTo(s, () -> s.tick());
+		});
 	}
 
 	public function gotoBattle() {
-		var n = StringTools.lpad(Std.string(stageId), "0", 2);
-		kd.res.SoundBank.playBgm("Stage" + n);
-		var s = new BattleState(this);
-		switchTo(s, () -> s.tick());
+		transitionTo(() -> {
+			var n = StringTools.lpad(Std.string(stageId), "0", 2);
+			kd.res.SoundBank.playBgm("Stage" + n);
+			var s = new BattleState(this);
+			switchTo(s, () -> s.tick());
+		});
 	}
 
 	public function gotoResult(winTeam:Int) {
-		var s = new ResultState(this, winTeam);
-		switchTo(s, () -> s.tick());
+		transitionTo(() -> {
+			var s = new ResultState(this, winTeam);
+			switchTo(s, () -> s.tick());
+		});
 	}
 
 	public var demoName = "Opening";
 
 	public function gotoDemo(?name:String) {
 		if( name != null ) demoName = name;
-		var p = new DemoPlayer(demoName);
-		p.onDone = () -> gotoTitle();
-		switchTo(p, () -> p.tick());
-		p.loadAndStart();
+		transitionTo(() -> {
+			var p = new DemoPlayer(demoName);
+			p.onDone = () -> gotoTitle();
+			switchTo(p, () -> p.tick());
+			p.loadAndStart();
+		});
 	}
 }

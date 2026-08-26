@@ -73,7 +73,133 @@ class UiKit {
 	 * 素材就绪时按 9-slice 取用 System01.bmp 实际边框, 否则程序化等效绘制。
 	 */
 	public static function windowTiles(parent:h2d.Object, tx:Int, ty:Int, tw:Int, th:Int):h2d.Object {
-		return window(parent, tx * 8, ty * 8, tw * 8, th * 8);
+		return menuWindowTiles(parent, tx, ty, tw, th, true);
+	}
+
+	/**
+	 * 绘制原版菜单背景 (System04.bmp, 复刻 sub_451EB5):
+	 * 1. 行 0..23 (y=0..191): 错位砖块平铺 KUNIO・RIKI 标志 (40x8, 8px 错位)
+	 * 2. 行 24 (y=192..199): 分隔线 (System04 pattern 9)
+	 * 3. 行 25..29 (y=200..239): 纯黑底色 (用于底部 2 行说明)
+	 */
+	public static function menuBackground(parent:h2d.Object):h2d.Object {
+		var root = new h2d.Object(parent);
+		var sys4 = kd.res.Assets.system04;
+		if( sys4 == null ) return root;
+
+		var logo = sys4.sub(0, 0, 40, 8);
+		// 24 行 40x8 图块, 对应 sub_451EB5
+		for( r in 0...24 ) {
+			var startX = 8 * ((r + 1) % 5) - 40;
+			var x = startX;
+			while( x < 320 ) {
+				var b = new h2d.Bitmap(logo, root);
+				b.x = x;
+				b.y = r * 8;
+				x += 40;
+			}
+		}
+		// 行 24 (y=192): 分隔线 (Pattern 9: (32, 24, 8, 8))
+		var div = sys4.sub(32, 24, 8, 8);
+		for( c in 0...40 ) {
+			var b = new h2d.Bitmap(div, root);
+			b.x = c * 8;
+			b.y = 192;
+		}
+		// 行 25..29 (y=200..240): 纯黑底色
+		var black = new h2d.Bitmap(h2d.Tile.fromColor(0x000000, 320, 40, 1.0), root);
+		black.x = 0;
+		black.y = 200;
+
+		return root;
+	}
+
+	/**
+	 * 绘制原版对话框窗口 (System04.bmp, 复刻 sub_452045):
+	 * - 9-Slice 窗框 + 纯黑内部填充 (Pattern 0..8)
+	 * - 1 格黑影 (右侧与下方, 使用 System04 Row 1 的 5 组 8x8 阴影切片)
+	 */
+	public static function menuWindowTiles(parent:h2d.Object, tx:Int, ty:Int, tw:Int, th:Int, hasShadow:Bool = true):h2d.Object {
+		var root = new h2d.Object(parent);
+		var sys4 = kd.res.Assets.system04;
+		if( sys4 == null ) {
+			return window(parent, tx * 8, ty * 8, tw * 8, th * 8);
+		}
+
+		// 10 组 8x8 图块 (sub_49DA45 Pos 1823261)
+		var pat0_black = sys4.sub(0, 16, 8, 8);
+		var pat1_tl = sys4.sub(8, 16, 8, 8);
+		var pat2_t = sys4.sub(16, 16, 8, 8);
+		var pat3_tr = sys4.sub(24, 16, 8, 8);
+		var pat4_l = sys4.sub(32, 16, 8, 8);
+		var pat5_r = sys4.sub(0, 24, 8, 8);
+		var pat6_bl = sys4.sub(8, 24, 8, 8);
+		var pat7_b = sys4.sub(16, 24, 8, 8);
+		var pat8_br = sys4.sub(24, 24, 8, 8);
+
+		// 阴影 5 组切片 (y=8..15)
+		var shadows = [
+			for( k in 0...5 ) sys4.sub(k * 8, 8, 8, 8)
+		];
+
+		inline function getBgSlice(c:Int, r:Int):Int {
+			var rowStart = 8 * ((r + 1) % 5) - 40;
+			var offset = Std.int((c * 8 - rowStart) / 8) % 5;
+			if( offset < 0 ) offset += 5;
+			return offset;
+		}
+
+		// 阴影 (右侧与下方, 先于窗口绘制或平级绘制)
+		if( hasShadow ) {
+			// 右侧阴影 (从 ty+1 到 ty+th)
+			var sc = tx + tw;
+			if( sc < 40 ) {
+				for( m in 0...th ) {
+					var sr = ty + m + 1;
+					if( sr < 24 ) {
+						var sIdx = getBgSlice(sc, sr);
+						var bm = new h2d.Bitmap(shadows[sIdx], root);
+						bm.x = sc * 8;
+						bm.y = sr * 8;
+					}
+				}
+			}
+			// 下方阴影 (从 tx+1 到 tx+tw)
+			var sr = ty + th;
+			if( sr < 24 ) {
+				for( k in 0...tw ) {
+					var sc = tx + k + 1;
+					if( sc < 40 ) {
+						var sIdx = getBgSlice(sc, sr);
+						var bm = new h2d.Bitmap(shadows[sIdx], root);
+						bm.x = sc * 8;
+						bm.y = sr * 8;
+					}
+				}
+			}
+		}
+
+		// 窗口主体
+		for( i in 0...th ) {
+			for( j in 0...tw ) {
+				var t:h2d.Tile;
+				if( i == 0 && j == 0 ) t = pat1_tl;
+				else if( i == 0 && j == tw - 1 ) t = pat3_tr;
+				else if( i == th - 1 && j == 0 ) t = pat6_bl;
+				else if( i == th - 1 && j == tw - 1 ) t = pat8_br;
+				else if( i == 0 ) t = pat2_t;
+				else if( i == th - 1 ) t = pat7_b;
+				else if( j == 0 ) t = pat4_l;
+				else if( j == tw - 1 ) t = pat5_r;
+				else t = pat0_black;
+
+				var bm = new h2d.Bitmap(t, root);
+				bm.x = (tx + j) * 8;
+				bm.y = (ty + i) * 8;
+			}
+		}
+
+		return root;
 	}
 
 	public static function window(parent:h2d.Object, x:Float, y:Float, w:Float, h:Float):h2d.Object {
@@ -96,6 +222,13 @@ class UiKit {
 				b.scaleX = sx <= 0 ? 0.0001 : sx;
 				b.scaleY = sy <= 0 ? 0.0001 : sy;
 			}
+			// 内部黑底 (修正参数顺序: color, w, h, alpha)
+			var bg = new h2d.Bitmap(h2d.Tile.fromColor(0x000000, 1, 1, 1.0), root);
+			bg.x = B;
+			bg.y = B;
+			bg.scaleX = w - B * 2;
+			bg.scaleY = h - B * 2;
+
 			put(tl, 0, 0, 1, 1);
 			put(tr, w - B, 0, 1, 1);
 			put(bl, 0, h - B, 1, 1);
@@ -104,12 +237,6 @@ class UiKit {
 			put(bot, B, h - 1, w - B * 2, 1);
 			put(left, 0, B, 1, h - B * 2);
 			put(right, w - 1, B, 1, h - B * 2);
-			// 内部黑底
-			var bg = new h2d.Bitmap(h2d.Tile.fromColor(1, 1, 0xff000000), root);
-			bg.x = B;
-			bg.y = B;
-			bg.scaleX = w - B * 2;
-			bg.scaleY = h - B * 2;
 		} else {
 			var g = new h2d.Graphics(root);
 			g.beginFill(0x000000, 1);

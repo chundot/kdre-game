@@ -47,30 +47,23 @@ class MenuState extends h2d.Object {
 	function build() {
 		if( itemRoot != null ) return;
 		sys4Tile = kd.res.Assets.system04;
-		// 背景: System04 KUNIO・RIKI 标志块 (0,0,40,16 两行交替) 平铺,
-		// 底部 32px 留黑为说明区 (原版菜单背景, C 代码以 (0,0,40,8) 载入 System04)
-		var sys4 = kd.res.Assets.system04;
-		if( sys4 != null ) {
-			var logo = sys4.sub(0, 0, 40, 16);
-			var bg = new h2d.Object(this);
-			for( ry in 0...13 )
-				for( cx in 0...8 ) {
-					var b = new h2d.Bitmap(logo, bg);
-					b.x = cx * 40;
-					b.y = ry * 16;
-				}
-		}
-		// 窗口 1: 标题 (图块 14,2 / 11x4)
-		UiKit.windowTiles(this, 14, 2, 11, 4);
+
+		// 1. 原版菜单背景 (System04.bmp: 错位平铺 + 分隔线 + 底部黑底)
+		UiKit.menuBackground(this);
+
+		// 2. 窗口 1: 标题 (图块 14,2 / 11x4, 纯黑内部 + 阴影)
+		UiKit.menuWindowTiles(this, 14, 2, 11, 4, true);
 		KFont.drawText(this, 112 + 44, 16 + 12, "モードセレクト", 4);
-		// 窗口 2: 项目列表 (图块 13,8 / 13x12)
-		UiKit.windowTiles(this, 13, 8, 13, 12);
+
+		// 3. 窗口 2: 项目列表 (图块 13,8 / 13x12, 纯黑内部 + 阴影)
+		UiKit.menuWindowTiles(this, 13, 8, 13, 12, true);
 		itemRoot = new h2d.Object(this);
 		for( i in 0...ITEMS.length )
-			KFont.drawText(itemRoot, 112, 72 + i * 16, ITEMS[i]);
-		// 光标: 字体表 -> 箭头字形 (与原版 ▶ 一致), 闪烁
+			KFont.drawText(itemRoot, 128, 72 + i * 16, ITEMS[i]);
+
+		// 4. 光标: 字体表 -> 箭头字形 (与原版 ▶ 一致), 闪烁
 		cursorIcon = new h2d.Bitmap(KFont.sheet.sub(8 * (184 % 16), 8 * Std.int(184 / 16), 8, 8), this);
-		cursorIcon.x = 100;
+		cursorIcon.x = 112;
 		cursorIcon.y = 72;
 		updateDesc();
 	}
@@ -97,7 +90,7 @@ class MenuState extends h2d.Object {
 
 	public function tick() {
 		tickCount++;
-		if( KFont.sheet == null || itemRoot == null ) return;
+		if( KFont.sheet == null || itemRoot == null || game.inTransition() ) return;
 		if( inConfig ) {
 			if( hxd.Key.isPressed(hxd.Key.K) || hxd.Key.isPressed(hxd.Key.ESCAPE)
 				|| hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.ENTER) ) {

@@ -25,6 +25,7 @@ class TitleState extends h2d.Object {
 	}
 
 	public function tick() {
+		if( game.inTransition() ) return;
 		// 原版: P1 拳/踢/防御 (按钮 0/1/2); 复刻版映射 J/K/L + Enter/Space
 		if( hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.K) || hxd.Key.isPressed(hxd.Key.L)
 			|| hxd.Key.isPressed(hxd.Key.ENTER) || hxd.Key.isPressed(hxd.Key.SPACE) ) {

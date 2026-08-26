@@ -40,8 +40,12 @@ class StageSelectState extends h2d.Object {
 	function build() {
 		if( built ) return;
 		built = true;
+
+		// 菜单背景 (System04.bmp)
+		UiKit.menuBackground(this);
+
 		// 标题窗口 "ステージ　セレクト" (exe 0x4B1550)
-		UiKit.windowTiles(this, 8, 1, 24, 3);
+		UiKit.menuWindowTiles(this, 8, 1, 24, 3, true);
 		KFont.drawText(this, 160, 10, "ステージ　セレクト", 4);
 
 		for( i in 0...13 ) {
@@ -95,7 +99,7 @@ class StageSelectState extends h2d.Object {
 	}
 
 	public function tick() {
-		if( !built ) return;
+		if( !built || game.inTransition() ) return;
 		if( hxd.Key.isPressed(hxd.Key.LEFT) || hxd.Key.isPressed(hxd.Key.A) ) {
 			stageIdx = (stageIdx + 12) % 13;
 			updateLabels();

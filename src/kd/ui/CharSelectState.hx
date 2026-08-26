@@ -39,7 +39,11 @@ class CharSelectState extends h2d.Object {
 	function build() {
 		if( built ) return;
 		built = true;
-		UiKit.windowTiles(this, 8, 1, 24, 3);
+
+		// 菜单背景 (System04.bmp)
+		UiKit.menuBackground(this);
+
+		UiKit.menuWindowTiles(this, 8, 1, 24, 3, true);
 		KFont.drawText(this, 160, 10, "キャラクターセレクト", 4);
 
 		// 头像格 (Face.bmp 切片)
@@ -107,7 +111,7 @@ class CharSelectState extends h2d.Object {
 	}
 
 	public function tick() {
-		if( !built ) return;
+		if( !built || game.inTransition() ) return;
 		tickCount++;
 		var changed = false;
 		if( hxd.Key.isPressed(hxd.Key.LEFT) || hxd.Key.isPressed(hxd.Key.A) ) {
