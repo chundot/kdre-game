@@ -158,11 +158,25 @@ class KFont {
 		return out;
 	}
 
+	public static function drawRight(parent:h2d.Object, rightX:Float, y:Float, text:String,
+			?shadow:Bool = false, ?color:Null<Int> = null):h2d.Object {
+		return drawText(parent, rightX, y, text, 8, shadow, color);
+	}
+
 	static function emitLine(parent:h2d.Object, x:Float, y:Float, text:String, align:Int, alpha:Float, color:Null<Int>) {
 		if( sheet == null ) return;
-		// 原版: v20 = x - 8; 每字 v20 += 8 → 首字在 x。对齐按字节数折算 (全角 8px/2字节)
 		var startX = x;
-		if( align & 2 != 0 ) startX -= 2 * text.length;      // 半居中 (4px/字)
+		if( align == 8 ) {
+			// 右对齐: text 尾端对齐 x
+			var count = 0;
+			var k = 0;
+			while( k < text.length ) {
+				var pair = k + 2 <= text.length ? text.substr(k, 2) : null;
+				if( pair != null && two.exists(pair) ) { count++; k += 2; }
+				else { count++; k++; }
+			}
+			startX = x - count * 8;
+		} else if( align & 2 != 0 ) startX -= 2 * text.length;      // 半居中 (4px/字)
 		else if( align & 4 != 0 ) startX -= 4 * text.length; // 居中 (8px/字)
 		var cx = startX;
 		var cy = y;

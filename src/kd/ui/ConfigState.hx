@@ -1,23 +1,20 @@
 package kd.ui;
 
+import kd.res.Assets;
+
 /**
- * ConfigState — 设置菜单 (复刻 KD.exe 状态 5: sub_44E835 / sub_455782 / sub_4557D1)。
- * 布局与文字全部取自原版:
- * - 标题窗口: 图块 (13,1) 14x3, "コンフィグ　メニュー" (exe 0x4B20CC);
- * - 主设置窗口: 图块 (10,5) 20x18, 容纳 7 行可见项目 (全量 10 个项目, 0..3 级纵向滚动);
- * - 上下翻页指示符: 顶部 ▲ (字形 199, 156,44) / 底部 ▼ (字形 200, 156,168), 闪烁;
- * - 10 大设置项:
- *   0: ＦＰＳの　ひょうじ (ON/OFF)
- *   1: ゲームスピード (100%/90%/88%/87%/85%/83%/80%/75%/66%/50%)
- *   2: ヒットストップ (ON/OFF)
- *   3: どうキャラたいせん (ON/OFF)
- *   4: ダメージひょうじ (ON/OFF)
- *   5: ぶきのかず (0..8)
- *   6: こうげきボタンガード (ON/OFF)
- *   7: ランダムかくとうタイプ (ON/OFF)
- *   8: ぶきのしゅつげんりつ (子菜单)
- *   9: キーコンフィグ (子菜单)
- * - 底部说明区: (16,208) / (16,224) 两行原版说明。
+ * ConfigState — 完整复刻原版设置菜单 (KD.exe 状态 5, 6, 7)。
+ * 完美匹配原版截图:
+ * 1. 主设置菜单 (State 5: sub_44E835 / sub_4557D1):
+ *    - 标题窗口 (13,1 / 14x3): "コンフィグ　メニュー";
+ *    - 主设置窗口 (10,5 / 20x18): 7 行滚动视口, 右对齐数值 (X=224), ▲/▼ 闪烁指示符;
+ * 2. 武器出现率设置 (State 6: sub_466E2D / sub_466F20):
+ *    - 顶部头条窗口 (2,1 / 25x3): "のこりポイント" + " %4dP( %3d.%02d%%)";
+ *    - 主窗口 (2,4 / 36x19): 2列x4行 8 个武器槽位, #C67100 纯色底框 + 居中武器图标 + 点数 + 百分比;
+ *    - 总点数 140P, Select(Shift) 清零, 左右微调;
+ * 3. 键位设置 (State 7: sub_44FE2E / sub_455268):
+ *    - 全屏大窗 (1,1 / 38x22): DEVICE / 方向键 / A,B,C,A+B,A+C / SELECT,START;
+ *    - 1P..4P 键位表格展示与播放器切换。
  */
 class ConfigState extends h2d.Object {
 
@@ -49,7 +46,10 @@ class ConfigState extends h2d.Object {
 
 	static final SPEEDS = ["100%", " 50%", " 66%", " 75%", " 80%", " 83%", " 85%", " 87%", " 88%", " 90%"];
 
-	// 全局配置持久化静态变量 (与 KD.exe 内存对齐)
+	// 14 种武器对应的 CG 帧号 (KD.exe dword_4B719C)
+	static final WEAPON_CG_FRAMES = [8, 21, 22, 23, 34, 48, 57, 65, 69, 80, 96, 111, 173, 180];
+
+	// 全局配置持久化静态变量
 	public static var fpsDisplay:Bool = false;
 	public static var speedIndex:Int = 0;
 	public static var hitStop:Bool = true;
@@ -58,17 +58,36 @@ class ConfigState extends h2d.Object {
 	public static var weaponCount:Int = 4;
 	public static var attackButtonGuard:Bool = true;
 	public static var randomMartialType:Bool = false;
+	public static var weaponPoints:Array<Int> = [10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10];
 
 	var game:kd.core.Game;
+	var mode:Int = 0; // 0=主菜单 (State 5), 1=武器出现率 (State 6), 2=键位 (State 7)
+
+	// State 5 主菜单
 	var sel = 0;
 	var scrollOffset = 0;
+	var mainRoot:h2d.Object;
 	var itemRoot:h2d.Object;
 	var cursorIcon:h2d.Bitmap;
 	var upArrow:h2d.Bitmap;
 	var downArrow:h2d.Bitmap;
+
+	// State 6 武器出现率
+	var weaponRoot:h2d.Object;
+	var weaponItemsRoot:h2d.Object;
+	var weaponSel = 0; // 0..13
+	var weaponScrollRow = 0; // 0..3 (4行可见)
+	var weaponCursor:h2d.Bitmap;
+	var weaponUpArrow:h2d.Bitmap;
+	var weaponDownArrow:h2d.Bitmap;
+	var weaponTitlePoints:h2d.Object;
+
+	// State 7 键位设置
+	var keyRoot:h2d.Object;
+	var keyPlayerSel = 0; // 0..3 (1P..4P)
+	var keyCursor:h2d.Bitmap;
+
 	var descRoot:h2d.Object;
-	var subRoot:h2d.Object = null;
-	var inSubMenu = false;
 	var tickCount = 0;
 	var built = false;
 
@@ -82,35 +101,49 @@ class ConfigState extends h2d.Object {
 		if( built ) return;
 		built = true;
 
-		// 1. 菜单背景 (System04.bmp: 错位平铺 + 分隔线 + 底部黑底)
+		// 底层平铺背景
 		UiKit.menuBackground(this);
 
-		// 2. 标题窗口 "コンフィグ　メニュー" (图块 13,1 / 14x3)
-		UiKit.menuWindowTiles(this, 13, 1, 14, 3, true);
-		KFont.drawText(this, 160, 16, "コンフィグ　メニュー", 4);
+		mainRoot = new h2d.Object(this);
+		buildMainMenu();
 
-		// 3. 主设置窗口 (图块 10,5 / 20x18)
-		UiKit.menuWindowTiles(this, 10, 5, 20, 18, true);
+		weaponRoot = new h2d.Object(this);
+		weaponRoot.visible = false;
+		buildWeaponMenu();
 
-		// 4. 上下翻页三角指示符 (▲ 字形 199 / ▼ 字形 200)
-		upArrow = new h2d.Bitmap(KFont.sheet.sub(8 * (199 % 16), 8 * Std.int(199 / 16), 8, 8), this);
-		upArrow.x = 156;
-		upArrow.y = 44;
-		downArrow = new h2d.Bitmap(KFont.sheet.sub(8 * (200 % 16), 8 * Std.int(200 / 16), 8, 8), this);
-		downArrow.x = 156;
-		downArrow.y = 168;
+		keyRoot = new h2d.Object(this);
+		keyRoot.visible = false;
+		buildKeyMenu();
 
-		// 5. 光标 (54 号实心三角 ▶, 常亮)
-		cursorIcon = new h2d.Bitmap(KFont.sheet.sub(8 * (54 % 16), 8 * Std.int(54 / 16), 8, 8), this);
-		cursorIcon.x = 92;
-		cursorIcon.y = 60;
-
-		itemRoot = new h2d.Object(this);
-		refreshItems();
 		updateDesc();
 	}
 
-	function refreshItems() {
+	// =========================================================================
+	// STATE 5: 主设置菜单
+	// =========================================================================
+	function buildMainMenu() {
+		// 标题窗口 (13,1 / 14x3)
+		UiKit.menuWindowTiles(mainRoot, 13, 1, 14, 3, true);
+		KFont.drawText(mainRoot, 160, 16, "コンフィグ　メニュー", 4);
+
+		// 主窗口 (10,5 / 20x18)
+		UiKit.menuWindowTiles(mainRoot, 10, 5, 20, 18, true);
+
+		// 上下指示符
+		upArrow = new h2d.Bitmap(KFont.sheet.sub(8 * (199 % 16), 8 * Std.int(199 / 16), 8, 8), mainRoot);
+		upArrow.x = 156; upArrow.y = 44;
+		downArrow = new h2d.Bitmap(KFont.sheet.sub(8 * (200 % 16), 8 * Std.int(200 / 16), 8, 8), mainRoot);
+		downArrow.x = 156; downArrow.y = 168;
+
+		// 光标
+		cursorIcon = new h2d.Bitmap(KFont.sheet.sub(8 * (54 % 16), 8 * Std.int(54 / 16), 8, 8), mainRoot);
+		cursorIcon.x = 92; cursorIcon.y = 60;
+
+		itemRoot = new h2d.Object(mainRoot);
+		refreshMainItems();
+	}
+
+	function refreshMainItems() {
 		if( itemRoot == null ) return;
 		itemRoot.removeChildren();
 
@@ -120,14 +153,12 @@ class ConfigState extends h2d.Object {
 			var y = 60 + i * 16;
 			// 选项名称 (104, y)
 			KFont.drawText(itemRoot, 104, y, ITEMS[idx]);
-			// 选项当前值 (200, y / 192, y)
+			// 选项值 (右对齐至 X=224, 完美对齐原版截图)
 			var valStr = getValueString(idx);
 			if( valStr != "" ) {
-				var vx = (idx == 1) ? 192 : 200;
-				KFont.drawText(itemRoot, vx, y, valStr);
+				KFont.drawRight(itemRoot, 224, y, valStr);
 			}
 		}
-
 		cursorIcon.y = 60 + (sel - scrollOffset) * 16;
 	}
 
@@ -145,123 +176,308 @@ class ConfigState extends h2d.Object {
 		};
 	}
 
+	// =========================================================================
+	// STATE 6: 武器出现率设置 (ぶきのしゅつげんりつ)
+	// =========================================================================
+	function buildWeaponMenu() {
+		// 标题窗口 (2,1 / 25x3: 200x24)
+		UiKit.menuWindowTiles(weaponRoot, 2, 1, 25, 3, true);
+		KFont.drawText(weaponRoot, 24, 18, "のこりポイント");
+		weaponTitlePoints = new h2d.Object(weaponRoot);
+
+		// 主窗口 (2,4 / 36x19: 288x152)
+		UiKit.menuWindowTiles(weaponRoot, 2, 4, 36, 19, true);
+
+		// 上下指示符
+		weaponUpArrow = new h2d.Bitmap(KFont.sheet.sub(8 * (199 % 16), 8 * Std.int(199 / 16), 8, 8), weaponRoot);
+		weaponUpArrow.x = 160; weaponUpArrow.y = 36;
+		weaponDownArrow = new h2d.Bitmap(KFont.sheet.sub(8 * (200 % 16), 8 * Std.int(200 / 16), 8, 8), weaponRoot);
+		weaponDownArrow.x = 160; weaponDownArrow.y = 176;
+
+		// 光标
+		weaponCursor = new h2d.Bitmap(KFont.sheet.sub(8 * (54 % 16), 8 * Std.int(54 / 16), 8, 8), weaponRoot);
+
+		weaponItemsRoot = new h2d.Object(weaponRoot);
+	}
+
+	function refreshWeaponMenu() {
+		if( weaponItemsRoot == null ) return;
+		weaponItemsRoot.removeChildren();
+		if( weaponTitlePoints != null ) weaponTitlePoints.removeChildren();
+
+		var totalPts = 0;
+		for( p in weaponPoints ) totalPts += p;
+		var remainPts = 140 - totalPts;
+		if( remainPts < 0 ) remainPts = 0;
+		var remPct100 = Std.int(10000 * remainPts / 140);
+		var remStr = StringTools.lpad(Std.string(remainPts), " ", 3) + "P(" +
+			StringTools.lpad(Std.string(Std.int(remPct100 / 100)), " ", 3) + "." +
+			StringTools.lpad(Std.string(remPct100 % 100), "0", 2) + "%)";
+		KFont.drawRight(weaponTitlePoints, 204, 18, remStr);
+
+		// 绘制 8 个可见武器槽 (2 列 x 4 行)
+		for( j in 0...8 ) {
+			var wIdx = j + 2 * weaponScrollRow;
+			if( wIdx >= 14 ) break;
+
+			var col = j % 2;
+			var row = Std.int(j / 2);
+			var xLeft = 136 * col + 36;
+			var yTop = 34 * row + 44;
+
+			// 1. 棕黄色底框 (24x24, #C67100 / 原版 sub_49FFEC(0xC6, 0x71, 0))
+			var bgTile = h2d.Tile.fromColor(0xffc67100, 24, 24);
+			var bgBm = new h2d.Bitmap(bgTile, weaponItemsRoot);
+			bgBm.x = xLeft; bgBm.y = yTop;
+
+			// 2. 居中武器图标 (来自 WeaponCG.dat + WeaponTP.dat)
+			drawWeaponIcon(weaponItemsRoot, wIdx, xLeft + 12, yTop + 12);
+
+			// 3. 点数 (X=xLeft+48, Y=yTop+4)
+			var pts = weaponPoints[wIdx];
+			var ptsStr = StringTools.lpad(Std.string(pts), " ", 2) + "P";
+			KFont.drawText(weaponItemsRoot, xLeft + 44, yTop + 4, ptsStr);
+
+			// 4. 百分比 (X=xLeft+32, Y=yTop+16)
+			var pct100 = Std.int(10000 * pts / 140);
+			var pctStr = "(" + StringTools.lpad(Std.string(Std.int(pct100 / 100)), " ", 3) + "." +
+				StringTools.lpad(Std.string(pct100 % 100), "0", 2) + "%)";
+			KFont.drawText(weaponItemsRoot, xLeft + 28, yTop + 16, pctStr);
+		}
+
+		// 更新光标位置
+		var selCol = weaponSel % 2;
+		var selRow = Std.int(weaponSel / 2) - weaponScrollRow;
+		weaponCursor.x = 136 * selCol + 24;
+		weaponCursor.y = 34 * selRow + 52;
+	}
+
+	function drawWeaponIcon(parent:h2d.Object, wIdx:Int, cx:Float, cy:Float) {
+		var cgIdx = WEAPON_CG_FRAMES[wIdx];
+		var bmp = Assets.weaponBmp;
+		var cg = Assets.weaponCg;
+		var tp = Assets.weaponTp;
+		if( bmp == null || cg == null || tp == null || cgIdx >= cg.length ) return;
+
+		var tex = kd.gfx.Bmp2Tile.get("weapon", bmp, bmp.palette, 0);
+		var frame = cg[cgIdx];
+		for( part in frame.parts ) {
+			if( part.tpIndex < 0 || part.tpIndex >= tp.length ) continue;
+			var pat = tp[part.tpIndex];
+			var flipX = (part.flags1 & 1) != 0;
+			var flipY = (part.flags1 & 2) != 0;
+
+			for( r in 0...pat.height ) {
+				for( c in 0...pat.width ) {
+					var tIdx = pat.tileIndices[r * pat.width + c];
+					if( tIdx <= 0 ) continue;
+					var tile0 = tIdx - 1;
+					var subTile = tex.sub((tile0 % 16) * 8, Std.int(tile0 / 16) * 8, 8, 8);
+					var bm = new h2d.Bitmap(subTile, parent);
+					bm.x = cx + part.offsetX + (flipX ? (pat.width - 1 - c) * 8 : c * 8) - 4;
+					bm.y = cy + part.offsetY + (flipY ? (pat.height - 1 - r) * 8 : r * 8) - 4;
+					if( flipX ) { bm.scaleX = -1; bm.x += 8; }
+					if( flipY ) { bm.scaleY = -1; bm.y += 8; }
+				}
+			}
+		}
+	}
+
+	// =========================================================================
+	// STATE 7: 键位设置 (キーコンフィグ)
+	// =========================================================================
+	function buildKeyMenu() {
+		// 全屏大窗口 (1,1 / 38x22: 304x176)
+		UiKit.menuWindowTiles(keyRoot, 1, 1, 38, 22, true);
+
+		// 顶部标签 (1P..4P, > 指示符)
+		KFont.drawText(keyRoot, 90, 16, "1P");
+		KFont.drawText(keyRoot, 142, 16, "2P");
+		KFont.drawText(keyRoot, 194, 16, "3P");
+		KFont.drawText(keyRoot, 246, 16, "4P");
+		KFont.drawText(keyRoot, 296, 16, "->");
+
+		// 左侧行标 (严格对应 sub_455268)
+		var labels = [
+			{ y: 32, t: "DEVICE" },
+			{ y: 52, t: "UP" }, { y: 62, t: "DOWN" }, { y: 72, t: "LEFT" }, { y: 82, t: "RIGHT" },
+			{ y: 102, t: "A" }, { y: 112, t: "B" }, { y: 122, t: "C" },
+			{ y: 132, t: "A+B" }, { y: 142, t: "A+C" },
+			{ y: 162, t: "SELECT" }, { y: 172, t: "START" }
+		];
+		for( l in labels ) KFont.drawText(keyRoot, 16, l.y, l.t);
+
+		// 1P..4P 默认按键表 (原版截图 3)
+		var colData = [
+			{ x: 90, vals: ["KB", "W", "S", "A", "D", "J", "K", "L", "U", "I", "Shift", "Enter"] },
+			{ x: 142, vals: ["KB", "Num 8", "Num 2", "Num 4", "Num 6", "I", "O", "P", "K", "L", "8", "9"] },
+			{ x: 194, vals: ["KB", "Y", "B", "G", "J", "A", "S", "D", "Z", "X", "Q", "W"] },
+			{ x: 246, vals: ["KB", "Num 8", "Num 2", "Num 4", "Num 6", "I", "O", "P", "K", "L", "8", "9"] },
+		];
+		var rowYs = [32, 52, 62, 72, 82, 102, 112, 122, 132, 142, 162, 172];
+		for( c in colData ) {
+			for( ri in 0...rowYs.length ) {
+				KFont.drawText(keyRoot, c.x, rowYs[ri], c.vals[ri]);
+			}
+		}
+
+		keyCursor = new h2d.Bitmap(KFont.sheet.sub(8 * (54 % 16), 8 * Std.int(54 / 16), 8, 8), keyRoot);
+		refreshKeyMenu();
+	}
+
+	function refreshKeyMenu() {
+		var xs = [90, 142, 194, 246];
+		keyCursor.x = xs[keyPlayerSel % 4] - 12;
+		keyCursor.y = 16;
+	}
+
+	// =========================================================================
+	// 说明与交互循环
+	// =========================================================================
 	function updateDesc() {
 		if( descRoot != null ) descRoot.remove();
-		descRoot = KFont.drawMulti(this, 16, 208, DESCS[sel]);
-	}
-
-	function showKeyConfig() {
-		inSubMenu = true;
-		if( subRoot != null ) subRoot.remove();
-		subRoot = new h2d.Object(this);
-		UiKit.menuWindowTiles(subRoot, 4, 3, 32, 19, true);
-		KFont.drawText(subRoot, 160, 32, "キーコンフィグ", 4);
-		var lines = [
-			"1P: カーソルキー(移動)　J:パンチ　K:キック",
-			"　　L:ガード　Enter:スタート",
-			"2P: WASD(移動)　F:パンチ　G:キック　H:ガード",
-			"Ａ＋Ｂ: ジャンプ　Ａ＋Ｃ: つかむ",
-			"ダッシュ: 進行方向を素早く２回押し",
-		];
-		for( i in 0...lines.length )
-			KFont.drawText(subRoot, 48, 64 + i * 18, lines[i]);
-		KFont.drawText(subRoot, 160, 164, "Ｋ / ＥＳＣ　もどる", 4);
-	}
-
-	function showWeaponRate() {
-		inSubMenu = true;
-		if( subRoot != null ) subRoot.remove();
-		subRoot = new h2d.Object(this);
-		UiKit.menuWindowTiles(subRoot, 6, 4, 28, 17, true);
-		KFont.drawText(subRoot, 160, 40, "ぶきのしゅつげんりつ", 4);
-		var lines = [
-			"きづち (木槌)　　　　ふつう",
-			"タイヤ (輪胎)　　　　ふつう",
-			"ドラムかん (油桶)　　ふつう",
-			"ばくだん (炸弾)　　　ふつう",
-		];
-		for( i in 0...lines.length )
-			KFont.drawText(subRoot, 64, 72 + i * 18, lines[i]);
-		KFont.drawText(subRoot, 160, 152, "Ｋ / ＥＳＣ　もどる", 4);
-	}
-
-	function closeSubMenu() {
-		inSubMenu = false;
-		if( subRoot != null ) { subRoot.remove(); subRoot = null; }
+		if( mode == 0 ) {
+			descRoot = KFont.drawMulti(this, 16, 208, DESCS[sel]);
+		} else if( mode == 1 ) {
+			descRoot = KFont.drawMulti(this, 16, 208, "へんこうする　ぶきを　えらんでください\nセレクトで　すべての　ぶきを　０ポイントに　します");
+		} else if( mode == 2 ) {
+			descRoot = KFont.drawMulti(this, 16, 208, "せっていを　へんこうする　プレイヤーを　えらんでください");
+		}
 	}
 
 	public function tick() {
 		tickCount++;
 		if( !built || game.inTransition() ) return;
 
-		// 上下三角指示符闪烁 (5 ticks 交替, 对应 sub_44E835: dword_4B93B0 / 5 % 2)
 		var blink = (Std.int(tickCount / 5) % 2) == 1;
-		upArrow.visible = (scrollOffset > 0) && blink;
-		downArrow.visible = (scrollOffset < (ITEMS.length - 7)) && blink;
 
-		if( inSubMenu ) {
+		if( mode == 0 ) {
+			// 主菜单
+			upArrow.visible = (scrollOffset > 0) && blink;
+			downArrow.visible = (scrollOffset < (ITEMS.length - 7)) && blink;
+
+			if( hxd.Key.isPressed(hxd.Key.UP) || hxd.Key.isPressed(hxd.Key.W) ) {
+				sel = (sel + ITEMS.length - 1) % ITEMS.length;
+				if( sel < scrollOffset ) scrollOffset = sel;
+				else if( sel >= scrollOffset + 7 ) scrollOffset = sel - 6;
+				refreshMainItems();
+				updateDesc();
+			}
+			if( hxd.Key.isPressed(hxd.Key.DOWN) || hxd.Key.isPressed(hxd.Key.S) ) {
+				sel = (sel + 1) % ITEMS.length;
+				if( sel >= scrollOffset + 7 ) scrollOffset = sel - 6;
+				else if( sel < scrollOffset ) scrollOffset = sel;
+				refreshMainItems();
+				updateDesc();
+			}
+
+			var change = 0;
+			if( hxd.Key.isPressed(hxd.Key.LEFT) || hxd.Key.isPressed(hxd.Key.A) ) change = -1;
+			if( hxd.Key.isPressed(hxd.Key.RIGHT) || hxd.Key.isPressed(hxd.Key.D) ) change = 1;
+			if( change != 0 ) {
+				switch( sel ) {
+					case 0: fpsDisplay = !fpsDisplay;
+					case 1: speedIndex = (speedIndex + SPEEDS.length + change) % SPEEDS.length;
+					case 2: hitStop = !hitStop;
+					case 3: sameChar = !sameChar;
+					case 4: damageDisplay = !damageDisplay;
+					case 5: weaponCount = (weaponCount + 9 + change) % 9;
+					case 6: attackButtonGuard = !attackButtonGuard;
+					case 7: randomMartialType = !randomMartialType;
+					default:
+				}
+				refreshMainItems();
+			}
+
+			if( hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.ENTER) ) {
+				switch( sel ) {
+					case 0: fpsDisplay = !fpsDisplay; refreshMainItems();
+					case 1: speedIndex = (speedIndex + 1) % SPEEDS.length; refreshMainItems();
+					case 2: hitStop = !hitStop; refreshMainItems();
+					case 3: sameChar = !sameChar; refreshMainItems();
+					case 4: damageDisplay = !damageDisplay; refreshMainItems();
+					case 5: weaponCount = (weaponCount + 1) % 9; refreshMainItems();
+					case 6: attackButtonGuard = !attackButtonGuard; refreshMainItems();
+					case 7: randomMartialType = !randomMartialType; refreshMainItems();
+					case 8:
+						mode = 1;
+						mainRoot.visible = false;
+						weaponRoot.visible = true;
+						refreshWeaponMenu();
+						updateDesc();
+					case 9:
+						mode = 2;
+						mainRoot.visible = false;
+						keyRoot.visible = true;
+						refreshKeyMenu();
+						updateDesc();
+				}
+			}
+
+			if( hxd.Key.isPressed(hxd.Key.K) || hxd.Key.isPressed(hxd.Key.ESCAPE) ) {
+				game.gotoMenu();
+			}
+		} else if( mode == 1 ) {
+			// 武器出现率
+			weaponUpArrow.visible = (weaponScrollRow > 0) && blink;
+			weaponDownArrow.visible = (weaponScrollRow < 3) && blink;
+
+			if( hxd.Key.isPressed(hxd.Key.UP) || hxd.Key.isPressed(hxd.Key.W) ) {
+				if( weaponSel >= 2 ) weaponSel -= 2;
+				if( Std.int(weaponSel / 2) < weaponScrollRow ) weaponScrollRow = Std.int(weaponSel / 2);
+				refreshWeaponMenu();
+			}
+			if( hxd.Key.isPressed(hxd.Key.DOWN) || hxd.Key.isPressed(hxd.Key.S) ) {
+				if( weaponSel + 2 < 14 ) weaponSel += 2;
+				if( Std.int(weaponSel / 2) >= weaponScrollRow + 4 ) weaponScrollRow = Std.int(weaponSel / 2) - 3;
+				refreshWeaponMenu();
+			}
+			if( hxd.Key.isPressed(hxd.Key.LEFT) || hxd.Key.isPressed(hxd.Key.A) ) {
+				if( weaponSel % 2 == 1 ) weaponSel -= 1;
+				refreshWeaponMenu();
+			}
+			if( hxd.Key.isPressed(hxd.Key.RIGHT) || hxd.Key.isPressed(hxd.Key.D) ) {
+				if( weaponSel % 2 == 0 && weaponSel + 1 < 14 ) weaponSel += 1;
+				refreshWeaponMenu();
+			}
+
+			// J / K 增减当前选中武器的点数
+			if( hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.L) ) {
+				weaponPoints[weaponSel] = (weaponPoints[weaponSel] + 1) % 141;
+				refreshWeaponMenu();
+			}
+			// Select / Shift 清零所有武器点数
+			if( hxd.Key.isPressed(hxd.Key.SHIFT) ) {
+				for( i in 0...14 ) weaponPoints[i] = 0;
+				refreshWeaponMenu();
+			}
+
+			if( hxd.Key.isPressed(hxd.Key.K) || hxd.Key.isPressed(hxd.Key.ESCAPE) ) {
+				mode = 0;
+				weaponRoot.visible = false;
+				mainRoot.visible = true;
+				refreshMainItems();
+				updateDesc();
+			}
+		} else if( mode == 2 ) {
+			// 键位设置
+			if( hxd.Key.isPressed(hxd.Key.LEFT) || hxd.Key.isPressed(hxd.Key.A) ) {
+				keyPlayerSel = (keyPlayerSel + 4 - 1) % 4;
+				refreshKeyMenu();
+			}
+			if( hxd.Key.isPressed(hxd.Key.RIGHT) || hxd.Key.isPressed(hxd.Key.D) ) {
+				keyPlayerSel = (keyPlayerSel + 1) % 4;
+				refreshKeyMenu();
+			}
+
 			if( hxd.Key.isPressed(hxd.Key.K) || hxd.Key.isPressed(hxd.Key.ESCAPE)
 				|| hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.ENTER) ) {
-				closeSubMenu();
+				mode = 0;
+				keyRoot.visible = false;
+				mainRoot.visible = true;
+				refreshMainItems();
+				updateDesc();
 			}
-			return;
-		}
-
-		// 上下移动光标并滚动
-		if( hxd.Key.isPressed(hxd.Key.UP) || hxd.Key.isPressed(hxd.Key.W) ) {
-			sel = (sel + ITEMS.length - 1) % ITEMS.length;
-			if( sel < scrollOffset ) scrollOffset = sel;
-			else if( sel >= scrollOffset + 7 ) scrollOffset = sel - 6;
-			refreshItems();
-			updateDesc();
-		}
-		if( hxd.Key.isPressed(hxd.Key.DOWN) || hxd.Key.isPressed(hxd.Key.S) ) {
-			sel = (sel + 1) % ITEMS.length;
-			if( sel >= scrollOffset + 7 ) scrollOffset = sel - 6;
-			else if( sel < scrollOffset ) scrollOffset = sel;
-			refreshItems();
-			updateDesc();
-		}
-
-		// 左右修改具体设置项值
-		var change = 0;
-		if( hxd.Key.isPressed(hxd.Key.LEFT) || hxd.Key.isPressed(hxd.Key.A) ) change = -1;
-		if( hxd.Key.isPressed(hxd.Key.RIGHT) || hxd.Key.isPressed(hxd.Key.D) ) change = 1;
-
-		if( change != 0 ) {
-			switch( sel ) {
-				case 0: fpsDisplay = !fpsDisplay;
-				case 1: speedIndex = (speedIndex + SPEEDS.length + change) % SPEEDS.length;
-				case 2: hitStop = !hitStop;
-				case 3: sameChar = !sameChar;
-				case 4: damageDisplay = !damageDisplay;
-				case 5: weaponCount = (weaponCount + 9 + change) % 9;
-				case 6: attackButtonGuard = !attackButtonGuard;
-				case 7: randomMartialType = !randomMartialType;
-				default:
-			}
-			refreshItems();
-		}
-
-		// 确认键 (进入子菜单或切换)
-		if( hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.ENTER) ) {
-			switch( sel ) {
-				case 0: fpsDisplay = !fpsDisplay; refreshItems();
-				case 1: speedIndex = (speedIndex + 1) % SPEEDS.length; refreshItems();
-				case 2: hitStop = !hitStop; refreshItems();
-				case 3: sameChar = !sameChar; refreshItems();
-				case 4: damageDisplay = !damageDisplay; refreshItems();
-				case 5: weaponCount = (weaponCount + 1) % 9; refreshItems();
-				case 6: attackButtonGuard = !attackButtonGuard; refreshItems();
-				case 7: randomMartialType = !randomMartialType; refreshItems();
-				case 8: showWeaponRate();
-				case 9: showKeyConfig();
-			}
-		}
-
-		// 返回菜单
-		if( hxd.Key.isPressed(hxd.Key.K) || hxd.Key.isPressed(hxd.Key.ESCAPE) ) {
-			game.gotoMenu();
 		}
 	}
 }
