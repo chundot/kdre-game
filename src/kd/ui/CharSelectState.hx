@@ -1,94 +1,114 @@
 package kd.ui;
 
 import kd.fighter.CharGfx;
+import kd.gfx.Bmp2Tile;
 import kd.gfx.FighterSprite;
 import kd.res.Assets;
 
 /**
- * CharSelectState — 角色选择 (56 角色, 横排头像列表 + 立绘预览)。
- * 1P/2P 依次选择; CPU 第二人自动随机。
+ * CharSelectState — 角色选择 (320x240 原生布局)。
+ * 头像格: Face.bmp 每角色 16x8 五官切片 (row=faceId), 2x 放大;
+ * 标题 "キャラクターセレクト" (exe 0x4B0B74); 状态行用原版用语
+ * (てわざ/あしわざ/なげわざ/ぶき/すばやさ/ぼうぎょ, exe 0x4B1F40..)。
  */
 class CharSelectState extends h2d.Object {
 
 	var game:kd.core.Game;
-	var sel = 0;             // 当前角色索引
-	var palSel = 0;          // 队服色 0..12
-	var typeSel = 0;         // 流派 0..4
-	var player = 0;          // 正在选择: 0=1P, 1=2P
+	var sel = 0;
+	var palSel = 0;
+	var player = 0;
 	var preview:FighterSprite;
 	var previewRoot:h2d.Object;
-	var nameText:h2d.Text;
-	var statsText:h2d.Text;
-	var infoText:h2d.Text;
-	var selText:h2d.Text;
+	var gridRoot:h2d.Object;
+	var cursorG:h2d.Graphics;
+	var infoRoot:h2d.Object = null;
 	var tickCount = 0;
-	var autoPickTimer = -1;
+	var built = false;
+
+	static final GX = 8;
+	static final GY = 34;
+	static final CELL_W = 32;
+	static final CELL_H = 16;
 
 	public function new(game:kd.core.Game) {
 		super();
 		this.game = game;
+		KFont.ensure(() -> build());
+	}
 
-		// 标题
-		UiKit.text("=== キャラクター選択 ===", 150, 20, this, 0xffcc00, 24);
+	function build() {
+		if( built ) return;
+		built = true;
+		UiKit.windowTiles(this, 8, 1, 24, 3);
+		KFont.drawText(this, 160, 10, "キャラクターセレクト", 4);
+
+		// 头像格 (Face.bmp 切片)
+		gridRoot = new h2d.Object(this);
+		var faceTile = Bmp2Tile.get("face", Assets.faceBmp, Assets.faceBmp.palette, 0);
+		for( i in 0...Assets.chars.length ) {
+			var faceId = Assets.chars[i].faceId;
+			var bm = new h2d.Bitmap(faceTile.sub(0, faceId * 8, 16, 8), gridRoot);
+			bm.x = GX + (i % 8) * CELL_W;
+			bm.y = GY + Std.int(i / 8) * CELL_H;
+			bm.scaleX = 2;
+			bm.scaleY = 2;
+		}
+		cursorG = new h2d.Graphics(this);
 
 		previewRoot = new h2d.Object(this);
-		previewRoot.x = 120;
-		previewRoot.y = 110;
+		previewRoot.x = 40;
+		previewRoot.y = 168;
 		refreshPreview();
-
-		nameText = UiKit.text("", 380, 110, this, 0xffffff, 22);
-		statsText = UiKit.text("", 380, 150, this, 0x9fd8ff, 17);
-		infoText = UiKit.text("", 380, 280, this, 0xffcc88, 18);
-		selText = UiKit.text("", 380, 320, this, 0x66ff66, 20);
-
-		// 小头像列表 (名字列表)
-		var cols = 4;
-		var rows = 8;
-		for( i in 0...Assets.chars.length ) {
-			var c = i % cols;
-			var r = Std.int(i / cols);
-			var t = UiKit.text(Assets.chars[i].name, 30 + c * 80, 100 + r * 22, this, 0xcccccc, 16);
-			t.alpha = 0.85;
-		}
 		updateLabels();
 	}
 
-	public function refreshPreview() {
+	function refreshPreview() {
+		if( previewRoot == null ) return;
 		previewRoot.removeChildren();
 		preview = CharGfx.preview(fromId(sel), palSel, previewRoot);
-		preview.x = 64;
-		preview.y = 120;
+		preview.x = 24;
+		preview.y = 40;
 	}
 
-	function fromId(i:Int):Int {
-		return i % Assets.chars.length;
-	}
+	function fromId(i:Int):Int return i % Assets.chars.length;
 
 	function updateLabels() {
-		if( player == 0 ) selText.text = "1P 选择中 (J 确认 / 方向键移动)";
-		else selText.text = "2P 选择中 (J 确认)";
+		if( !built ) return;
+		if( cursorG != null ) {
+			cursorG.clear();
+			var cx = GX + (sel % 8) * CELL_W - 2;
+			var cy = GY + Std.int(sel / 8) * CELL_H - 2;
+			cursorG.lineStyle(1, player == 0 ? 0xffffff : 0xff6060, 1);
+			cursorG.drawRect(cx, cy, CELL_W + 3, CELL_H + 3);
+		}
+		if( infoRoot != null ) infoRoot.remove();
+		infoRoot = new h2d.Object(this);
 		var c = Assets.chars[fromId(sel)];
-		nameText.text = c.name + '  (${sel + 1}/${Assets.chars.length})';
-		statsText.text = 'HP ${c.hp}  拳 ${c.punch}  腿 ${c.kick}  投 ${c.thw}  武 ${c.weapon}\n'
-			+ '敏捷 ${c.agl}  跳 ${c.jmp}  防御 ${c.def}  队色 ${palSel + 1}/13';
-		infoText.text = '风格: ${typeName(c.typeId)}  Skin ${c.skinId}';
+		var head = player == 0 ? "1>　つかうキャラ?" : "2>　つかうキャラ?";
+		KFont.drawText(infoRoot, 110, 152, head);
+		// 原版状态用语 (exe 0x4B1F34..): ＨＰ/てわざ/あしわざ/なげわざ/ぶき/すばやさ/ぼうぎょ
+		KFont.drawText(infoRoot, 110, 168,
+			'ＨＰ${fw(c.hp)}　て${fw(c.punch)}　あし${fw(c.kick)}');
+		KFont.drawText(infoRoot, 110, 184,
+			'なげ${fw(c.thw)}　ぶき${fw(c.weapon)}　はや${fw(c.agl)}');
+		KFont.drawText(infoRoot, 110, 200,
+			'ぼう${fw(c.def)}　いろ${fw(palSel + 1)}/13');
+		KFont.drawText(infoRoot, 16, 226, "カーソル　で　えらんで　Ｊけってい　Ｋもどる");
 	}
 
-	static function typeName(t:Int):String {
-		return switch( t ) {
-			case 0: "格斗家";
-			case 1: "拳击手";
-			case 2: "功夫家";
-			case 3: "柔道家";
-			case 4: "虎面人";
-			default: "?";
+	static function fw(n:Int):String {
+		var s = Std.string(n);
+		var out = "";
+		for( i in 0...s.length ) {
+			var d = s.charCodeAt(i) - "0".code;
+			out += String.fromCharCode(0xFF10 + d);
 		}
+		return out;
 	}
 
 	public function tick() {
+		if( !built ) return;
 		tickCount++;
-
-		// 左右切换角色
 		var changed = false;
 		if( hxd.Key.isPressed(hxd.Key.LEFT) || hxd.Key.isPressed(hxd.Key.A) ) {
 			sel = (sel + Assets.chars.length - 1) % Assets.chars.length;
@@ -110,13 +130,9 @@ class CharSelectState extends h2d.Object {
 			refreshPreview();
 			updateLabels();
 		}
-
-		// 预览呼吸动画 (帧 0/4 交替)
-		if( tickCount % 40 == 0 ) {
+		if( preview != null && tickCount % 40 == 0 ) {
 			CharGfx.setFrame(preview, tickCount % 80 == 0 ? 4 : 0);
 		}
-
-		// 确认
 		var confirm = hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.ENTER);
 		if( confirm ) {
 			if( player == 0 ) {
@@ -124,7 +140,6 @@ class CharSelectState extends h2d.Object {
 				game.p1Pal = palSel;
 				player = 1;
 				if( game.p2Cpu ) {
-					// CPU 自动随机
 					game.p2Char = Std.int(Math.random() * Assets.chars.length);
 					game.p2Pal = Std.int(Math.random() * 13);
 					game.gotoStageSelect();
@@ -140,7 +155,6 @@ class CharSelectState extends h2d.Object {
 				game.gotoStageSelect();
 			}
 		}
-		// 取消
 		if( hxd.Key.isPressed(hxd.Key.K) || hxd.Key.isPressed(hxd.Key.ESCAPE) ) {
 			if( player == 1 && !game.p2Cpu ) {
 				player = 0;

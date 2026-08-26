@@ -6,80 +6,110 @@ import kd.parsers.StageData;
 import kd.res.Kd;
 
 /**
- * StageSelectState — 场地选择 (13 关: 左右切换 + 缩略图 + 名称/解说)。
+ * StageSelectState — 场地选择 (复刻 KD.exe 状态 5)。
+ * 原版加载 13 张 Stage%02d_Select.bmp 缩略图 (64x32) + "ステージ　セレクト" 标题
+ * (exe 0x4B1550); 场地名称/解说来自 Stage%02d_data.txt (#NAME/#HELP, Shift-JIS)。
  */
 class StageSelectState extends h2d.Object {
 
-	static final STAGE_INFO:Array<String> = [
-		"ノーマルステージ",
-		"ヒーローショー",
-		"ステージ倉庫",
-		"溶岩工場",
-		"廃ビル",
-		"工事現場",
-		"神殿",
-		"ビーチ",
-		"オフィス",
-		"夜の倉庫",
-		"沙漠",
-		"雪山",
-		"火山"
-	];
+	static final COLS = 5;
+	static final THUMB_W = 64;
+	static final THUMB_H = 32;
+	static final GRID_X = 8;
+	static final GRID_Y = 40;
+	static final STEP_X = 62;
+	static final STEP_Y = 44;
 
 	var game:kd.core.Game;
 	var stageIdx = 0;
-	var thumb:h2d.Bitmap;
-	var nameText:h2d.Text;
-	var helpText:h2d.Text;
-	var selText:h2d.Text;
+	var thumbs:Array<h2d.Bitmap> = [];
+	var names:Array<String> = [];
+	var helps:Array<String> = [];
+	var nameText:h2d.Object;
+	var helpText:h2d.Object;
+	var numText:h2d.Object;
+	var cursorG:h2d.Graphics;
+	var built = false;
 
 	public function new(game:kd.core.Game) {
 		super();
 		this.game = game;
+		KFont.ensure(() -> build());
+	}
 
-		UiKit.text("=== ステージ選択 ===", 150, 20, this, 0xffcc00, 24);
+	function build() {
+		if( built ) return;
+		built = true;
+		// 标题窗口 "ステージ　セレクト" (exe 0x4B1550)
+		UiKit.windowTiles(this, 8, 1, 24, 3);
+		KFont.drawText(this, 160, 10, "ステージ　セレクト", 4);
 
-		thumb = new h2d.Bitmap(null, this);
-		thumb.x = 120;
-		thumb.y = 90;
-
-		nameText = UiKit.text("", 150, 330, this, 0xffffff, 22);
-		helpText = UiKit.text("", 150, 365, this, 0x9fd8ff, 18);
-		selText = UiKit.text("", 150, 400, this, 0xffcc88, 18);
-
-		loadThumb();
+		for( i in 0...13 ) {
+			var idx = i;
+			names[idx] = 'Stage ${idx + 1}';
+			helps[idx] = "";
+			Kd.load('Stage/Stage${p2(idx + 1)}_Select.bmp', b -> Bmp.parse(b), bmp -> {
+				if( bmp == null || !built ) return;
+				var t = Bmp2Tile.get('sel${idx + 1}', bmp, bmp.palette, -1);
+				var cx = idx % COLS;
+				var cy = Std.int(idx / COLS);
+				var bm = new h2d.Bitmap(t, this);
+				bm.x = GRID_X + cx * STEP_X + Std.int((THUMB_W - bmp.width) / 2);
+				bm.y = GRID_Y + cy * STEP_Y;
+				thumbs[idx] = bm;
+			});
+			Kd.loadText('Stage/Stage${p2(idx + 1)}_data.txt', t -> {
+				if( t == null || !built ) return;
+				var info = StageData.parseInfo(idx + 1, t);
+				names[idx] = info.name;
+				helps[idx] = info.help;
+				if( idx == stageIdx ) updateLabels();
+			});
+		}
+		cursorG = new h2d.Graphics(this);
+		nameText = KFont.drawText(this, 16, 178, "");
+		helpText = KFont.drawMulti(this, 16, 194, "");
+		numText = KFont.drawText(this, 16, 226, "");
 		updateLabels();
 	}
 
-	function num(n:Int):String return StringTools.lpad(Std.string(n), "0", 2);
-
-	function loadThumb() {
-		var idx = stageIdx + 1;
-		Kd.load('Stage/Stage${num(idx)}_Select.bmp', b -> Bmp.parse(b), bmp -> {
-			if( bmp == null ) return;
-			var t = Bmp2Tile.get('sel$idx', bmp, bmp.palette, -1);
-			thumb.tile = t;
-			thumb.scaleX = 2;
-			thumb.scaleY = 2;
-		});
-	}
+	function p2(n:Int):String return StringTools.lpad(Std.string(n), "0", 2);
 
 	function updateLabels() {
-		var idx = stageIdx + 1;
-		nameText.text = 'Stage ${num(idx)} — ${STAGE_INFO[stageIdx]}';
-		helpText.text = '← → 切换场地   (从 Stage01 开始实装 13 关)';
-		selText.text = '${idx} / 13   J 确定   K 返回';
+		if( cursorG != null ) {
+			cursorG.clear();
+			var cx = GRID_X + (stageIdx % COLS) * STEP_X - 2;
+			var cy = GRID_Y + Std.int(stageIdx / COLS) * STEP_Y - 2;
+			cursorG.lineStyle(1, 0xffffff, 1);
+			cursorG.drawRect(cx, cy, THUMB_W + 3, THUMB_H + 3);
+		}
+		if( nameText != null ) {
+			nameText.remove();
+			nameText = KFont.drawText(this, 16, 178, names[stageIdx]);
+			helpText.remove();
+			helpText = KFont.drawMulti(this, 16, 194, helps[stageIdx] == "" ? "　" : helps[stageIdx]);
+			numText.remove();
+			// 原版: "ステージ　　" + 番号 (exe 0x4B1574); 数字用全角 (字体表无 ASCII)
+			numText = KFont.drawText(this, 168, 10, "ステージ　" + KFont.fw(stageIdx + 1));
+		}
 	}
 
 	public function tick() {
+		if( !built ) return;
 		if( hxd.Key.isPressed(hxd.Key.LEFT) || hxd.Key.isPressed(hxd.Key.A) ) {
 			stageIdx = (stageIdx + 12) % 13;
-			loadThumb();
 			updateLabels();
 		}
 		if( hxd.Key.isPressed(hxd.Key.RIGHT) || hxd.Key.isPressed(hxd.Key.D) ) {
 			stageIdx = (stageIdx + 1) % 13;
-			loadThumb();
+			updateLabels();
+		}
+		if( hxd.Key.isPressed(hxd.Key.UP) || hxd.Key.isPressed(hxd.Key.W) ) {
+			stageIdx = (stageIdx + 13 - 5) % 13;
+			updateLabels();
+		}
+		if( hxd.Key.isPressed(hxd.Key.DOWN) || hxd.Key.isPressed(hxd.Key.S) ) {
+			stageIdx = (stageIdx + 5) % 13;
 			updateLabels();
 		}
 		if( hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.ENTER) ) {

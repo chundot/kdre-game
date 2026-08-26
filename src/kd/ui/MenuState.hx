@@ -1,54 +1,96 @@
 package kd.ui;
 
 /**
- * MenuState — 模式选择菜单 (对应原版 5 模式 + 设置)。
+ * MenuState — 模式选择菜单 (复刻 KD.exe 状态 3: sub_44C3D6 / sub_44C60C / sub_453B85)。
+ * 布局与文字取自原版:
+ * - 窗口 1 "モードセレクト": 图块 (14,2) 11x4 (sub_475630(this+15644,...));
+ * - 窗口 2 项目列表: 图块 (13,8) 13x12, 项目 = exe 内字符串表 0x4B0BB4..:
+ *   ストーリーモード / バトルモード / サバイバルモード / かちぬきかくとう / コンフィグ;
+ * - 底部 (16,208)/(16,224) 两行说明 (sub_453B85, 字符串 0x4B1770..)。
  */
 class MenuState extends h2d.Object {
 
-	static final ITEMS = [
-		"对战模式  (バトルゲーム)",
-		"故事模式  (ストーリー)",
-		"生存模式  (サバイバル)",
-		"勝抜き格闘  (かちぬき)",
-		"七面楚歌  (しちめんそか)",
-		"键位设置  (コンフィグ)",
-		"演示播放  (デモ)"
-	];
+	static final ITEMS = ["ストーリーモード", "バトルモード", "サバイバルモード", "かちぬきかくとう", "コンフィグ"];
+	// 各项目 2 行说明 (原版 exe 字符串: 0x4B16A0 / 0x4B1770+0x4B179C / 0x4B15F4 / 0x4B1670 / 0x4B1744)
 	static final DESCS = [
-		"自由设定人数与条件的对战",
-		"原创角色挑战格斗大会, 自动成长",
-		"车轮战, 目标 100 人斩",
-		"多队积分联赛",
-		"隐藏模式: 1 对 7 群殴",
-		"查看/修改按键 (默认: P1 方向键+J拳K踢L防)"
+		"５しゅるいの　なんいどから\nえらぶことが　できます",
+		"バトルに　さんかする　さいだいにんずうと\nプレイヤーと　ＣＰＵの　にんずうを　きめてください",
+		"さいごの　ひとりに　なるまで\nたたかうモードです",
+		"ただ　ひたすらに　たたかいつづける\nモードです",
+		"せっていを　へんこうすることが\nできます",
+	];
+	// コンフィグ页 (操作说明; 仅用原版字体表内字形)
+	static final CONFIG_LINES = [
+		"1>: カーソルキー　Ｊパンチ　Ｋキック",
+		"　　Ｌガード　Ｅｎｔｅｒスタート",
+		"2>: ＷＡＳＤ　Ｆパンチ　Ｇキック　Ｈガード",
+		"Ａ＋Ｂジャンプ　Ａ＋Ｃつかむ",
+		"ダッシュ　=　２回押し",
 	];
 
 	var game:kd.core.Game;
 	var sel = 0;
-	var cursor:h2d.Graphics;
-	var desc:h2d.Text;
-	var prevKey = false;
+	var itemRoot:h2d.Object;
+	var cursorIcon:h2d.Bitmap;
+	var descRoot:h2d.Object;
+	var configRoot:h2d.Object = null;
+	var inConfig = false;
+	var tickCount = 0;
 
 	public function new(game:kd.core.Game) {
 		super();
 		this.game = game;
+		KFont.ensure(() -> build());
+	}
 
-		var title = UiKit.text("=== モード選択 ===", 120, 40, this, 0xffcc00, 24);
-		for( i in 0...ITEMS.length ) {
-			UiKit.text(ITEMS[i], 130, 130 + i * 34, this, 0xffffff, 20);
-		}
-		cursor = UiKit.cursor(this, 100, 136);
-		desc = UiKit.text("", 130, 130 + ITEMS.length * 34 + 20, this, 0x9fd8ff, 18);
+	function build() {
+		if( itemRoot != null ) return;
+		// 窗口 1: 标题 (图块 14,2 / 11x4)
+		UiKit.windowTiles(this, 14, 2, 11, 4);
+		KFont.drawText(this, 112 + 44, 16 + 12, "モードセレクト", 4);
+		// 窗口 2: 项目列表 (图块 13,8 / 13x12)
+		UiKit.windowTiles(this, 13, 8, 13, 12);
+		itemRoot = new h2d.Object(this);
+		for( i in 0...ITEMS.length )
+			KFont.drawText(itemRoot, 112, 72 + i * 16, ITEMS[i]);
+		// 光标: 字体表 -> 箭头字形 (184), 闪烁
+		cursorIcon = new h2d.Bitmap(KFont.sheet.sub(8 * (184 % 16), 8 * Std.int(184 / 16), 8, 8), this);
+		cursorIcon.x = 100;
+		cursorIcon.y = 72;
 		updateDesc();
 	}
 
 	function updateDesc() {
-		desc.text = DESCS[sel];
-		cursor.y = 136 + sel * 34;
+		if( descRoot != null ) descRoot.remove();
+		descRoot = KFont.drawMulti(this, 16, 208, DESCS[sel]);
+		if( cursorIcon != null ) cursorIcon.y = 72 + sel * 16;
+	}
+
+	function showConfig() {
+		destroyConfig();
+		configRoot = new h2d.Object(this);
+		UiKit.windowTiles(configRoot, 4, 4, 32, 18);
+		KFont.drawText(configRoot, 32, 12, "コンフィグ", 4);
+		for( i in 0...CONFIG_LINES.length )
+			KFont.drawText(configRoot, 16, 40 + i * 16, CONFIG_LINES[i]);
+		KFont.drawText(configRoot, 16, 160, "Ｋ/ＥＳＣ　もどる");
+	}
+
+	function destroyConfig() {
+		if( configRoot != null ) { configRoot.remove(); configRoot = null; }
 	}
 
 	public function tick() {
-		// 上下
+		tickCount++;
+		if( KFont.sheet == null || itemRoot == null ) return;
+		if( inConfig ) {
+			if( hxd.Key.isPressed(hxd.Key.K) || hxd.Key.isPressed(hxd.Key.ESCAPE)
+				|| hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.ENTER) ) {
+				inConfig = false;
+				destroyConfig();
+			}
+			return;
+		}
 		if( hxd.Key.isPressed(hxd.Key.UP) || hxd.Key.isPressed(hxd.Key.W) ) {
 			sel = (sel + ITEMS.length - 1) % ITEMS.length;
 			updateDesc();
@@ -57,51 +99,33 @@ class MenuState extends h2d.Object {
 			sel = (sel + 1) % ITEMS.length;
 			updateDesc();
 		}
-		// 确认
+		cursorIcon.visible = (tickCount / 24) % 2 < 1;
 		if( hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.ENTER) ) {
 			switch( sel ) {
-				case 0: // 对战
-					game.mode = 0;
-					game.p2Cpu = false;
-					game.gotoCharSelect();
-				case 1: // 故事
+				case 0: // ストーリーモード
 					game.mode = 1;
 					game.p2Cpu = true;
 					game.gotoCharSelect();
-				case 2: // 生存
+				case 1: // バトルモード
+					game.mode = 0;
+					game.p2Cpu = false;
+					game.gotoCharSelect();
+				case 2: // サバイバルモード
 					game.mode = 2;
 					game.p2Cpu = true;
 					game.gotoCharSelect();
-				case 3: // 勝抜き
-					game.mode = 3;
+				case 3: // かちぬきかくとう (原版: Ｃ押しながら決定で七面楚歌 → 复刻映射 L)
+					game.mode = hxd.Key.isDown(hxd.Key.L) ? 4 : 3;
 					game.p2Cpu = true;
 					game.gotoCharSelect();
-				case 4: // 七面楚歌 (隐藏模式直接进入)
-					game.mode = 4;
-					game.p2Cpu = true;
-					game.gotoCharSelect();
-				case 5: // 键位设置
-					showHelp();
-				case 6: // 演示
-					game.gotoDemo();
+				case 4: // コンフィグ
+					inConfig = true;
+					showConfig();
 				default:
 			}
 		}
 		if( hxd.Key.isPressed(hxd.Key.K) || hxd.Key.isPressed(hxd.Key.ESCAPE) ) {
 			game.gotoTitle();
-		}
-	}
-
-	var helpShown = false;
-
-	function showHelp() {
-		helpShown = !helpShown;
-		if( helpShown ) {
-			desc.text = "P1: 方向键↑↓←→  J=拳(确认)  K=踢(取消)  L=防御  Enter=开始\n"
-				+ "P2: WASD  F=拳  G=踢  H=防御  Shift=开始\n"
-				+ "A+B=跳  A+C=投  双击方向=冲刺  (按 K 返回)";
-		} else {
-			updateDesc();
 		}
 	}
 }

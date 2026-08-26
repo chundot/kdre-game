@@ -24,9 +24,11 @@ class Bmp {
 		var rowStride = Std.int((width + 3) / 4) * 4;
 
 		var pixels = haxe.io.Bytes.alloc(width * height);
+		// 像素数据必须从 offBits 开始读 (8bit 256 色图为 1078), 否则文件头+调色板
+		// 被当作像素, 整图错位 (viewer bmp.ts: new Uint8Array(buffer, offBits))
 		for( y in 0...height ) {
 			var srcY = isBottomUp ? height - 1 - y : y;
-			var srcRow = srcY * rowStride;
+			var srcRow = offBits + srcY * rowStride;
 			var dstRow = y * width;
 			for( x in 0...width ) {
 				pixels.set(dstRow + x, b.get(srcRow + x));

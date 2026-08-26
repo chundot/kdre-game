@@ -2,44 +2,32 @@ package kd.ui;
 
 import kd.gfx.Bmp2Tile;
 import kd.parsers.Bmp;
-import kd.res.Assets;
 import kd.res.Kd;
 
 /**
- * TitleState — 标题画面 (Title.bmp + 按键提示)。
+ * TitleState — 标题画面 (复刻 KD.exe 状态 2: sub_453A31 / sub_453AAA)。
+ * 原版仅在 (0,0) 以 100% 缩放整屏绘制 Graphic/Title.bmp (320x240),
+ * 无任何叠加文字; P1 拳/踢/防御键 (sub_476DC7) 进入菜单。
  */
 class TitleState extends h2d.Object {
 
 	var game:kd.core.Game;
-	var blink = 0;
 	var bg:h2d.Bitmap;
 
 	public function new(game:kd.core.Game) {
 		super();
 		this.game = game;
-		// 背景
 		Kd.load("Graphic/Title.bmp", b -> Bmp.parse(b), bmp -> {
 			var t = Bmp2Tile.get("title", bmp, bmp.palette, -1);
 			bg = new h2d.Bitmap(t, this);
-			bg.scaleX = 2;
-			bg.scaleY = 2;
 		});
-		// 提示
-		var hint = UiKit.text("PRESS START / 任意键", 200, 420, this, 0xffcc00, 20);
-		hint.alpha = 0;
-		prompt = hint;
+		KFont.ensure(() -> {});
 	}
 
-	var prompt:h2d.Text;
-	var tickCount = 0;
-
 	public function tick() {
-		tickCount++;
-		if( prompt != null ) {
-			prompt.alpha = (tickCount / 20) % 2 < 1 ? 1 : 0.1;
-		}
-		// 任意键进入菜单 (排除纯方向键? 原版任意键)
-		if( hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.ENTER) || hxd.Key.isPressed(hxd.Key.SPACE) ) {
+		// 原版: P1 拳/踢/防御 (按钮 0/1/2); 复刻版映射 J/K/L + Enter/Space
+		if( hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.K) || hxd.Key.isPressed(hxd.Key.L)
+			|| hxd.Key.isPressed(hxd.Key.ENTER) || hxd.Key.isPressed(hxd.Key.SPACE) ) {
 			game.gotoMenu();
 		}
 	}

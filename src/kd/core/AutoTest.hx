@@ -88,6 +88,10 @@ class AutoTest {
 		trace('f1(${f1.name}): hp=${f1.hp}/${f1.maxHp} | f2(${f2.name}): hp=${f2.hp}/${f2.maxHp}');
 		var ok = hitCount > 3 && (koCount >= 1 || f1.hp < f1.maxHp || f2.hp < f2.maxHp);
 		trace('[AUTOTEST] ' + (ok ? 'PASS ✓ (战斗闭环: 出拳→受击→扣血→OK)' : 'FAIL ✗ (战斗未交互)'));
+		#if js
+		// 结果标志: headless 自动化可直接读取 (无需解析控制台)
+		js.Syntax.code("window.__kdTest = {0}", { ok: ok, ticks: battle.tick, hits: hitCount, ko: koCount, finished: battle.finished });
+		#end
 	}
 
 	static function makeF(charId:Int, idx:Int, diff:Int):Fighter {

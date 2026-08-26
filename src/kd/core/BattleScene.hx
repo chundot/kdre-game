@@ -96,7 +96,8 @@ class BattleScene {
 			battle.respawnMode = true;
 		}
 		stage.load(root, () -> {
-			battle.viewW = stage.stageW < 496 ? stage.stageW : 496;
+			// 相机可视窗口 = 屏幕宽 320 (原版逻辑屏), 窄场景取场景宽
+			battle.viewW = stage.stageW < 320 ? stage.stageW : 320;
 			// 地图就绪后设置初始站位
 			f1.x = 120;
 			f2.x = stage.stageW - 120;
@@ -116,8 +117,8 @@ class BattleScene {
 
 		// HUD (仅显示 1P 与首位 CPU)
 		hud = new BattleHud(root);
-		hud.addFighter(f1, 20);
-		hud.addFighter(f2, 360);
+		hud.addFighter(f1, 8);
+		hud.addFighter(f2, 172);
 	}
 
 	function makeFighter(charId:Int, palIdx:Int, idx:Int, input:Null<kd.core.PlayerInput>):Fighter {
@@ -169,8 +170,9 @@ class BattleScene {
 			}
 			battle.tickBattle();
 			stage.tickObjs();
-			stage.updateScroll();
 		}
+		// 卷动每帧应用 (倒计时期间也生效)
+		stage.updateScroll();
 		if( logicTick % 300 == 0 ) {
 			var f1 = battle.fighters[0], f2 = battle.fighters[1];
 			trace('T' + logicTick + ': f1 x=' + Std.int(f1.x) + ' aid=' + f1.actionId + ' hp=' + f1.hp + ' | f2 x=' + Std.int(f2.x) + ' aid=' + f2.actionId + ' hp=' + f2.hp + ' tick=' + battle.tick);
@@ -193,7 +195,7 @@ class BattleScene {
 				sp.shadowGfx.alpha = Math.max(0.25, 1 - f.z / 160);
 			}
 		}
-		hud.refresh(battle.fighters, [20, 360]);
+		hud.refresh(battle.fighters, [8, 172]);
 
 		// 结束处理
 		if( finishTimer > 0 ) {

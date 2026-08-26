@@ -66,4 +66,25 @@ class UiKit {
 		g.y = y;
 		return g;
 	}
+
+	/**
+	 * 原版对话框窗口 (System01.bmp 皮肤: 黑底 + 内缩 1px 白线, 320x240 逻辑像素)。
+	 * 复刻 sub_475630 窗口部件: 参数为 8px 图块单位 (x, y, w, h)。
+	 */
+	public static function windowTiles(parent:h2d.Object, tx:Int, ty:Int, tw:Int, th:Int):h2d.Object {
+		return window(parent, tx * 8, ty * 8, tw * 8, th * 8);
+	}
+
+	public static function window(parent:h2d.Object, x:Float, y:Float, w:Float, h:Float):h2d.Object {
+		var root = new h2d.Object(parent);
+		root.x = x;
+		root.y = y;
+		var g = new h2d.Graphics(root);
+		g.beginFill(0x000000, 1);
+		g.drawRect(0, 0, w, h);
+		g.endFill();
+		g.lineStyle(1, 0xffffff, 1);
+		g.drawRect(1, 1, w - 2, h - 2);
+		return root;
+	}
 }

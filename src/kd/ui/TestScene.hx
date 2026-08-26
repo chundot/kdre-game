@@ -34,7 +34,7 @@ class TestScene {
 			stageTile = Bmp2Tile.get("stage01", bmp, bmp.palette, -1);
 			trace('Stage01 bg: ${bmp.width}x${bmp.height}, palette=${bmp.palette == null ? "null" : "ok"}');
 			var bg = new h2d.Bitmap(stageTile, root);
-			bg.x = (640 - bmp.width) / 2;
+			bg.x = Std.int((320 - bmp.width) / 2);
 			bg.y = 140;
 		});
 		Kd.load("Stage/Stage01.dat", b -> StageData.parseMap(b), map -> {

@@ -1,0 +1,221 @@
+package kd.ui;
+
+import kd.gfx.Bmp2Tile;
+import kd.parsers.Bmp;
+import kd.res.Kd;
+
+/**
+ * KFont — 原版 8x8 像素字体渲染器 (复刻 KD.exe sub_47B91A)。
+ * - 字形: Graphic/Font00.bmp (128x120, 16 列 8x8);
+ * - 映射: KD.exe .data byte_4B4158 (VA 0x4B4158) 246 项, 表位置 = 字形索引;
+ *   含 ASCII 二字对 (->, VS, 1>..8> 等) 特殊字形;
+ * - 浊音/半浊音: byte_4B443C/4B4624 映射为清音字形 + 上方 8px 叠加 ゛(120,56)/゜(0,64);
+ * - 全角每字 8px, 行高 16px, "\n" 换行; 对齐: 0 左 / 2 半居中 / 4 居中 (原 a4 位标志);
+ *   阴影: a4&1 → 右移 1px 再画一遍。
+ */
+class KFont {
+
+	public static var sheet:h2d.Tile = null;
+
+	static var one:Map<String, Int> = new Map();
+	static var two:Map<String, Int> = new Map();
+	static var dak:Map<String, String> = new Map();
+	static var han:Map<String, String> = new Map();
+	static var loading = false;
+	static var loaded = false;
+	static var waiters:Array<Void->Void> = [];
+
+	// 246 项字形表: Unicode 字符码 → Font00.bmp 字形索引 (表位置即索引)。
+	// 提取自 KD.exe .data byte_4B4158 (VA 0x4B4158), Shift-JIS 码已转 Unicode。
+	public static final GLYPHS:Array<Int> = [
+		0x3000,0xFF21,0xFF22,0xFF23,0xFF24,0xFF25,0xFF26,0xFF27,0xFF28,0xFF29,0xFF2A,0xFF2B,
+		0xFF2C,0xFF2D,0xFF2E,0xFF2F,0xFF30,0xFF31,0xFF32,0xFF33,0xFF34,0xFF35,0xFF36,0xFF37,
+		0xFF38,0xFF39,0xFF3A,0xFF41,0xFF42,0xFF43,0xFF44,0xFF45,0xFF46,0xFF47,0xFF48,0xFF49,
+		0xFF4A,0xFF4B,0xFF4C,0xFF4D,0xFF4E,0xFF4F,0xFF50,0xFF51,0xFF52,0xFF53,0xFF54,0xFF55,
+		0xFF56,0xFF57,0xFF58,0xFF59,0xFF5A,0,0,0x4EBA,0x300E,0x300F,0x3092,0x3063,
+		0x3083,0x3085,0x3087,0xFF10,0xFF11,0xFF12,0xFF13,0xFF14,0xFF15,0xFF16,0xFF17,0xFF18,
+		0xFF19,0x3042,0x3044,0x3046,0x3048,0x304A,0x304B,0x304D,0x304F,0x3051,0x3053,0x3055,
+		0x3057,0x3059,0x305B,0x305D,0x305F,0x3061,0x3064,0x3066,0x3068,0x306A,0x306B,0x306C,
+		0x306D,0x306E,0x306F,0x3072,0x3075,0x3078,0x307B,0x307E,0x307F,0x3080,0x3081,0x3082,
+		0x3084,0x3086,0x3088,0x3089,0x308A,0x308B,0x308C,0x308D,0x308F,0x3092,0x3093,0x30A3,
+		0x300C,0x30A7,0x30A9,0x30C3,0x30E3,0x30E5,0x30E7,0x309B,0x309C,0x30FC,0x2026,0xFF01,
+		0xFF1F,0xFF05,0xFF0F,0xFF1A,0x300D,0x30A2,0x30A4,0x30A6,0x30A8,0x30AA,0x30AB,0x30AD,
+		0x30AF,0x30B1,0x30B3,0x30B5,0x30B7,0x30B9,0x30BB,0x30BD,0x30BF,0x30C1,0x30C4,0x30C6,
+		0x30C8,0x30CA,0x30CB,0x30CC,0x30CD,0x30CE,0x30CF,0x30D2,0x30D5,0x30D8,0x30DB,0x30DE,
+		0x30DF,0x30E0,0x30E1,0x30E2,0x30E4,0x30E6,0x30E8,0x30E9,0x30EA,0x30EB,0x30EC,0x30ED,
+		0x30EF,0x30F2,0x30F3,0,0,0,0x3041,0x3043,0x3045,0x3047,0x3049,0x201D,
+		0x3001,0x3002,0x30FB,0,0xFF08,0xFF09,0,0x2191,0x2193,0,0,0,
+		0,0,0,0,0,0x30A1,0x30A5,0x8A95,0x751F,0x65E5,0x6708,0x578B,
+		0x5EA7,0x52DD,0x6557,0x8CA0,0,0,0,0,0xFF06,0x4F4D,0,0xFF0B,
+		0x70B9,0x301C,0x5341,0,0,0,0,0,0,0,0,0,
+		0,0,0,0,0,0,
+	];
+
+	// ASCII 二字对 → 字形索引 (同表, 2 字节 ASCII 序列项)
+	public static final GLYPH_PAIRS:Array<{s:String, g:Int}> = [
+		{ s: "<>", g: 53 }, { s: ">>", g: 54 }, { s: "<-", g: 183 }, { s: "->", g: 184 },
+		{ s: "><", g: 185 }, { s: "$1", g: 195 }, { s: "VS", g: 198 },
+		{ s: "1>", g: 201 }, { s: "2>", g: 202 }, { s: "3>", g: 203 }, { s: "4>", g: 204 },
+		{ s: "5>", g: 205 }, { s: "6>", g: 206 }, { s: "7>", g: 207 }, { s: "8>", g: 208 },
+		{ s: "UP", g: 220 }, { s: "DO", g: 221 }, { s: "LE", g: 222 }, { s: "RI", g: 223 },
+		{ s: "II", g: 226 }, { s: "05", g: 231 }, { s: "06", g: 232 }, { s: "07", g: 233 },
+	];
+
+	// 浊音对: 字符→基础字符 (画基础字形后在其上方 8px 叠加 ゛, 取字形表 (120,56))
+	public static final DAKUTEN:String = "がかぎきぐくげけごこざさじしずすぜせぞそだたぢちづつでてどとばはびひぶふべへぼほガカギキグクゲケゴコザサジシズスゼセゾソダタヂチヅツデテドトバハビヒブフベヘボホヴウ";
+	// 半浊音对: 字符→基础字符 (叠加 ゜, 取字形表 (0,64))
+	public static final HANDAKUTEN:String = "ぱはぴひぷふぺへぽほパハピヒプフペヘポホ";
+
+	public static function ensure(onDone:Void->Void) {
+		if( loaded ) { onDone(); return; }
+		waiters.push(onDone);
+		if( loading ) return;
+		loading = true;
+		var i = 0;
+		while( i < GLYPHS.length ) {
+			if( GLYPHS[i] != 0 ) one.set(String.fromCharCode(GLYPHS[i]), i);
+			i++;
+		}
+		for( p in GLYPH_PAIRS ) two.set(p.s, p.g);
+		i = 0;
+		while( i < DAKUTEN.length ) {
+			dak.set(DAKUTEN.charAt(i), DAKUTEN.charAt(i + 1));
+			i += 2;
+		}
+		i = 0;
+		while( i < HANDAKUTEN.length ) {
+			han.set(HANDAKUTEN.charAt(i), HANDAKUTEN.charAt(i + 1));
+			i += 2;
+		}
+		Kd.load("Graphic/Font00.bmp", b -> Bmp.parse(b), bmp -> {
+			if( bmp != null ) sheet = Bmp2Tile.get("font00", bmp, bmp.palette, 0);
+			loaded = true;
+			var ws = waiters; waiters = [];
+			for( w in ws ) w();
+		});
+	}
+
+	public static function ready():Bool return sheet != null;
+
+	/** 文本像素宽 (全角 8px/字, 二字对 8px) */
+	public static function width(text:String):Int {
+		return Std.int(text.length / 2) * 8 + (text.length % 2) * 8;
+	}
+
+	/** ASCII 数字 → 全角数字 (原版字体表仅含全角字形) */
+	public static function fw(n:Int):String {
+		var s = Std.string(n);
+		var out = "";
+		for( i in 0...s.length ) {
+			var d = s.charCodeAt(i) - "0".code;
+			out += d >= 0 && d <= 9 ? String.fromCharCode(0xFF10 + d) : s.charAt(i);
+		}
+		return out;
+	}
+
+	/**
+	 * 绘制一行原版字体文本。
+	 * align: 0=左对齐(x 为左缘) / 2=半居中 / 4=水平居中(原 a4&2 / a4&4);
+	 * shadow: 右移 1px 重画一遍 (原 a4&1); color: 白色字形染色。
+	 */
+	public static function drawText(parent:h2d.Object, x:Float, y:Float, text:String,
+			?align:Int = 0, ?shadow:Bool = false, ?color:Null<Int> = null):h2d.Object {
+		var root = new h2d.Object(parent);
+		var passes = shadow ? 2 : 1;
+		for( n in 0...passes ) {
+			var cx = x + n;
+			var cy = y;
+			emitLine(root, cx, cy, text, align, n > 0 ? 0.55 : 1.0, color);
+		}
+		return root;
+	}
+
+	/** 多行绘制: "\n" 或原版字面 "\\n" 换行, 行高 16px */
+	public static function drawMulti(parent:h2d.Object, x:Float, y:Float, text:String,
+			?align:Int = 0, ?shadow:Bool = false, ?color:Null<Int> = null):h2d.Object {
+		var root = new h2d.Object(parent);
+		var lines = splitLines(text);
+		for( li in 0...lines.length )
+			drawText(root, x, y + li * 16, lines[li], align, shadow, color);
+		return root;
+	}
+
+	static function splitLines(text:String):Array<String> {
+		var out:Array<String> = [];
+		var cur = "";
+		var i = 0;
+		while( i < text.length ) {
+			if( text.charAt(i) == "\\" && i + 1 < text.length && text.charAt(i + 1) == "n" ) {
+				out.push(cur); cur = ""; i += 2; continue;
+			}
+			if( text.charAt(i) == "\n" ) {
+				out.push(cur); cur = ""; i += 1; continue;
+			}
+			cur += text.charAt(i);
+			i++;
+		}
+		out.push(cur);
+		return out;
+	}
+
+	static function emitLine(parent:h2d.Object, x:Float, y:Float, text:String, align:Int, alpha:Float, color:Null<Int>) {
+		if( sheet == null ) return;
+		// 原版: v20 = x - 8; 每字 v20 += 8 → 首字在 x。对齐按字节数折算 (全角 8px/2字节)
+		var startX = x;
+		if( align & 2 != 0 ) startX -= 2 * text.length;      // 半居中 (4px/字)
+		else if( align & 4 != 0 ) startX -= 4 * text.length; // 居中 (8px/字)
+		var cx = startX;
+		var cy = y;
+		var i = 0;
+		while( i < text.length ) {
+			// 二字对优先 (ASCII 特殊字形)
+			var pair = i + 2 <= text.length ? text.substr(i, 2) : null;
+			var g = pair != null ? two.get(pair) : null;
+			var consumed = 2;
+			if( g == null ) {
+				var ch = text.charAt(i);
+				// 原版 "\n"(0x5C 0x6E) 换行
+				if( ch == "\\" && i + 1 < text.length && text.charAt(i + 1) == "n" ) {
+					cy += 16; cx = startX; i += 2; continue;
+				}
+				if( ch == "\n" ) {
+					cy += 16; cx = startX; i += 1; continue;
+				}
+				g = one.get(ch);
+				consumed = 1;
+				// 浊音/半浊音 → 清音字形 + 叠加记号
+				var base = dak.get(ch);
+				var mark = 0;
+				if( base != null ) mark = 1;
+				else {
+					base = han.get(ch);
+					if( base != null ) mark = 2;
+				}
+				if( base != null ) {
+					var bg = one.get(base);
+					if( bg != null ) emit(parent, bg, cx, cy, alpha, color);
+					if( mark == 1 ) emitTile(parent, 120, 56, cx, cy - 8, alpha, color);
+					else if( mark == 2 ) emitTile(parent, 0, 64, cx, cy - 8, alpha, color);
+					cx += 8;
+					i += 1;
+					continue;
+				}
+			}
+			if( g != null ) emit(parent, g, cx, cy, alpha, color);
+			cx += 8;
+			i += consumed;
+		}
+	}
+
+	static function emit(parent:h2d.Object, g:Int, x:Float, y:Float, alpha:Float, color:Null<Int>) {
+		emitTile(parent, 8 * (g % 16), 8 * Std.int(g / 16), x, y, alpha, color);
+	}
+
+	static function emitTile(parent:h2d.Object, sx:Float, sy:Float, x:Float, y:Float, alpha:Float, color:Null<Int>) {
+		var b = new h2d.Bitmap(sheet.sub(sx, sy, 8, 8), parent);
+		b.x = x;
+		b.y = y;
+		b.alpha = alpha;
+		if( color != null ) b.color.setColor((color & 0xFFFFFF) | 0xFF000000); // 强制 alpha=255
+	}
+}

@@ -57,11 +57,11 @@ class DemoPlayer extends h2d.Object {
 		dialog = new h2d.Object(this);
 		var g = new h2d.Graphics(dialog);
 		g.beginFill(0x000000, 0.7);
-		g.drawRect(20, 350, 600, 110);
+		g.drawRect(20, 178, 280, 52);
 		g.endFill();
-		g.lineStyle(2, 0xffffff, 0.9);
-		g.drawRect(20, 350, 600, 110);
-		dialogText = UiKit.text("", 36, 366, dialog, 0xffffff, 20);
+		g.lineStyle(1, 0xffffff, 0.9);
+		g.drawRect(20, 178, 280, 52);
+		dialogText = UiKit.text("", 36, 190, dialog, 0xffffff, 20);
 		dialog.visible = false;
 	}
 

@@ -65,6 +65,12 @@ class FighterSprite extends h2d.Object {
 
 	public function new(?parent:h2d.Object) {
 		super(parent);
+		// 预建头部位图 (最大 2x2), 保证 z 序恒在部件之下
+		for( i in 0...4 ) {
+			var nb = new h2d.Bitmap(null, this);
+			nb.visible = false;
+			headPool.push(nb);
+		}
 	}
 
 	/** 释放池 (进入新场景时) */
@@ -85,8 +91,27 @@ class FighterSprite extends h2d.Object {
 		frameId = f.id;
 		keyChanged = true; // 简化: 每帧重建 (数量小, 池化)
 
-		// 重置对象位置
-		// 1. 部件 (renderPart 逻辑)
+		// 2. 头/五官 — 必须先于部件分配 (heaps 子序即 z 序):
+		// 原版 sub_4788FA 在 frame.layer 层先画头再叠部件 (viewer characterRenderer 同序)
+		var hi = 0;
+		renderHeadFace(f, (tile:h2d.Tile, x:Float, y:Float) -> {
+			while( hi >= headPool.length ) {
+				var nb = new h2d.Bitmap(null, this);
+				headPool.push(nb);
+			}
+			var hb = headPool[hi++];
+			hb.tile = tile;
+			hb.x = x;
+			hb.y = y;
+			hb.visible = true;
+		});
+
+		while( hi < headPool.length ) {
+			headPool[hi].visible = false;
+			hi++;
+		}
+
+		// 1. 部件 (renderPart 逻辑, 叠在头部之上)
 		var pi = 0;
 		for( part in f.parts ) {
 			if( part.tpIndex < 0 || part.tpIndex >= patterns.length ) continue;
@@ -126,27 +151,6 @@ class FighterSprite extends h2d.Object {
 			pi++;
 		}
 
-		// 2. 头/五官
-		var hi = 0;
-		renderHeadFace(f, (tile:h2d.Tile, x:Float, y:Float) -> {
-			while( hi >= headPool.length ) {
-				var nb = new h2d.Bitmap(null, this);
-				headPool.push(nb);
-			}
-			var hb = headPool[hi++];
-			hb.tile = tile;
-			hb.x = x;
-			hb.y = y;
-			hb.visible = true;
-		});
-
-		while( hi < headPool.length ) {
-			headPool[hi].visible = false;
-			hi++;
-		}
-
-		// 层级: 头部画在预算内 — 我们按顺序先画头再画身体要分两个容器;
-		// 简单方案: 头池记入 this(先添加), 部件池后添加, 池顺序即 z 序
 		if( boxGfx != null ) boxGfx.remove();
 		if( showBoxes ) {
 			boxGfx = new h2d.Graphics(this);

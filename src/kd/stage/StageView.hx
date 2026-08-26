@@ -59,8 +59,8 @@ class StageView {
 		this.stageId = stageId;
 		this.scrollX = scrollX;
 		root = new h2d.Object();
-		// 176px 高舞台在 640x480 逻辑画面中垂直居中
-		root.y = 152;
+		// 176px 高舞台在 320x240 原生画面中垂直居中: (240-176)/2 = 32
+		root.y = 32;
 	}
 
 	public function load(parent:h2d.Object, onDone:Void->Void) {
@@ -82,6 +82,9 @@ class StageView {
 			this.map = new StageMap(null, stageW);
 			var tile = Bmp2Tile.get('stage$n', bmp, bmp.palette, -1);
 			bgBitmap = new h2d.Bitmap(tile, root);
+			// 角色容器可能先于异步背景挂入 (BattleScene 构造即 addCharSprite),
+			// 背景必须强制置于最底层, 否则盖住全部角色
+			root.addChildAt(bgBitmap, 0);
 			done();
 		});
 
@@ -107,7 +110,9 @@ class StageView {
 	function setupObjs(o:Null<StageObjData>) {
 		objData = o;
 		if( o == null || o.patterns.length == 0 && o.instances.length == 0 ) return;
+		// 层序: 背景(0) < 物件 < 角色 (重挂 charRoot 置顶)
 		objRoot = new h2d.Object(root);
+		if( charRoot != null ) root.addChild(charRoot);
 
 		for( pat in o.patterns ) {
 			var count = pat.numPatterns > 0 ? pat.numPatterns : 1;

@@ -1,7 +1,8 @@
 package kd.ui;
 
 /**
- * ResultState — 胜负结算画面。
+ * ResultState — 胜负结算画面 (320x240 原生, KFont 原版字体)。
+ * 原版用语: ＯＫ! (0x4B1F1C), ひきわけ等; WIN!! 呼语 = System03 第 3 段。
  */
 class ResultState extends h2d.Object {
 
@@ -14,21 +15,34 @@ class ResultState extends h2d.Object {
 		this.game = game;
 		this.winTeam = winTeam;
 
-		// 半透明黑底
+		// 半透明黑底 (320x240)
 		var g = new h2d.Graphics(this);
 		g.beginFill(0x000000, 0.75);
-		g.drawRect(0, 0, 640, 480);
+		g.drawRect(0, 0, 320, 240);
 		g.endFill();
 
-		if( winTeam < 0 ) {
-			UiKit.text("引き分け (平局)", 240, 120, this, 0xcccccc, 34);
-		} else {
-			kd.res.SoundBank.playBgm(winTeam == 0 ? "Winner" : "Loser");
-			var isP1 = winTeam == 0;
-			var t = UiKit.text(isP1 ? "1P チーム勝利!" : "2P/CPU チーム勝利!", 200, 110, this, isP1 ? 0x66ff66 : 0xff6666, 36);
+		KFont.ensure(() -> {
+			if( winTeam < 0 ) {
+				KFont.drawText(this, 160, 100, "ひきわけ", 4, true);
+			} else {
+				kd.res.SoundBank.playBgm(winTeam == 0 ? "Winner" : "Loser");
+				var mark = winTeam == 0 ? "1>" : "2>";
+				KFont.drawText(this, 160, 92, mark, 4);
+				KFont.drawText(this, 160, 108, "チーム　ＯＫ！", 4, true, winTeam == 0 ? 0x66ff66 : 0xff6060);
+			}
+			KFont.drawText(this, 160, 140, "Ｊ　つぎへ　　Ｋ　メニュー", 4);
+			KFont.drawText(this, 160, 164, "ＯＫ　" + fw(game.winHistory.length), 4);
+		});
+	}
+
+	static function fw(n:Int):String {
+		var s = Std.string(n);
+		var out = "";
+		for( i in 0...s.length ) {
+			var d = s.charCodeAt(i) - "0".code;
+			out += String.fromCharCode(0xFF10 + d);
 		}
-		UiKit.text("J=继续下一局  K=返回菜单", 190, 250, this, 0x9fd8ff, 20);
-		UiKit.text("戦績: " + game.winHistory.length + " 戦", 270, 300, this, 0xffffff, 18);
+		return out;
 	}
 
 	public function tick() {

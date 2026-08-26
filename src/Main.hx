@@ -9,8 +9,8 @@ class Main extends hxd.App {
 	override function init() {
 		super.init();
 		hxd.Window.getInstance().title = "熱血格闘伝説 PC Remake (heaps.io)";
-		// 640x480 逻辑分辨率, 窗口自适应
-		s2d.scaleMode = Stretch(640, 480);
+		// 320x240 原生逻辑分辨率 (KD.exe sub_49DB43: 屏 320x240, 缩放 256/256)
+		s2d.scaleMode = Stretch(320, 240);
 		fitCanvas();
 
 		Assets.onLoaded = () -> {
@@ -28,9 +28,23 @@ class Main extends hxd.App {
 				game.gotoDemo(name);
 				return;
 			}
+			if( js.Browser.location.search.indexOf("battle=1") >= 0 ) {
+				// 调试: 跳过菜单直接进战斗 (P1 vs CPU, Stage01)
+				game = new kd.core.Game(this);
+				game.mode = 0;
+				game.p1Char = 0;
+				game.p2Char = 1;
+				game.p1Pal = 0;
+				game.p2Pal = 1;
+				game.p2Cpu = true;
+				game.gotoBattle();
+				return;
+			}
 			#end
 			game = new kd.core.Game(this);
 			#if js
+			// 调试钩子: 浏览器控制台/自动化可只读检查运行时状态
+			js.Syntax.code("window.__kd = {0}", game);
 			if( js.Browser.location.search.indexOf("flow=1") >= 0 ) {
 				kd.core.FlowTest.run(game);
 			}
