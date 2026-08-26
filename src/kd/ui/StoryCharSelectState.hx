@@ -6,13 +6,20 @@ import kd.gfx.FighterSprite;
 import kd.res.Assets;
 
 /**
- * StoryCharSelectState — 故事模式专属人物选择界面 (复刻 KD.exe 状态 4: sub_459E91)。
- * 完美对齐原版截图 4:
- * 1. 左上窗口: #C67100 棕黄底框 + 全身角色站立像素预览;
- * 2. 右上窗口: 玩家编号 (1P/2P), 角色姓名 (くにお/りき...), 等级 (LV 1), 格斗类型 (かくとうか...);
- * 3. 左下窗口: 10 项完整属性双列展示 (HP/ぶき, てわざ/ぶきなげ, あしわざ/ぼうぎょ, なげわざ/すばやさ, ばね/りばーす);
- * 4. 右下窗口: "ひっさつ　わざ" + 3 个必杀技名称 (如 マッハキックⅡ, ひのたまスパイク, ♥ねっけつこうは);
- * 5. 底部原版联动: "しようする　キャラを　えらんでください"。
+ * StoryCharSelectState — 故事模式专属人物选择界面 (严格按原版 C 源码 sub_459E91 1:1 复刻)。
+ * 完美对齐原版截图:
+ * 1. 窗口 1 (左上头像框: 3,1 / 7x7):
+ *    - 内部 (28,12..76,60: 48x48) #C57100 底色框;
+ *    - 角色处于战斗姿态 (sub_47900E 动作 1u -> Frame 1 战斗架势);
+ * 2. 窗口 2 (右上信息框: 13,1 / 24x7):
+ *    - (136, 20): 玩家编号 (1P/2P) + 角色名 + "LV 1";
+ *    - (136, 44): 流派名称 (かくとうか / カンフー / じゅうどうか...);
+ * 3. 窗口 3 (左下数值框: 1,9 / 21x14):
+ *    - 10 项能力双列对齐 (HP/ぶき, てわざ/ぶきなげ, あしわざ/ぼうぎょ, なげわざ/すばやさ, ばね/りばーす);
+ * 4. 窗口 4 (右下必杀技框: 23,9 / 15x11):
+ *    - (200, 78): "ひっさつ　わざ";
+ *    - (192, 96 + 24*j): 3 个必杀技 (合体技带原版  实体心形图标 ♥);
+ * 5. 底部联动说明: "しようする　キャラを　えらんでください"。
  */
 class StoryCharSelectState extends h2d.Object {
 
@@ -36,7 +43,7 @@ class StoryCharSelectState extends h2d.Object {
 		45 => "ばくだんパンチ",
 		46 => "マッハキックⅡ",
 		47 => "マッハパンチⅡ",
-		130 => "♥ねっけつこうは"
+		130 => ""
 	];
 
 	var game:kd.core.Game;
@@ -79,26 +86,28 @@ class StoryCharSelectState extends h2d.Object {
 		var c = Assets.chars[curCharId % Assets.chars.length];
 		var palId = (currentSelectingPlayer == 0) ? game.p1Pal : game.p2Pal;
 
-		// 1. 左上窗口 (2,1 / 9x8: 72x64)
-		UiKit.menuWindowTiles(mainRoot, 2, 1, 9, 8, true);
-		var bgTile = h2d.Tile.fromColor(0xffc67100, 56, 48);
+		// 1. 窗口 1: 左上框 (sub_452045: 3, 1, 7, 7 -> X=24, Y=8, W=56, H=56)
+		UiKit.menuWindowTiles(mainRoot, 3, 1, 7, 7, true);
+		var bgTile = h2d.Tile.fromColor(0xffc57100, 48, 48);
 		var bgBm = new h2d.Bitmap(bgTile, mainRoot);
-		bgBm.x = 24; bgBm.y = 16;
+		bgBm.x = 28; bgBm.y = 12;
 
-		// 角色全身站姿预览
-		previewSprite = CharGfx.preview(curCharId % Assets.chars.length, palId % 13, previewRoot);
+		// 角色战斗姿势 (sub_47900E 动作 1u -> Frame 1 战斗架势)
+		previewSprite = new FighterSprite(previewRoot);
+		CharGfx.apply(previewSprite, c.typeId, palId % 13, c.faceId, c.headId, c.skinId);
+		CharGfx.setFrame(previewSprite, 1); // 战斗架势!
 		previewSprite.x = 52;
 		previewSprite.y = 52;
 
-		// 2. 右上窗口 (11,1 / 27x8: 216x64)
-		UiKit.menuWindowTiles(mainRoot, 11, 1, 27, 8, true);
+		// 2. 窗口 2: 右上框 (sub_452045: 13, 1, 24, 7 -> X=104, Y=8, W=192, H=56)
+		UiKit.menuWindowTiles(mainRoot, 13, 1, 24, 7, true);
 		var pLabel = (currentSelectingPlayer == 0) ? "1P" : "2P";
-		KFont.drawText(mainRoot, 108, 24, '　　　LV 1');
+		KFont.drawText(mainRoot, 136, 20, '　　　LV  1');
 		var fType = (c.typeId < FIGHT_TYPES.length) ? FIGHT_TYPES[c.typeId] : "かくとうか";
-		KFont.drawText(mainRoot, 108, 48, fType);
+		KFont.drawText(mainRoot, 136, 44, fType);
 
-		// 3. 左下窗口 - 10项属性双列 (1,9 / 19x16: 152x128)
-		UiKit.menuWindowTiles(mainRoot, 1, 9, 19, 16, true);
+		// 3. 窗口 3: 左下数值框 (sub_452045: 1, 9, 21, 14 -> X=8, Y=72, W=168, H=112)
+		UiKit.menuWindowTiles(mainRoot, 1, 9, 21, 14, true);
 		var statRows = [
 			{ l1: "HP", v1: c.hp, l2: "ぶき", v2: c.weapon },
 			{ l1: "てわざ", v1: c.punch, l2: "ぶきなげ", v2: c.wt },
@@ -109,28 +118,28 @@ class StoryCharSelectState extends h2d.Object {
 		for( ri in 0...statRows.length ) {
 			var r = statRows[ri];
 			var y = 84 + ri * 20;
-			// 左列 (X=16..84)
-			KFont.drawText(mainRoot, 16, y, r.l1);
-			KFont.drawRight(mainRoot, 84, y, Std.string(r.v1));
-			// 右列 (X=92..152)
-			KFont.drawText(mainRoot, 92, y, r.l2);
-			KFont.drawRight(mainRoot, 152, y, Std.string(r.v2));
+			// 左列 (sub_459E91: X=20, 数值右对齐至 X=76)
+			KFont.drawText(mainRoot, 20, y, r.l1);
+			KFont.drawRight(mainRoot, 76, y, Std.string(r.v1));
+			// 右列 (sub_459E91: X=100, 数值右对齐至 X=156)
+			KFont.drawText(mainRoot, 100, y, r.l2);
+			KFont.drawRight(mainRoot, 156, y, Std.string(r.v2));
 		}
 
-		// 4. 右下窗口 - 必杀技列表 (20,9 / 19x16: 152x128)
-		UiKit.menuWindowTiles(mainRoot, 20, 9, 19, 16, true);
-		KFont.drawText(mainRoot, 180, 84, "ひっさつ　わざ");
+		// 4. 窗口 4: 右下必杀技框 (sub_452045: 23, 9, 15, 11 -> X=184, Y=72, W=120, H=88)
+		UiKit.menuWindowTiles(mainRoot, 23, 9, 15, 11, true);
+		KFont.drawText(mainRoot, 200, 78, "ひっさつ　わざ");
 
 		var sps = c.specials;
 		for( si in 0...3 ) {
 			var spId = (si < sps.length) ? sps[si] : 0;
 			var name = SPECIAL_NAMES.exists(spId) ? SPECIAL_NAMES[spId] : "";
 			if( name != "" ) {
-				KFont.drawText(mainRoot, 172, 108 + si * 24, name);
+				KFont.drawText(mainRoot, 192, 96 + si * 24, name);
 			}
 		}
 
-		// 5. 底部说明
+		// 5. 底部说明 (16, 208)
 		if( descRoot != null ) descRoot.remove();
 		var prompt = (currentSelectingPlayer == 0) ? "しようする　キャラを　えらんでください" : "パートナーを　えらんでください";
 		descRoot = KFont.drawMulti(this, 16, 208, prompt);
