@@ -36,6 +36,7 @@ class MenuState extends h2d.Object {
 	var configRoot:h2d.Object = null;
 	var inConfig = false;
 	var tickCount = 0;
+	var sys4Tile:h2d.Tile = null;
 
 	public function new(game:kd.core.Game) {
 		super();
@@ -45,6 +46,20 @@ class MenuState extends h2d.Object {
 
 	function build() {
 		if( itemRoot != null ) return;
+		sys4Tile = kd.res.Assets.system04;
+		// 背景: System04 KUNIO・RIKI 标志块 (0,0,40,16 两行交替) 平铺,
+		// 底部 32px 留黑为说明区 (原版菜单背景, C 代码以 (0,0,40,8) 载入 System04)
+		var sys4 = kd.res.Assets.system04;
+		if( sys4 != null ) {
+			var logo = sys4.sub(0, 0, 40, 16);
+			var bg = new h2d.Object(this);
+			for( ry in 0...13 )
+				for( cx in 0...8 ) {
+					var b = new h2d.Bitmap(logo, bg);
+					b.x = cx * 40;
+					b.y = ry * 16;
+				}
+		}
 		// 窗口 1: 标题 (图块 14,2 / 11x4)
 		UiKit.windowTiles(this, 14, 2, 11, 4);
 		KFont.drawText(this, 112 + 44, 16 + 12, "モードセレクト", 4);
@@ -53,7 +68,7 @@ class MenuState extends h2d.Object {
 		itemRoot = new h2d.Object(this);
 		for( i in 0...ITEMS.length )
 			KFont.drawText(itemRoot, 112, 72 + i * 16, ITEMS[i]);
-		// 光标: 字体表 -> 箭头字形 (184), 闪烁
+		// 光标: 字体表 -> 箭头字形 (与原版 ▶ 一致), 闪烁
 		cursorIcon = new h2d.Bitmap(KFont.sheet.sub(8 * (184 % 16), 8 * Std.int(184 / 16), 8, 8), this);
 		cursorIcon.x = 100;
 		cursorIcon.y = 72;

@@ -48,6 +48,7 @@ class Assets {
 	public static var system02:h2d.Tile = null;   // 144x40 战斗 HUD (HP 条/脸图标/标签)
 	public static var damageFont:h2d.Tile = null; // 80x8 伤害数字 0-9
 	public static var effect01:h2d.Tile = null;   // 32x152 打击火花/状态文字
+	public static var system04:h2d.Tile = null;   // 40x32 KUNIO・RIKI 标志(背景平铺) + 5帧光标
 
 	public static var onLoaded:Void->Void = null;
 
@@ -95,6 +96,7 @@ class Assets {
 		Kd.load("Graphic/System02.bmp", b -> Bmp.parse(b), bmp -> { system02 = kd.gfx.Bmp2Tile.get("sys02", bmp, bmp.palette, 0); log('System02.bmp'); });
 		Kd.load("Graphic/DamageFont.bmp", b -> Bmp.parse(b), bmp -> { damageFont = kd.gfx.Bmp2Tile.get("dmgfont", bmp, bmp.palette, 0); log('DamageFont.bmp'); });
 		Kd.load("Graphic/Effect01.bmp", b -> Bmp.parse(b), bmp -> { effect01 = kd.gfx.Bmp2Tile.get("eff01", bmp, bmp.palette, 0); log('Effect01.bmp'); });
+		Kd.load("Graphic/System04.bmp", b -> Bmp.parse(b), bmp -> { system04 = kd.gfx.Bmp2Tile.get("sys04", bmp, bmp.palette, 0); log('System04.bmp'); });
 
 		Kd.load("Graphic/Weapon.bmp", b -> Bmp.parse(b), bmp -> { weaponBmp = bmp; log('Weapon.bmp'); });
 		Kd.load("Data/WeaponCG.dat", b -> CharGraphic.parse(b), cg -> { weaponCg = cg; log('WeaponCG.dat ${cg.length} 帧'); });
