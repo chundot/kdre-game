@@ -44,7 +44,7 @@ class Bmp {
 			var bl = b.get(palOffset + i * 4);
 			var gr = b.get(palOffset + i * 4 + 1);
 			var rd = b.get(palOffset + i * 4 + 2);
-			palette.push({ r: rd, g: gr, b: bl, a: i == 0 ? 0 : 255 });
+			palette.push({ r: rd, g: gr, b: bl, a: 255 });
 		}
 
 		return { width: width, height: height, pixels: pixels, palette: palette };

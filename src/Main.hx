@@ -58,20 +58,32 @@ class Main extends hxd.App {
 
 	override function onResize() {
 		super.onResize();
-		if( s2d != null ) s2d.checkResize();
+		fitCanvas();
 	}
 
-	/** 使 canvas 物理尺寸跟随窗口 (headless/浏览器 resize 无事件时也生效) */
+	/** 使 canvas 物理尺寸与 CSS 尺寸保持 320x240 的强制整数倍 (Pixel-Perfect Integer Scaling) */
 	function fitCanvas() {
 		#if js
-		var cv = js.Syntax.code("document.getElementById('webgl')");
-		var w = js.Syntax.code("window.innerWidth");
-		var h = js.Syntax.code("window.innerHeight");
-		cv.width = w;
-		cv.height = h;
+		var cv:js.html.CanvasElement = cast js.Browser.document.getElementById('webgl');
+		if( cv == null ) return;
+		var winW:Float = js.Browser.window.innerWidth;
+		var winH:Float = js.Browser.window.innerHeight;
+		// 强制计算最大整数倍比例 (如 1x, 2x, 3x, 4x...)，彻底消除非整数缩放带来的 1px 细线缝隙
+		var scale = Math.max(1, Math.min(Math.floor(winW / 320), Math.floor(winH / 240)));
+		var targetW = Std.int(320 * scale);
+		var targetH = Std.int(240 * scale);
+
+		cv.width = targetW;
+		cv.height = targetH;
+		cv.style.width = targetW + "px";
+		cv.style.height = targetH + "px";
+
 		haxe.Timer.delay(() -> {
-			if( s2d != null ) s2d.checkResize();
-		}, 100);
+			if( s2d != null ) {
+				s2d.scaleMode = Stretch(320, 240);
+				s2d.checkResize();
+			}
+		}, 50);
 		#end
 	}
 
