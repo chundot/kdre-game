@@ -11,7 +11,9 @@ class CharGraphic {
 
 	public static function parse(b:haxe.io.Bytes):Array<CharGraphicFrame> {
 		if( b == null || b.length < 15 ) return [];
-		var offset = 12; // "CharGraphic\0"
+		var magic = b.getString(0, 12);
+		var isWp = magic.indexOf("WpGraphic") >= 0;
+		var offset = 12;
 		var version = b.get(offset++);
 		var frameCount : Int = b.getUInt16(offset);
 		offset += 2;
@@ -21,20 +23,28 @@ class CharGraphic {
 		for( i in 0...frameCount ) {
 			if( offset >= b.length ) break;
 
-			var facePattern = b.get(offset);
-			var headOffsetX : Int = b.get(offset + 1);
-			if( headOffsetX >= 128 ) headOffsetX -= 256;
-			var headOffsetY : Int = b.get(offset + 2);
-			if( headOffsetY >= 128 ) headOffsetY -= 256;
-			var flipFlags = b.get(offset + 3);
-			var layer = b.get(offset + 4);
-			var flags = [facePattern, headOffsetX, headOffsetY, flipFlags, layer];
-			offset += 5;
+			var facePattern = 0;
+			var headOffsetX = 0;
+			var headOffsetY = 0;
+			var layer = 0;
+			var flags = [0, 0, 0, 0, 0];
 
-			if( version == 2 ) offset += 4;
+			if( !isWp ) {
+				facePattern = b.get(offset);
+				headOffsetX = b.get(offset + 1);
+				if( headOffsetX >= 128 ) headOffsetX -= 256;
+				headOffsetY = b.get(offset + 2);
+				if( headOffsetY >= 128 ) headOffsetY -= 256;
+				var flipFlags = b.get(offset + 3);
+				layer = b.get(offset + 4);
+				flags = [facePattern, headOffsetX, headOffsetY, flipFlags, layer];
+				offset += 5;
+
+				if( version == 2 ) offset += 4;
+			}
 
 			var partCount = 2;
-			if( version != 0 ) {
+			if( isWp || version != 0 ) {
 				partCount = b.get(offset);
 				offset += 1;
 			}

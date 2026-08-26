@@ -76,6 +76,33 @@ class KFont {
 			if( GLYPHS[i] != 0 ) one.set(String.fromCharCode(GLYPHS[i]), i);
 			i++;
 		}
+		// 自动建立 ASCII 半角字符与全角字形的双向映射
+		for( c in 0...26 ) {
+			var uc = String.fromCharCode("A".code + c);
+			var g = one.get(String.fromCharCode(0xFF21 + c));
+			if( g != null ) one.set(uc, g);
+			var lc = String.fromCharCode("a".code + c);
+			var g2 = one.get(String.fromCharCode(0xFF41 + c));
+			if( g2 != null ) one.set(lc, g2);
+		}
+		for( d in 0...10 ) {
+			var dc = String.fromCharCode("0".code + d);
+			var g = one.get(String.fromCharCode(0xFF10 + d));
+			if( g != null ) one.set(dc, g);
+		}
+		one.set(" ", 0);
+		one.set("　", 0);
+		one.set("%", 133);
+		one.set("(", 196);
+		one.set(")", 197);
+		one.set("+", 227);
+		one.set(":", 135);
+		one.set("/", 134);
+		one.set("!", 131);
+		one.set("?", 132);
+		one.set("-", 129);
+		one.set(".", 193);
+
 		for( p in GLYPH_PAIRS ) two.set(p.s, p.g);
 		i = 0;
 		while( i < DAKUTEN.length ) {

@@ -4,17 +4,17 @@ import kd.res.Assets;
 
 /**
  * ConfigState — 完整复刻原版设置菜单 (KD.exe 状态 5, 6, 7)。
- * 完美匹配原版截图:
+ * 完美对齐原版截图:
  * 1. 主设置菜单 (State 5: sub_44E835 / sub_4557D1):
  *    - 标题窗口 (13,1 / 14x3): "コンフィグ　メニュー";
- *    - 主设置窗口 (10,5 / 20x18): 7 行滚动视口, 右对齐数值 (X=224), ▲/▼ 闪烁指示符;
+ *    - 主设置窗口 (10,5 / 20x18): 居中纵向 7 行滚动视口 (Y=58..154), 右对齐数值 (X=224), ▲/▼ 闪烁指示符;
  * 2. 武器出现率设置 (State 6: sub_466E2D / sub_466F20):
  *    - 顶部头条窗口 (2,1 / 25x3): "のこりポイント" + " %4dP( %3d.%02d%%)";
- *    - 主窗口 (2,4 / 36x19): 2列x4行 8 个武器槽位, #C67100 纯色底框 + 居中武器图标 + 点数 + 百分比;
+ *    - 主窗口 (2,4 / 36x19): 2列x4行 8 个武器槽位, #C67100 纯色底框 + 居中武器图标 (WeaponCG/TP) + 点数 + 百分比;
  *    - 总点数 140P, Select(Shift) 清零, 左右微调;
  * 3. 键位设置 (State 7: sub_44FE2E / sub_455268):
  *    - 全屏大窗 (1,1 / 38x22): DEVICE / 方向键 / A,B,C,A+B,A+C / SELECT,START;
- *    - 1P..4P 键位表格展示与播放器切换。
+ *    - 1P..4P 键位表格展示与玩家切换。
  */
 class ConfigState extends h2d.Object {
 
@@ -126,18 +126,18 @@ class ConfigState extends h2d.Object {
 		UiKit.menuWindowTiles(mainRoot, 13, 1, 14, 3, true);
 		KFont.drawText(mainRoot, 160, 16, "コンフィグ　メニュー", 4);
 
-		// 主窗口 (10,5 / 20x18)
+		// 主窗口 (10,5 / 20x18: 160x144, Y=40..184)
 		UiKit.menuWindowTiles(mainRoot, 10, 5, 20, 18, true);
 
 		// 上下指示符
 		upArrow = new h2d.Bitmap(KFont.sheet.sub(8 * (199 % 16), 8 * Std.int(199 / 16), 8, 8), mainRoot);
-		upArrow.x = 156; upArrow.y = 44;
+		upArrow.x = 156; upArrow.y = 46;
 		downArrow = new h2d.Bitmap(KFont.sheet.sub(8 * (200 % 16), 8 * Std.int(200 / 16), 8, 8), mainRoot);
-		downArrow.x = 156; downArrow.y = 168;
+		downArrow.x = 156; downArrow.y = 170;
 
 		// 光标
 		cursorIcon = new h2d.Bitmap(KFont.sheet.sub(8 * (54 % 16), 8 * Std.int(54 / 16), 8, 8), mainRoot);
-		cursorIcon.x = 92; cursorIcon.y = 60;
+		cursorIcon.x = 92; cursorIcon.y = 58;
 
 		itemRoot = new h2d.Object(mainRoot);
 		refreshMainItems();
@@ -150,16 +150,16 @@ class ConfigState extends h2d.Object {
 		for( i in 0...7 ) {
 			var idx = scrollOffset + i;
 			if( idx >= ITEMS.length ) break;
-			var y = 60 + i * 16;
+			var y = 58 + i * 16;
 			// 选项名称 (104, y)
 			KFont.drawText(itemRoot, 104, y, ITEMS[idx]);
-			// 选项值 (右对齐至 X=224, 完美对齐原版截图)
+			// 选项值 (右对齐至 X=224, 完美对齐原版截图 1)
 			var valStr = getValueString(idx);
 			if( valStr != "" ) {
 				KFont.drawRight(itemRoot, 224, y, valStr);
 			}
 		}
-		cursorIcon.y = 60 + (sel - scrollOffset) * 16;
+		cursorIcon.y = 58 + (sel - scrollOffset) * 16;
 	}
 
 	function getValueString(idx:Int):String {
@@ -169,7 +169,7 @@ class ConfigState extends h2d.Object {
 			case 2: hitStop ? "ON" : "OFF";
 			case 3: sameChar ? "ON" : "OFF";
 			case 4: damageDisplay ? "ON" : "OFF";
-			case 5: KFont.fw(weaponCount);
+			case 5: Std.string(weaponCount);
 			case 6: attackButtonGuard ? "ON" : "OFF";
 			case 7: randomMartialType ? "ON" : "OFF";
 			default: "";
@@ -225,24 +225,24 @@ class ConfigState extends h2d.Object {
 			var xLeft = 136 * col + 36;
 			var yTop = 34 * row + 44;
 
-			// 1. 棕黄色底框 (24x24, #C67100 / 原版 sub_49FFEC(0xC6, 0x71, 0))
+			// 1. 棕黄色底框 (24x24, #C67100 / sub_49FFEC(0xC6, 0x71, 0))
 			var bgTile = h2d.Tile.fromColor(0xffc67100, 24, 24);
 			var bgBm = new h2d.Bitmap(bgTile, weaponItemsRoot);
 			bgBm.x = xLeft; bgBm.y = yTop;
 
-			// 2. 居中武器图标 (来自 WeaponCG.dat + WeaponTP.dat)
-			drawWeaponIcon(weaponItemsRoot, wIdx, xLeft + 12, yTop + 12);
+			// 2. 居中武器图标 (xLeft + 12, yTop + 20)
+			drawWeaponIcon(weaponItemsRoot, wIdx, xLeft + 12, yTop + 20);
 
 			// 3. 点数 (X=xLeft+48, Y=yTop+4)
 			var pts = weaponPoints[wIdx];
 			var ptsStr = StringTools.lpad(Std.string(pts), " ", 2) + "P";
-			KFont.drawText(weaponItemsRoot, xLeft + 44, yTop + 4, ptsStr);
+			KFont.drawText(weaponItemsRoot, xLeft + 48, yTop + 4, ptsStr);
 
 			// 4. 百分比 (X=xLeft+32, Y=yTop+16)
 			var pct100 = Std.int(10000 * pts / 140);
 			var pctStr = "(" + StringTools.lpad(Std.string(Std.int(pct100 / 100)), " ", 3) + "." +
 				StringTools.lpad(Std.string(pct100 % 100), "0", 2) + "%)";
-			KFont.drawText(weaponItemsRoot, xLeft + 28, yTop + 16, pctStr);
+			KFont.drawText(weaponItemsRoot, xLeft + 32, yTop + 16, pctStr);
 		}
 
 		// 更新光标位置
@@ -274,8 +274,8 @@ class ConfigState extends h2d.Object {
 					var tile0 = tIdx - 1;
 					var subTile = tex.sub((tile0 % 16) * 8, Std.int(tile0 / 16) * 8, 8, 8);
 					var bm = new h2d.Bitmap(subTile, parent);
-					bm.x = cx + part.offsetX + (flipX ? (pat.width - 1 - c) * 8 : c * 8) - 4;
-					bm.y = cy + part.offsetY + (flipY ? (pat.height - 1 - r) * 8 : r * 8) - 4;
+					bm.x = cx + part.offsetX + (flipX ? (pat.width - 1 - c) * 8 : c * 8);
+					bm.y = cy + part.offsetY + (flipY ? (pat.height - 1 - r) * 8 : r * 8);
 					if( flipX ) { bm.scaleX = -1; bm.x += 8; }
 					if( flipY ) { bm.scaleY = -1; bm.y += 8; }
 				}
@@ -441,7 +441,7 @@ class ConfigState extends h2d.Object {
 				refreshWeaponMenu();
 			}
 
-			// J / K 增减当前选中武器的点数
+			// J / L 增减当前选中武器的点数
 			if( hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.L) ) {
 				weaponPoints[weaponSel] = (weaponPoints[weaponSel] + 1) % 141;
 				refreshWeaponMenu();

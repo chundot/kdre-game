@@ -117,7 +117,8 @@ class Assets {
 		var done = chars.length > 0 && palettes.length >= 13 && headBmp != null && faceBmp != null
 			&& bodyBmps.length >= 5 && baseCg.length > 0 && baseTp.length > 0
 			&& specCg.length >= 5 && specTp.length >= 5
-			&& misuzuBmp != null && misuzuCg.length > 0 && ddBmp != null && ddCg.length > 0;
+			&& misuzuBmp != null && misuzuCg.length > 0 && ddBmp != null && ddCg.length > 0
+			&& weaponBmp != null && weaponCg.length > 0 && weaponTp.length > 0;
 		if( done ) {
 			if( onLoaded != null ) {
 				var cb = onLoaded;
