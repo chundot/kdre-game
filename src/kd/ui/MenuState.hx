@@ -61,10 +61,11 @@ class MenuState extends h2d.Object {
 		for( i in 0...ITEMS.length )
 			KFont.drawText(itemRoot, 128, 72 + i * 16, ITEMS[i]);
 
-		// 4. 光标: 字体表 -> 箭头字形 (与原版 ▶ 一致), 闪烁
-		cursorIcon = new h2d.Bitmap(KFont.sheet.sub(8 * (184 % 16), 8 * Std.int(184 / 16), 8, 8), this);
-		cursorIcon.x = 112;
+		// 4. 光标: 字体表 -> 54 号实心三角箭头 (>> / sub_4805DF asc_4B6B6C), 常亮不闪烁
+		cursorIcon = new h2d.Bitmap(KFont.sheet.sub(8 * (54 % 16), 8 * Std.int(54 / 16), 8, 8), this);
+		cursorIcon.x = 116;
 		cursorIcon.y = 72;
+		cursorIcon.visible = true;
 		updateDesc();
 	}
 
@@ -107,7 +108,6 @@ class MenuState extends h2d.Object {
 			sel = (sel + 1) % ITEMS.length;
 			updateDesc();
 		}
-		cursorIcon.visible = (tickCount / 24) % 2 < 1;
 		if( hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.ENTER) ) {
 			switch( sel ) {
 				case 0: // ストーリーモード
