@@ -76,6 +76,10 @@ class UiKit {
 		return menuWindowTiles(parent, tx, ty, tw, th, true);
 	}
 
+	public static var bgTileMap:Array<Array<Int>> = [
+		for( c in 0...40 ) [for( r in 0...30 ) 0]
+	];
+
 	/**
 	 * 绘制原版菜单背景 (System04.bmp, 复刻 sub_451EB5):
 	 * 1. 行 0..23 (y=0..191): 错位砖块平铺 KUNIO・RIKI 标志 (40x8, 8px 错位)
@@ -98,6 +102,11 @@ class UiKit {
 				b.y = r * 8;
 				x += 40;
 			}
+			for( c in 0...40 ) {
+				var offset = Std.int((c * 8 - startX) / 8) % 5;
+				if( offset < 0 ) offset += 5;
+				bgTileMap[c][r] = offset;
+			}
 		}
 		// 行 24 (y=192): 分隔线 (Pattern 9: (32, 24, 8, 8))
 		var div = sys4.sub(32, 24, 8, 8);
@@ -110,6 +119,9 @@ class UiKit {
 		var black = new h2d.Bitmap(h2d.Tile.fromColor(0x000000, 320, 40, 1.0), root);
 		black.x = 0;
 		black.y = 200;
+		for( r in 24...30 ) {
+			for( c in 0...40 ) bgTileMap[c][r] = 10;
+		}
 
 		return root;
 	}
@@ -118,6 +130,7 @@ class UiKit {
 	 * 绘制原版对话框窗口 (System04.bmp, 复刻 sub_452045):
 	 * - 9-Slice 窗框 + 纯黑内部填充 (Pattern 0..8)
 	 * - 1 格黑影 (右侧与下方, 使用 System04 Row 1 的 5 组 8x8 阴影切片)
+	 * - 严格遵循 sub_452045: 仅当目标瓦片属于背景 (< 5) 时才绘制阴影，绝不遮挡窗口内部!
 	 */
 	public static function menuWindowTiles(parent:h2d.Object, tx:Int, ty:Int, tw:Int, th:Int, hasShadow:Bool = true):h2d.Object {
 		var root = new h2d.Object(parent);
@@ -142,22 +155,15 @@ class UiKit {
 			for( k in 0...5 ) sys4.sub(k * 8, 8, 8, 8)
 		];
 
-		inline function getBgSlice(c:Int, r:Int):Int {
-			var rowStart = 8 * ((r + 1) % 5) - 40;
-			var offset = Std.int((c * 8 - rowStart) / 8) % 5;
-			if( offset < 0 ) offset += 5;
-			return offset;
-		}
-
-		// 阴影 (右侧与下方, 先于窗口绘制或平级绘制)
+		// 阴影 (右侧与下方, 仅在未被窗口遮挡的背景上绘制)
 		if( hasShadow ) {
 			// 右侧阴影 (从 ty+1 到 ty+th)
 			var sc = tx + tw;
 			if( sc < 40 ) {
 				for( m in 0...th ) {
 					var sr = ty + m + 1;
-					if( sr < 24 ) {
-						var sIdx = getBgSlice(sc, sr);
+					if( sr < 24 && bgTileMap[sc][sr] < 5 ) {
+						var sIdx = bgTileMap[sc][sr];
 						var bm = new h2d.Bitmap(shadows[sIdx], root);
 						bm.x = sc * 8;
 						bm.y = sr * 8;
@@ -169,8 +175,8 @@ class UiKit {
 			if( sr < 24 ) {
 				for( k in 0...tw ) {
 					var sc = tx + k + 1;
-					if( sc < 40 ) {
-						var sIdx = getBgSlice(sc, sr);
+					if( sc < 40 && bgTileMap[sc][sr] < 5 ) {
+						var sIdx = bgTileMap[sc][sr];
 						var bm = new h2d.Bitmap(shadows[sIdx], root);
 						bm.x = sc * 8;
 						bm.y = sr * 8;
@@ -179,9 +185,15 @@ class UiKit {
 			}
 		}
 
-		// 窗口主体
+		// 窗口主体并更新网格状态 (标记为已被窗口覆盖 >= 10, 阻止子窗口在其上绘制背景阴影)
 		for( i in 0...th ) {
 			for( j in 0...tw ) {
+				var c = tx + j;
+				var r = ty + i;
+				if( c < 40 && r < 30 ) {
+					bgTileMap[c][r] = 10;
+				}
+
 				var t:h2d.Tile;
 				if( i == 0 && j == 0 ) t = pat1_tl;
 				else if( i == 0 && j == tw - 1 ) t = pat3_tr;
@@ -194,8 +206,8 @@ class UiKit {
 				else t = pat0_black;
 
 				var bm = new h2d.Bitmap(t, root);
-				bm.x = (tx + j) * 8;
-				bm.y = (ty + i) * 8;
+				bm.x = c * 8;
+				bm.y = r * 8;
 			}
 		}
 
