@@ -166,6 +166,38 @@ class Game {
 		});
 	}
 
+	public function gotoSaveSelect() {
+		transitionTo(() -> {
+			kd.res.SoundBank.playBgm("Menu");
+			var s = new kd.ui.SaveSelectState(this);
+			switchTo(s, () -> s.tick());
+		});
+	}
+
+	public function gotoStoryConfig() {
+		transitionTo(() -> {
+			kd.res.SoundBank.playBgm("Menu");
+			var s = new kd.ui.StoryConfigState(this);
+			switchTo(s, () -> s.tick());
+		});
+	}
+
+	public function gotoStoryCharSelect() {
+		transitionTo(() -> {
+			kd.res.SoundBank.playBgm("CharSel");
+			var s = new kd.ui.StoryCharSelectState(this);
+			switchTo(s, () -> s.tick());
+		});
+	}
+
+	public function gotoCharCreate() {
+		transitionTo(() -> {
+			kd.res.SoundBank.playBgm("Menu");
+			var s = new kd.ui.CharCreateState(this);
+			switchTo(s, () -> s.tick());
+		});
+	}
+
 	public function gotoCharSelect() {
 		transitionTo(() -> {
 			kd.res.SoundBank.playBgm("CharSel");
