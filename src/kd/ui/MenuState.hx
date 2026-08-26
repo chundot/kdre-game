@@ -19,22 +19,12 @@ class MenuState extends h2d.Object {
 		"ただ　ひたすらに　たたかいつづける\nモードです",
 		"せっていを　へんこうすることが\nできます",
 	];
-	// コンフィグ页 (操作说明; 仅用原版字体表内字形)
-	static final CONFIG_LINES = [
-		"1>: カーソルキー　Ｊパンチ　Ｋキック",
-		"　　Ｌガード　Ｅｎｔｅｒスタート",
-		"2>: ＷＡＳＤ　Ｆパンチ　Ｇキック　Ｈガード",
-		"Ａ＋Ｂジャンプ　Ａ＋Ｃつかむ",
-		"ダッシュ　=　２回押し",
-	];
 
 	var game:kd.core.Game;
 	var sel = 0;
 	var itemRoot:h2d.Object;
 	var cursorIcon:h2d.Bitmap;
 	var descRoot:h2d.Object;
-	var configRoot:h2d.Object = null;
-	var inConfig = false;
 	var tickCount = 0;
 	var sys4Tile:h2d.Tile = null;
 
@@ -75,31 +65,9 @@ class MenuState extends h2d.Object {
 		if( cursorIcon != null ) cursorIcon.y = 72 + sel * 16;
 	}
 
-	function showConfig() {
-		destroyConfig();
-		configRoot = new h2d.Object(this);
-		UiKit.windowTiles(configRoot, 4, 4, 32, 18);
-		KFont.drawText(configRoot, 32, 12, "コンフィグ", 4);
-		for( i in 0...CONFIG_LINES.length )
-			KFont.drawText(configRoot, 16, 40 + i * 16, CONFIG_LINES[i]);
-		KFont.drawText(configRoot, 16, 160, "Ｋ/ＥＳＣ　もどる");
-	}
-
-	function destroyConfig() {
-		if( configRoot != null ) { configRoot.remove(); configRoot = null; }
-	}
-
 	public function tick() {
 		tickCount++;
 		if( KFont.sheet == null || itemRoot == null || game.inTransition() ) return;
-		if( inConfig ) {
-			if( hxd.Key.isPressed(hxd.Key.K) || hxd.Key.isPressed(hxd.Key.ESCAPE)
-				|| hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.ENTER) ) {
-				inConfig = false;
-				destroyConfig();
-			}
-			return;
-		}
 		if( hxd.Key.isPressed(hxd.Key.UP) || hxd.Key.isPressed(hxd.Key.W) ) {
 			sel = (sel + ITEMS.length - 1) % ITEMS.length;
 			updateDesc();
@@ -127,8 +95,7 @@ class MenuState extends h2d.Object {
 					game.p2Cpu = true;
 					game.gotoCharSelect();
 				case 4: // コンフィグ
-					inConfig = true;
-					showConfig();
+					game.gotoConfig();
 				default:
 			}
 		}

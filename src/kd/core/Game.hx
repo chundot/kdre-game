@@ -158,6 +158,14 @@ class Game {
 		});
 	}
 
+	public function gotoConfig() {
+		transitionTo(() -> {
+			kd.res.SoundBank.playBgm("Menu");
+			var s = new kd.ui.ConfigState(this);
+			switchTo(s, () -> s.tick());
+		});
+	}
+
 	public function gotoCharSelect() {
 		transitionTo(() -> {
 			kd.res.SoundBank.playBgm("CharSel");
