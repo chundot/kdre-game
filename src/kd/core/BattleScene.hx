@@ -37,6 +37,7 @@ class BattleScene {
 	public var onDone:(Int)->Void = null;
 	public var pauseLogic:Bool = false;
 
+	public var seekTicks = 0;   // ?seek=N: 载入后同步推进的 tick 数 (调试)
 	public var mode:Int = 0;    // 0=对战 1=故事 2=生存 3=胜抜き 4=七面楚歌
 	public var extraCpus = 0;   // 七面楚歌: 追加 CPU 数
 
@@ -102,9 +103,17 @@ class BattleScene {
 			f1.x = 120;
 			f2.x = stage.stageW - 120;
 			battle.updateCamera();
+			// ?seek=N: 载入后同步推进 N tick (自动化截图用)
+			#if js
+			if( seekTicks > 0 ) {
+				pauseLogic = false;
+				for( i in 0...seekTicks ) tick(1 / 60);
+			}
+			#end
 		});
 
 		// 战斗回调
+		battle.onHit = (atk, tgt) -> spawnHitFx(tgt);
 		battle.onKo = f -> {
 			trace('KO: ${f.name}');
 			hud.showKo(f.name);
@@ -117,8 +126,8 @@ class BattleScene {
 
 		// HUD (仅显示 1P 与首位 CPU)
 		hud = new BattleHud(root);
-		hud.addFighter(f1, 8);
-		hud.addFighter(f2, 172);
+		hud.addFighter(f1, 0);
+		hud.addFighter(f2, 1);
 	}
 
 	function makeFighter(charId:Int, palIdx:Int, idx:Int, input:Null<kd.core.PlayerInput>):Fighter {
@@ -155,8 +164,49 @@ class BattleScene {
 		sp.headId = A.chars[f.charId].headId;
 	}
 
+	// ---- 打击表现: 伤害数字 (DamageFont) + 火花 (Effect01) ----
+	var popups:Array<{ obj:h2d.Object, t:Int }> = [];
+
+	/** 命中反馈: 火花一闪 + 伤害数字上浮 (DamageFont 8x8 数字, Effect01 火花) */
+	function spawnHitFx(t:Fighter) {
+		if( t.sprite == null ) return;
+		var root = new h2d.Object(root);
+		root.x = t.x - stage.scrollX;
+		root.y = t.y - t.z - 56;
+		if( Assets.effect01 != null ) {
+			var sp = new h2d.Bitmap(Assets.effect01.sub(16, 0, 16, 16), root);
+			sp.x = -8;
+		}
+		if( Assets.damageFont != null ) {
+			var n = t.lastDamage;
+			if( n <= 0 ) n = 1;
+			var digits = Std.string(n);
+			for( i in 0...digits.length ) {
+				var d = digits.charCodeAt(i) - "0".code;
+				if( d < 0 || d > 9 ) continue;
+				var b = new h2d.Bitmap(Assets.damageFont.sub(d * 8, 0, 8, 8), root);
+				b.x = -digits.length * 4 + i * 8;
+			}
+		}
+		popups.push({ obj: root, t: 0 });
+	}
+
 	public function tick(dt:Float) {
 		if( stage == null ) return;
+
+		// 打击弹出物生命周期 (40 tick: 上浮 + 淡出)
+		var i = 0;
+		while( i < popups.length ) {
+			var p = popups[i];
+			p.t++;
+			p.obj.y -= 0.5;
+			p.obj.alpha = p.t > 24 ? (40 - p.t) / 16 : 1;
+			if( p.t >= 40 ) {
+				p.obj.remove();
+				popups.splice(i, 1);
+			} else i++;
+		}
+
 
 		// 逻辑 60fps 定步
 		logicTick++;
@@ -183,7 +233,7 @@ class BattleScene {
 			f.resolveFrame();
 			var sp = f.sprite;
 			if( sp == null ) continue;
-			sp.flipped = f.facing < 0;
+			sp.flipped = f.facing > 0; // 帧0原生朝左: 朝右时才镜像 (viewer 同源)
 			var frame = f.currentFrame();
 			if( frame != null && sp.frameId != f.frameId ) sp.setFrame(frame);
 			sp.x = f.x;
@@ -195,7 +245,7 @@ class BattleScene {
 				sp.shadowGfx.alpha = Math.max(0.25, 1 - f.z / 160);
 			}
 		}
-		hud.refresh(battle.fighters, [8, 172]);
+		hud.refresh(battle.fighters, null);
 
 		// 结束处理
 		if( finishTimer > 0 ) {

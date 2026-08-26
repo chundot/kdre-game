@@ -43,6 +43,12 @@ class Assets {
 	public static var weaponCg:Array<CharGraphicFrame> = [];
 	public static var weaponTp:Array<TilePattern> = [];
 
+	// ---- 系统界面素材 (System*.bmp 等) ----
+	public static var system01:h2d.Tile = null;   // 320x64 窗口皮肤 (黑底白框)
+	public static var system02:h2d.Tile = null;   // 144x40 战斗 HUD (HP 条/脸图标/标签)
+	public static var damageFont:h2d.Tile = null; // 80x8 伤害数字 0-9
+	public static var effect01:h2d.Tile = null;   // 32x152 打击火花/状态文字
+
 	public static var onLoaded:Void->Void = null;
 
 	static function p2(s:Int):String {
@@ -84,6 +90,11 @@ class Assets {
 		Kd.load("Graphic/Double_Dragon.bmp", b -> Bmp.parse(b), bmp -> { ddBmp = bmp; log('Double_Dragon.bmp'); });
 		Kd.load("Data/Double_Dragon_CG.dat", b -> CharGraphic.parse(b), cg -> { ddCg = cg; log('Double_Dragon_CG.dat ${cg.length} 帧'); });
 		Kd.load("Data/Double_Dragon_TP.dat", b -> TilePat.parse(b), tp -> { ddTp = tp; log('Double_Dragon_TP.dat ${tp.length} 模式'); });
+
+		Kd.load("Graphic/System01.bmp", b -> Bmp.parse(b), bmp -> { system01 = kd.gfx.Bmp2Tile.get("sys01", bmp, bmp.palette, -1); log('System01.bmp'); });
+		Kd.load("Graphic/System02.bmp", b -> Bmp.parse(b), bmp -> { system02 = kd.gfx.Bmp2Tile.get("sys02", bmp, bmp.palette, 0); log('System02.bmp'); });
+		Kd.load("Graphic/DamageFont.bmp", b -> Bmp.parse(b), bmp -> { damageFont = kd.gfx.Bmp2Tile.get("dmgfont", bmp, bmp.palette, 0); log('DamageFont.bmp'); });
+		Kd.load("Graphic/Effect01.bmp", b -> Bmp.parse(b), bmp -> { effect01 = kd.gfx.Bmp2Tile.get("eff01", bmp, bmp.palette, 0); log('Effect01.bmp'); });
 
 		Kd.load("Graphic/Weapon.bmp", b -> Bmp.parse(b), bmp -> { weaponBmp = bmp; log('Weapon.bmp'); });
 		Kd.load("Data/WeaponCG.dat", b -> CharGraphic.parse(b), cg -> { weaponCg = cg; log('WeaponCG.dat ${cg.length} 帧'); });

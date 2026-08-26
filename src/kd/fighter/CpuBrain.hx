@@ -42,6 +42,11 @@ class CpuBrain {
 		var dx = target.x - fighter.x;
 		var dist = Math.abs(dx);
 		var toward = dx > 0 ? 1 : -1;
+		// 2.5D: 纵向对齐目标 (高度差 >12px 时 ↑↓ 走位)
+		var dy = target.y - fighter.y;
+		if( Math.abs(dy) > 12 ) {
+			if( dy > 0 ) inp.down = true; else inp.up = true;
+		}
 
 		switch( fighter.actionId ) {
 			case Aids.IDLE, Aids.IDLE_WINK, Aids.IDLE_LOOK, Aids.WALK:

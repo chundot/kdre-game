@@ -28,7 +28,7 @@ class StageView {
 	var objTile:h2d.Tile;
 	var objPatterns:Array<{ srcX:Int, srcY:Int, width:Int, height:Int }> = [];
 	var tick = 0;
-	var map:Null<StageMap>;
+	public var map:Null<StageMap>;
 	var shadowTile:h2d.Tile;
 	public var charRoot:h2d.Object;
 

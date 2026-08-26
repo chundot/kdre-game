@@ -37,6 +37,10 @@ class BattleState extends h2d.Object {
 		});
 
 		battle = new BattleScene(game.stageId, game.p1Char, game.p2Char, game.p1Pal, game.p2Pal, game.p2Cpu);
+		#if js
+		var m = new EReg("seek=([0-9]+)", "");
+		if( m.match(js.Browser.location.search) ) battle.seekTicks = Std.parseInt(m.matched(1));
+		#end
 		battle.mode = game.mode;
 		if( game.mode == 4 ) battle.extraCpus = 6; // 七面楚歌: 1P + 7 CPU
 		battle.start(game.app);

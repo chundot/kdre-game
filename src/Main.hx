@@ -20,17 +20,25 @@ class Main extends hxd.App {
 				kd.core.AutoTest.run();
 				return;
 			}
-			if( js.Browser.location.search.indexOf("demo=") >= 0 ) {
+			#end
+			game = new kd.core.Game(this);
+			#if js
+			// 调试钩子: 浏览器控制台/自动化可只读检查运行时状态
+			js.Syntax.code("window.__kd = {0}", game);
+			var q = js.Browser.location.search;
+			if( q.indexOf("demo=") >= 0 ) {
 				var m = ~/demo=([a-zA-Z0-9_]+)/;
 				var name = "Opening";
-				if( m.match(js.Browser.location.search) ) name = m.matched(1);
-				game = new kd.core.Game(this);
+				if( m.match(q) ) name = m.matched(1);
 				game.gotoDemo(name);
 				return;
 			}
-			if( js.Browser.location.search.indexOf("battle=1") >= 0 ) {
+			if( q.indexOf("menu=1") >= 0 ) {
+				game.gotoMenu();
+				return;
+			}
+			if( q.indexOf("battle=1") >= 0 ) {
 				// 调试: 跳过菜单直接进战斗 (P1 vs CPU, Stage01)
-				game = new kd.core.Game(this);
 				game.mode = 0;
 				game.p1Char = 0;
 				game.p2Char = 1;
@@ -40,12 +48,7 @@ class Main extends hxd.App {
 				game.gotoBattle();
 				return;
 			}
-			#end
-			game = new kd.core.Game(this);
-			#if js
-			// 调试钩子: 浏览器控制台/自动化可只读检查运行时状态
-			js.Syntax.code("window.__kd = {0}", game);
-			if( js.Browser.location.search.indexOf("flow=1") >= 0 ) {
+			if( q.indexOf("flow=1") >= 0 ) {
 				kd.core.FlowTest.run(game);
 			}
 			#end

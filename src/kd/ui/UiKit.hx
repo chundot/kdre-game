@@ -70,6 +70,7 @@ class UiKit {
 	/**
 	 * 原版对话框窗口 (System01.bmp 皮肤: 黑底 + 内缩 1px 白线, 320x240 逻辑像素)。
 	 * 复刻 sub_475630 窗口部件: 参数为 8px 图块单位 (x, y, w, h)。
+	 * 素材就绪时按 9-slice 取用 System01.bmp 实际边框, 否则程序化等效绘制。
 	 */
 	public static function windowTiles(parent:h2d.Object, tx:Int, ty:Int, tw:Int, th:Int):h2d.Object {
 		return window(parent, tx * 8, ty * 8, tw * 8, th * 8);
@@ -79,12 +80,44 @@ class UiKit {
 		var root = new h2d.Object(parent);
 		root.x = x;
 		root.y = y;
-		var g = new h2d.Graphics(root);
-		g.beginFill(0x000000, 1);
-		g.drawRect(0, 0, w, h);
-		g.endFill();
-		g.lineStyle(1, 0xffffff, 1);
-		g.drawRect(1, 1, w - 2, h - 2);
+		var sys = kd.res.Assets.system01;
+		if( sys != null && w >= 4 && h >= 4 ) {
+			// 9-slice: System01 (320x64) 边框 = 1px 外边距 + 1px 白线; 角块 2x2 取自四角
+			var B = 2;
+			var tl = sys.sub(0, 0, B, B), tr = sys.sub(320 - B, 0, B, B);
+			var bl = sys.sub(0, 64 - B, B, B), br = sys.sub(320 - B, 64 - B, B, B);
+			// 边线取 sheet 中段 1px 线段, 拉伸到目标长度
+			var top = sys.sub(160, 1, 1, 1), bot = sys.sub(160, 62, 1, 1);
+			var left = sys.sub(1, 32, 1, 1), right = sys.sub(318, 32, 1, 1);
+			inline function put(t:h2d.Tile, px:Float, py:Float, sx:Float, sy:Float) {
+				var b = new h2d.Bitmap(t, root);
+				b.x = px;
+				b.y = py;
+				b.scaleX = sx <= 0 ? 0.0001 : sx;
+				b.scaleY = sy <= 0 ? 0.0001 : sy;
+			}
+			put(tl, 0, 0, 1, 1);
+			put(tr, w - B, 0, 1, 1);
+			put(bl, 0, h - B, 1, 1);
+			put(br, w - B, h - B, 1, 1);
+			put(top, B, 0, w - B * 2, 1);
+			put(bot, B, h - 1, w - B * 2, 1);
+			put(left, 0, B, 1, h - B * 2);
+			put(right, w - 1, B, 1, h - B * 2);
+			// 内部黑底
+			var bg = new h2d.Bitmap(h2d.Tile.fromColor(1, 1, 0xff000000), root);
+			bg.x = B;
+			bg.y = B;
+			bg.scaleX = w - B * 2;
+			bg.scaleY = h - B * 2;
+		} else {
+			var g = new h2d.Graphics(root);
+			g.beginFill(0x000000, 1);
+			g.drawRect(0, 0, w, h);
+			g.endFill();
+			g.lineStyle(1, 0xffffff, 1);
+			g.drawRect(1, 1, w - 2, h - 2);
+		}
 		return root;
 	}
 }

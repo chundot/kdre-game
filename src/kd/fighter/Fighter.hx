@@ -30,6 +30,7 @@ class Fighter {
 	public var vx:Float = 0;
 	public var vy:Float = 0;                   // 垂直速度 (向下正)
 	public var vz:Float = 0;
+	public var lastDamage:Int = 0;              // 最近一次实伤 (伤害数字弹出用)
 	public var facing:Int = 1;                 // 1 右 / -1 左
 	public var onGround:Bool = true;
 
@@ -115,8 +116,12 @@ class Fighter {
 			case Aids.AIR:
 				applyGravity();
 				if( input != null ) applyAirControl();
-				if( z <= 0 && vy >= 0 ) {
+				if( vy >= 0 && y - z >= localGroundY() ) {
+					// 落到脚下局部地表 (2.5D: 可能是高台/斜坡)
+					y = localGroundY();
 					z = 0;
+					vy = 0;
+					onGround = true;
 					setState(Aids.LAND);
 					battle.onLand(this);
 				}
@@ -130,9 +135,12 @@ class Fighter {
 				if( animTick >= 10 ) setState(Aids.IDLE);
 			case Aids.BLOWBACK_START, Aids.LAUNCH_L, Aids.LAUNCH, Aids.LAUNCH_ARC, Aids.LAUNCH_HEAVY, Aids.BLOWBACK, Aids.FALL, Aids.S39, Aids.S41:
 				applyGravity();
-				if( z <= 0 && vy >= 0 ) {
+				if( vy >= 0 && y - z >= localGroundY() ) {
+					// 落地 → 滚地 (落点贴合局部地表)
+					y = localGroundY();
 					z = 0;
-					// 落地 → 滚地
+					vy = 0;
+					onGround = true;
 					var landRoll = [Aids.ROLL1, Aids.ROLL2, Aids.ROLL6][Std.int(Math.abs(vx) / 2) % 3];
 					setState(landRoll);
 				}
@@ -169,6 +177,14 @@ class Fighter {
 	function handleMoveInput(canAttack:Bool) {
 		var l = input.left, r = input.right;
 		vx = 0;
+		// 2.5D 纵向移动: ↑↓ 在地板层级间移动 (每列 8px 一级, 由 Battle 地形贴合校正)
+		if( input.up && !input.down ) {
+			y -= 1.2;
+			setWalkState();
+		} else if( input.down && !input.up ) {
+			y += 1.2;
+			setWalkState();
+		}
 		if( l && !r ) {
 			// 冲刺检测: 双击
 			if( input.dashed ) { setState(Aids.DASH); return; }
@@ -202,7 +218,7 @@ class Fighter {
 
 	public function jumpStart() {
 		setState(Aids.TAKEOFF);
-		vz = -jumpPower();
+		vy = -jumpPower();
 		onGround = false;
 		kd.res.SoundBank.playSe("Jump");
 	}
@@ -237,11 +253,19 @@ class Fighter {
 	public var holding:Null<Fighter> = null;
 
 	public function applyGravity() {
+		// 不在 0 处钳制: 落点由局部地表 (2.5D 地形) 决定, 见 localGroundY
 		if( z > 0 || vy > 0 ) {
 			vy += 0.45;
 			z -= vy;
-			if( z < 0 ) { z = 0; vy = 0; }
 		}
+	}
+
+	/** 脚下 x 处局部地表世界 Y (2.5D: 平台/斜坡随 x 变化; 无地图时为基准 176) */
+	public function localGroundY():Float {
+		var st = battle != null ? battle.stage : null;
+		if( st != null && st.mapReady() && st.map != null )
+			return st.map.groundYNear(x, y - z); // 以脚为参考; 1e9 = 落穴 (继续下落)
+		return 176;
 	}
 
 	function applyAirControl() {
@@ -273,6 +297,7 @@ class Fighter {
 
 	public function hurtFull(dmg:Int, from:Fighter, type:Int) {
 		hp -= dmg;
+		lastDamage = dmg;
 		guardHits = 0;
 		kd.res.SoundBank.playSe("Hit0" + (1 + Std.int(Math.random() * 8)));
 		if( hp <= 0 ) {

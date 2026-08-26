@@ -64,14 +64,39 @@ class Battle {
 			f.tick();
 		}
 
-		// 2. 被抱者位置同步 + 位移 + 舞台边界
+		// 2. 被抱者位置同步 + 位移 + 舞台边界 + 2.5D 地形贴合
 		var stageW = stage != null ? stage.stageW : 496;
 		for( f in fighters ) {
 			if( f.heldBy != null ) f.syncHeld();
+			var oldX = f.x;
 			f.x += f.vx;
 			if( f.x < 8 ) f.x = 8;
 			if( f.x > stageW - 8 ) f.x = stageW - 8;
 			f.vx = 0;
+			// 地面状态贴合局部地表 (sub_486633/486724): 上台阶 ≤8px 自动踏上,
+			// 更高台阶阻挡; 走下台阶/落穴转入 AIR 自然下落
+			if( f.heldBy == null && f.z <= 0 && f.vy == 0 && stage != null && stage.mapReady() ) {
+				var g = stage.map.groundYNear(f.x, f.y);
+				if( g < 1e8 ) {
+					if( g < f.y - 8 ) {
+						f.x = oldX; // 台阶过高 → 阻挡
+					} else if( g > f.y ) {
+						f.setStateHard(Aids.AIR); // 走落台阶 → 悬空下落
+						f.vy = 0;
+						f.onGround = false;
+					} else {
+						f.y = g;
+					}
+				} else if( stage.map.hasFloorAbove(f.x, f.y - 8) ) {
+					f.x = oldX; // 只有更高地板 (立面) → 阻挡
+				} else {
+					f.setStateHard(Aids.AIR); // 落穴 → 下落
+					f.vy = 0;
+					f.onGround = false;
+				}
+			}
+			// 掉出场景底部 → 即死 (落穴/边界)
+			if( f.y > 260 && !f.dead ) f.ko();
 		}
 
 		// 3. 攻击判定
