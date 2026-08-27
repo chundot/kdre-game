@@ -1,6 +1,7 @@
 package;
 
 import kd.res.Assets;
+import kd.ui.KFont;
 
 class Main extends hxd.App {
 
@@ -9,15 +10,23 @@ class Main extends hxd.App {
 	override function init() {
 		super.init();
 		hxd.Window.getInstance().title = "熱血格闘伝説 PC Remake (heaps.io)";
-		// 320x240 原生逻辑分辨率 (KD.exe sub_49DB43: 屏 320x240, 缩放 256/256)
-		s2d.scaleMode = Stretch(320, 240);
-		fitCanvas();
+		kd.core.Config.load();
+		#if js
+		js.Syntax.code("window.__cfg = {0}", kd.core.Config); // 调试句柄
+		js.Syntax.code("window.__kf = {0}", kd.ui.KFont);     // 调试句柄
+		#end
+		// 320x240 原生逻辑分辨率，使用 LetterBox 保证 4:3 画面完整且不被裁切
+		s2d.scaleMode = LetterBox(320, 240);
 
 		Assets.onLoaded = () -> {
 			#if js
 			if( js.Browser.location.search.indexOf("autotest") >= 0 ) {
 				kd.core.AutoTest.seven = js.Browser.location.search.indexOf("seven") >= 0;
 				kd.core.AutoTest.run();
+				return;
+			}
+			if( js.Browser.location.search.indexOf("jumptest=1") >= 0 ) {
+				kd.core.JumpTest.run();
 				return;
 			}
 			#end
@@ -58,38 +67,45 @@ class Main extends hxd.App {
 
 	override function onResize() {
 		super.onResize();
-		fitCanvas();
-	}
-
-	/** 使 canvas 物理尺寸与 CSS 尺寸保持 320x240 的强制整数倍 (Pixel-Perfect Integer Scaling) */
-	function fitCanvas() {
-		#if js
-		var cv:js.html.CanvasElement = cast js.Browser.document.getElementById('webgl');
-		if( cv == null ) return;
-		var winW:Float = js.Browser.window.innerWidth;
-		var winH:Float = js.Browser.window.innerHeight;
-		// 强制计算最大整数倍比例 (如 1x, 2x, 3x, 4x...)，彻底消除非整数缩放带来的 1px 细线缝隙
-		var scale = Math.max(1, Math.min(Math.floor(winW / 320), Math.floor(winH / 240)));
-		var targetW = Std.int(320 * scale);
-		var targetH = Std.int(240 * scale);
-
-		cv.width = targetW;
-		cv.height = targetH;
-		cv.style.width = targetW + "px";
-		cv.style.height = targetH + "px";
-
-		haxe.Timer.delay(() -> {
-			if( s2d != null ) {
-				s2d.scaleMode = Stretch(320, 240);
-				s2d.checkResize();
-			}
-		}, 50);
-		#end
+		if( s2d != null ) {
+			s2d.scaleMode = LetterBox(320, 240);
+			s2d.checkResize();
+		}
 	}
 
 	override function update(dt:Float) {
 		super.update(dt);
-		if( game != null ) game.tick(dt);
+		// ゲームスピード 设置: 按百分比节流逻辑帧 (100%=每帧推进)
+		var pct = kd.core.Config.speedPercent();
+		speedAcc += pct;
+		if( speedAcc >= 100 ) {
+			speedAcc -= 100;
+			if( game != null ) game.tick(dt);
+		}
+		updateFps(dt);
+	}
+
+	// ---- FPS 表示 (コンフィグ ＦＰＳのひょうじ) ----
+	var speedAcc:Float = 0;
+	var fpsAcc:Float = 0;
+	var fpsFrames:Int = 0;
+	var fpsObj:h2d.Object = null;
+
+	function updateFps(dt:Float) {
+		if( !kd.core.Config.fpsDisplay ) {
+			if( fpsObj != null ) { fpsObj.remove(); fpsObj = null; }
+			return;
+		}
+		fpsFrames++;
+		fpsAcc += dt;
+		if( fpsAcc < 0.5 ) return;
+		var v = Std.int(fpsFrames / fpsAcc);
+		fpsAcc = 0;
+		fpsFrames = 0;
+		KFont.ensure(() -> {
+			if( fpsObj != null ) fpsObj.remove();
+			fpsObj = KFont.drawText(s2d, 4, 4, v + "FPS", 0);
+		});
 	}
 
 	static function main() {
