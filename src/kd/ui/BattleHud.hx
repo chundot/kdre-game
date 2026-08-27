@@ -5,7 +5,7 @@ import kd.gfx.Bmp2Tile;
 import kd.res.Assets;
 
 /**
- * BattleHud — 原版战斗底部 HUD (严格复刻 KD.exe sub_443E80)。
+ * BattleHud — 原版战斗底部 HUD (1:1 严格复刻 KD.exe sub_443E80)。
  *
  * 核心素材映射 (sub_47C5F0 / sub_443E80):
  * - System01.bmp (320x64): 底部完整窗框 (x=0, y=176)
@@ -13,13 +13,22 @@ import kd.res.Assets;
  *   - (0, 0, 48, 8): 白/绿 HP 条
  *   - (48, 0, 48, 8): 橙色底色 HP 条 (空血/背景)
  *   - (96, 0, 48, 8): 紫色当前 HP 条
- *   - (0, 8, 16, 16): 脸部紫色底框
- *   - (48, 8, 16, 16): 正常表情
- *   - (64, 8, 16, 16): 受击表情
- *   - (80, 8, 16, 16): KO/濒死表情
- *   - (0..56, 24, 8, 8): 数字 1..8
- *   - (64, 24, 8, 8): 'P'
- *   - (72, 24, 24, 8): 'CPU' (24x8)
+ *   - 头像底座 (16x16, y=8..23):
+ *     - (0, 8, 16, 16): 通用职业底框 + 下巴/嘴型 (格斗家/柔道家等)
+ *     - (16, 8, 16, 16): 功夫/虎面底框 + 下巴/嘴型 (Type 4)
+ *     - (32, 8, 16, 16): 美玲专用底框 + 下巴/嘴型
+ *     - (48, 8, 16, 16): 双截龙/Boss 专用底框 + 脸型
+ *     - (64, 8, 16, 16): 受击表情
+ *     - (80, 8, 16, 16): KO/濒死表情
+ *   - 标签 (y=24..31):
+ *     - (0..56, 24, 8, 8): 数字 1..8
+ *     - (64, 24, 8, 8): 'P'
+ *     - (72, 24, 24, 8): 'CPU' (24x8)
+ *
+ * 头像拼接机制:
+ * - Face.bmp 每帧为 16x8 (包含眉毛/眼睛/发际);
+ * - 底座由 System02.bmp (16x16) 提供紫色底框与下部 8px 的嘴唇/下巴/衣领;
+ * - 将 Face.bmp (16x8) 叠在 System02 底座的上半部 (y=0..7), 完美拼合出完整的 16x16 头像!
  *
  * 坐标公式 (sub_443E80):
  * - 槽位 i (0..7):
@@ -34,7 +43,8 @@ class BattleHud extends h2d.Object {
 
 	var hpFills:Array<h2d.Bitmap> = [];
 	var hpBgs:Array<h2d.Bitmap> = [];
-	var faceIcons:Array<h2d.Bitmap> = [];
+	var faceBases:Array<h2d.Bitmap> = [];
+	var faceUppers:Array<h2d.Bitmap> = [];
 
 	var koTextObj:h2d.Object;
 	var koTimer = 0;
@@ -70,7 +80,8 @@ class BattleHud extends h2d.Object {
 		hudRoot.removeChildren();
 		hpFills = [];
 		hpBgs = [];
-		faceIcons = [];
+		faceBases = [];
+		faceUppers = [];
 
 		var sys2 = Assets.system02;
 
@@ -106,27 +117,41 @@ class BattleHud extends h2d.Object {
 			// 2. 角色名字 (KFont 绘制于 xLeft + 18, v28)
 			KFont.drawText(slotObj, xLeft + 18, v28, f.name);
 
-			// 3. 脸部底框 (System02 (0, 8, 16, 16) @ xLeft, v28 + 8)
-			if( sys2 != null ) {
-				var boxBm = new h2d.Bitmap(sys2.sub(0, 8, 16, 16), slotObj);
-				boxBm.x = xLeft;
-				boxBm.y = v28 + 8;
+			// 3. 头像底座 (System02.bmp 16x16, 根据职业/Boss 选择嘴型和下巴)
+			// sub_443E80: type 4 / misuzu / dd 分别使用不同 base
+			var baseOffsetX = 0;
+			if( f.charId >= Assets.chars.length ) {
+				baseOffsetX = 48; // Boss / DD
+			} else {
+				var def = Assets.chars[f.charId];
+				if( def != null && def.typeId == 4 ) {
+					baseOffsetX = 16; // 虎面 / 功夫
+				} else if( def != null && def.name.indexOf("美玲") >= 0 ) {
+					baseOffsetX = 32; // 美玲
+				} else if( def != null && (def.name.indexOf("ダブル") >= 0 || def.name.indexOf("ドラゴン") >= 0) ) {
+					baseOffsetX = 48; // 双截龙
+				} else {
+					baseOffsetX = 0;  // 通用 (格斗/柔道/武术家等)
+				}
 			}
 
-			// 4. 头像五官 (Face.bmp 16x14 @ xLeft + 1, v28 + 9)
+			if( sys2 != null ) {
+				var baseBm = new h2d.Bitmap(sys2.sub(baseOffsetX, 8, 16, 16), slotObj);
+				baseBm.x = xLeft;
+				baseBm.y = v28 + 8;
+				faceBases.push(baseBm);
+			}
+
+			// 4. 头像上半部五官 (Face.bmp 16x8 叠在底座上方)
 			var fid = f.charId < Assets.chars.length ? Assets.chars[f.charId].faceId : 0;
 			if( Assets.faceBmp != null ) {
 				var faceT = Bmp2Tile.get('face_hud_', Assets.faceBmp, Assets.faceBmp.palette, 0);
-				var iconT = faceT.sub(0, fid * 16, 16, 14);
-				var iconBm = new h2d.Bitmap(iconT, slotObj);
-				iconBm.x = xLeft + 1;
-				iconBm.y = v28 + 9;
-				faceIcons.push(iconBm);
-			} else if( sys2 != null ) {
-				var iconBm = new h2d.Bitmap(sys2.sub(48, 8, 16, 16), slotObj);
-				iconBm.x = xLeft;
-				iconBm.y = v28 + 8;
-				faceIcons.push(iconBm);
+				// Face.bmp 每帧为 16x8
+				var iconT = faceT.sub(0, fid * 8, 16, 8);
+				var upperBm = new h2d.Bitmap(iconT, slotObj);
+				upperBm.x = xLeft;
+				upperBm.y = v28 + 8;
+				faceUppers.push(upperBm);
 			}
 
 			// 5. HP 条 (xLeft + 17, v28 + 10, 48x8)
@@ -185,16 +210,16 @@ class BattleHud extends h2d.Object {
 				}
 			}
 
-			// 受击/濒死状态切换表情
-			if( i < faceIcons.length && sys2 != null ) {
+			// 受击/濒死状态切换表情 (sub_443E80)
+			if( i < faceBases.length && sys2 != null ) {
 				if( f.dead ) {
-					faceIcons[i].tile = sys2.sub(80, 8, 16, 16);
-					faceIcons[i].x = 79 * (i % 4) + 8;
-					faceIcons[i].y = 28 * Std.int(i / 4) + 182 + 8;
+					faceBases[i].tile = sys2.sub(80, 8, 16, 16);
+					if( i < faceUppers.length ) faceUppers[i].visible = false;
 				} else if( f.actionId >= 12 && f.actionId <= 16 ) {
-					faceIcons[i].tile = sys2.sub(64, 8, 16, 16);
-					faceIcons[i].x = 79 * (i % 4) + 8;
-					faceIcons[i].y = 28 * Std.int(i / 4) + 182 + 8;
+					faceBases[i].tile = sys2.sub(64, 8, 16, 16);
+					if( i < faceUppers.length ) faceUppers[i].visible = false;
+				} else {
+					if( i < faceUppers.length ) faceUppers[i].visible = true;
 				}
 			}
 		}

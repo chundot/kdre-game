@@ -161,21 +161,34 @@ class Fighter {
 				if( airborne ) {
 					airControl();
 				} else {
-					// 维持奔跑: 每tick重写全速; 松开输入转待机 (衰减靠 decX)
+					// 维持奔跑: 持续按住同向方向键保持冲刺 (sub_402C05)
 					var d = runV();
 					if( input != null ) {
-						if( input.right && !input.left ) facing = 1;
-						else if( input.left && !input.right ) facing = -1;
-						var dy = (input.down ? 1 : 0) - (input.up ? 1 : 0);
-						velX = d * facing;
-						velY = Std.int(d * dy / 3);
-						if( !input.left && !input.right && !input.up && !input.down ) setState(Aids.IDLE);
-						attackFromButtons();
+						var holdDir = (facing > 0 && input.right) || (facing < 0 && input.left);
+						if( holdDir ) {
+							var dy = (input.down ? 1 : 0) - (input.up ? 1 : 0);
+							velX = d * facing;
+							velY = Std.int(d * dy / 3);
+						} else {
+							// 松开方向或反向: 退出奔跑
+							setState(Aids.IDLE);
+						}
+						// 冲刺中的起跳与攻击分支
+						var both = (input.pressedA && input.bDown) || (input.pressedB && input.aDown);
+						if( both ) {
+							tryJump(facing, 0);
+						} else if( input.pressedA ) {
+							attack(129); // 冲刺直拳
+						} else if( input.pressedB ) {
+							attack(130); // 冲刺滑铲
+						}
 					} else {
 						velX = d * facing;
 						velY = 0;
 					}
 				}
+			case Aids.ROPE_BOUNCE: // 131 擂台弹性绳索反弹 (sub_402C05 20039)
+				if( animTick >= 20 ) setState(Aids.IDLE);
 			case Aids.TAKEOFF: // 7 普通 (垂直) 跳 空中段
 				momentumJumpDecay();
 				airControlLite();
@@ -391,8 +404,28 @@ class Fighter {
 
 		// --- 世界边界 (16997-17067) ---
 		var minX = 800, maxX = (st != null ? st.stageW - 8 : 496) * 100;
-		if( wx < minX ) wx = minX;
-		if( wx > maxX ) wx = maxX;
+		if( wx < minX ) {
+			wx = minX;
+			if( actionId == Aids.RUN && !airborne ) {
+				actionId = Aids.ROPE_BOUNCE;
+				animTick = 0;
+				facing = 1;
+				velX = 280;
+				decX = -14;
+				kd.res.SoundBank.playSe("Hit");
+			}
+		}
+		if( wx > maxX ) {
+			wx = maxX;
+			if( actionId == Aids.RUN && !airborne ) {
+				actionId = Aids.ROPE_BOUNCE;
+				animTick = 0;
+				facing = -1;
+				velX = -280;
+				decX = 14;
+				kd.res.SoundBank.playSe("Hit");
+			}
+		}
 		if( st != null ) {
 			var maxWy = st.depthPx() * 100 - 1;
 			if( wy < 0 ) wy = 0;
@@ -415,7 +448,18 @@ class Fighter {
 				wx = nx;
 			} else {
 				var gNew = st.groundPx(Std.int(nx / 100), Std.int(wy / 100));
-				if( gNew == kd.stage.StageMap.WALL ) break;         // 立面墙阻挡
+				if( gNew == kd.stage.StageMap.WALL ) {
+					// 冲刺撞立面墙/擂台绳索: 触发 Action 131 弹性反弹 (sub_402C05 20039)
+					if( actionId == Aids.RUN && !airborne ) {
+						actionId = Aids.ROPE_BOUNCE;
+						animTick = 0;
+						facing = -sign;
+						velX = -sign * 280;
+						decX = sign * 14;
+						kd.res.SoundBank.playSe("Hit");
+					}
+					break;
+				}
 				if( gNew != kd.stage.StageMap.PIT && !airborne ) {
 					var diff = gNew * 100 - feetPx;                  // 目标地面相对脚底
 					var tol = STEP_TOL;

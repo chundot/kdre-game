@@ -8,9 +8,10 @@ class Aids {
 	public static inline var IDLE_WINK = 4;
 	public static inline var IDLE_LOOK = 5;
 	public static inline var WALK = 6;
-	public static inline var TAKEOFF = 7;
-	public static inline var DASH = 8;
+	public static inline var TAKEOFF = 7; // 普通(垂直)跳 空中段
+	public static inline var DASH = 8;    // 助跑(带惯性)跳 空中段
 	public static inline var AIR = 10;
+	public static inline var RUN = 10;    // 地面奔跑 / 空中腾空循环 (同 ID 双义)
 	public static inline var LAND = 11;
 	public static inline var HIT1 = 12;
 	public static inline var HIT2 = 13;
@@ -57,5 +58,6 @@ class Aids {
 	public static inline var CAROUSEL = 85;
 	public static inline var SPIN_LAUNCH = 89;
 	public static inline var ATK_BASE = 123; // 123..143 攻击状态
+	public static inline var ROPE_BOUNCE = 131; // 131: 擂台绳索弹性反弹
 	public static inline var SPIN_LAUNCH_BOSS = 135;
 }
