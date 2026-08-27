@@ -10,9 +10,9 @@ import kd.res.Assets;
  * 核心素材映射 (sub_47C5F0 / sub_443E80):
  * - System01.bmp (320x64): 底部完整窗框 (x=0, y=176)
  * - System02.bmp (144x40):
- *   - (0, 0, 48, 8): 白/绿 HP 条
- *   - (48, 0, 48, 8): 橙色底色 HP 条 (空血/背景)
- *   - (96, 0, 48, 8): 紫色当前 HP 条
+ *   - (0, 0, 48, 8): 白色底层 HP 条 (低于 50% 时的底色 / 空血底)
+ *   - (48, 0, 48, 8): 橙色中层 HP 条 (高于 50% 时的底色 / 低于 50% 时的当前血量)
+ *   - (96, 0, 48, 8): 紫色顶层 HP 条 (高于 50% 时的当前血量)
  *   - 头像底座 (16x16, y=8..23):
  *     - (0, 8, 16, 16): 通用职业底框 + 下巴/嘴型 (格斗家/柔道家等)
  *     - (16, 8, 16, 16): 功夫/虎面底框 + 下巴/嘴型 (Type 4)
@@ -27,8 +27,12 @@ import kd.res.Assets;
  *
  * 头像拼接机制:
  * - Face.bmp 每帧为 16x8 (包含眉毛/眼睛/发际);
- * - 底座由 System02.bmp (16x16) 提供紫色底框与下部 8px 的嘴唇/下巴/衣领;
- * - 将 Face.bmp (16x8) 叠在 System02 底座的上半部 (y=0..7), 完美拼合出完整的 16x16 头像!
+ * - 底座由 System02.bmp (16x16) 提供紫色底框与下半部的嘴唇/下巴/衣领;
+ * - sub_443E80 规定: Face.bmp 叠加在 (xLeft + 1, v28 + 9), 完美居中并与嘴巴无缝对齐!
+ *
+ * 三层血条逻辑 (sub_443E80):
+ * - HP 在 50%~100% 时: 橙色底 (48, 0) + 紫色顶条 (96, 0, 48 * (pct-0.5)/0.5);
+ * - HP 在 0%~50% 时: 白色底 (0, 0) + 橙色顶条 (48, 0, 48 * pct/0.5)。
  *
  * 坐标公式 (sub_443E80):
  * - 槽位 i (0..7):
@@ -93,9 +97,10 @@ class BattleHud extends h2d.Object {
 
 			var slotObj = new h2d.Object(hudRoot);
 
-			// 1. 玩家标签 (1P..8P / CPU) - 使用 System02 图块
+			// 1. 玩家/CPU 标签: 仅真人玩家显示 1P/2P, 电脑角色显示 CPU
+			var isCpu = f.brain != null || f.playerIdx < 0;
 			if( sys2 != null ) {
-				if( f.playerIdx < 0 ) {
+				if( isCpu ) {
 					// CPU (72, 24, 24, 8)
 					var cpuBm = new h2d.Bitmap(sys2.sub(72, 24, 24, 8), slotObj);
 					cpuBm.x = xLeft;
@@ -110,15 +115,14 @@ class BattleHud extends h2d.Object {
 					pBm.y = v28;
 				}
 			} else {
-				var tag = f.playerIdx >= 0 ? 'P' : 'CPU';
+				var tag = isCpu ? 'CPU' : 'P';
 				KFont.drawText(slotObj, xLeft, v28, tag);
 			}
 
 			// 2. 角色名字 (KFont 绘制于 xLeft + 18, v28)
 			KFont.drawText(slotObj, xLeft + 18, v28, f.name);
 
-			// 3. 头像底座 (System02.bmp 16x16, 根据职业/Boss 选择嘴型和下巴)
-			// sub_443E80: type 4 / misuzu / dd 分别使用不同 base
+			// 3. 头像底座 (System02.bmp 16x16 @ xLeft, v28 + 8)
 			var baseOffsetX = 0;
 			if( f.charId >= Assets.chars.length ) {
 				baseOffsetX = 48; // Boss / DD
@@ -142,27 +146,27 @@ class BattleHud extends h2d.Object {
 				faceBases.push(baseBm);
 			}
 
-			// 4. 头像上半部五官 (Face.bmp 16x8 叠在底座上方)
+			// 4. 头像上半部五官 (Face.bmp 16x8 @ xLeft + 1, v28 + 9)
+			// sub_443E80 规范: ++v35 (xLeft + 1), ++v36 (v28 + 8 + 1)
 			var fid = f.charId < Assets.chars.length ? Assets.chars[f.charId].faceId : 0;
 			if( Assets.faceBmp != null ) {
 				var faceT = Bmp2Tile.get('face_hud_', Assets.faceBmp, Assets.faceBmp.palette, 0);
-				// Face.bmp 每帧为 16x8
 				var iconT = faceT.sub(0, fid * 8, 16, 8);
 				var upperBm = new h2d.Bitmap(iconT, slotObj);
-				upperBm.x = xLeft;
-				upperBm.y = v28 + 8;
+				upperBm.x = xLeft + 1;
+				upperBm.y = v28 + 9;
 				faceUppers.push(upperBm);
 			}
 
-			// 5. HP 条 (xLeft + 17, v28 + 10, 48x8)
+			// 5. 三层 HP 条 (xLeft + 17, v28 + 10, 48x8)
 			if( sys2 != null ) {
-				// 橙色底色 (48, 0, 48, 8)
+				// 底层条 (Orange / White)
 				var bgBm = new h2d.Bitmap(sys2.sub(48, 0, 48, 8), slotObj);
 				bgBm.x = xLeft + 17;
 				bgBm.y = v28 + 10;
 				hpBgs.push(bgBm);
 
-				// 紫色当前血量 (96, 0, 48, 8)
+				// 顶层条 (Purple / Orange)
 				var fillBm = new h2d.Bitmap(sys2.sub(96, 0, 48, 8), slotObj);
 				fillBm.x = xLeft + 17;
 				fillBm.y = v28 + 10;
@@ -198,14 +202,35 @@ class BattleHud extends h2d.Object {
 			if( pct < 0 ) pct = 0;
 			if( pct > 1 ) pct = 1;
 
-			var curW = Std.int(48 * pct);
-			if( curW <= 0 ) {
-				hpFills[i].visible = false;
-			} else {
-				hpFills[i].visible = true;
-				if( sys2 != null ) {
-					hpFills[i].tile = sys2.sub(96, 0, curW, 8);
+			// sub_443E80 三层血条逻辑:
+			// 高于 50%: 橙色底 (48, 0) + 紫色顶条 (96, 0) 随血量收缩
+			// 低于 50%: 白色底 (0, 0) + 橙色顶条 (48, 0) 随血量收缩
+			if( sys2 != null ) {
+				if( pct >= 0.5 ) {
+					hpBgs[i].tile = sys2.sub(48, 0, 48, 8);
+					var curW = Std.int(48 * (pct - 0.5) / 0.5);
+					if( curW <= 0 ) {
+						hpFills[i].visible = false;
+					} else {
+						hpFills[i].visible = true;
+						hpFills[i].tile = sys2.sub(96, 0, curW, 8);
+					}
 				} else {
+					hpBgs[i].tile = sys2.sub(0, 0, 48, 8);
+					var curW = Std.int(48 * pct / 0.5);
+					if( curW <= 0 ) {
+						hpFills[i].visible = false;
+					} else {
+						hpFills[i].visible = true;
+						hpFills[i].tile = sys2.sub(48, 0, curW, 8);
+					}
+				}
+			} else {
+				var curW = Std.int(48 * pct);
+				if( curW <= 0 ) {
+					hpFills[i].visible = false;
+				} else {
+					hpFills[i].visible = true;
 					hpFills[i].tile = h2d.Tile.fromColor(0xFF9E8CE6, curW, 8);
 				}
 			}
