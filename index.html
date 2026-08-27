@@ -34,9 +34,21 @@
   }
 </style>
 </head>
-<body>
 <div id="loading"></div>
-<canvas id="webgl" tabindex="1" globalEvents="1"></canvas>
+<canvas id="webgl" width="320" height="240" tabindex="1" globalEvents="1"></canvas>
+<script>
+function fitIntegerScale() {
+  var cv = document.getElementById('webgl');
+  if (!cv) return;
+  var winW = window.innerWidth;
+  var winH = window.innerHeight;
+  var scale = Math.max(1, Math.min(Math.floor(winW / 320), Math.floor(winH / 240)));
+  cv.style.width = (320 * scale) + 'px';
+  cv.style.height = (240 * scale) + 'px';
+}
+window.addEventListener('resize', fitIntegerScale);
+fitIntegerScale();
+</script>
 <script src="bin/kd.js"></script>
 </body>
 </html>
