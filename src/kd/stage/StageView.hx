@@ -29,10 +29,8 @@ class StageView {
 	var objPatterns:Array<{ srcX:Int, srcY:Int, width:Int, height:Int }> = [];
 	var tick = 0;
 	public var map:Null<StageMap>;
-	var shadowTile:h2d.Tile;
+	public var shadowTile:h2d.Tile;
 	public var charRoot:h2d.Object;
-
-	/** 角色精灵挂载 (世界坐标空间, 与背景同级滚动) */
 	public function addCharSprite(sp:kd.gfx.FighterSprite) {
 		if( charRoot == null ) {
 			charRoot = new h2d.Object(root);
@@ -59,8 +57,8 @@ class StageView {
 		this.stageId = stageId;
 		this.scrollX = scrollX;
 		root = new h2d.Object();
-		// 176px 高舞台在 320x240 原生画面中垂直居中: (240-176)/2 = 32
-		root.y = 32;
+		// 176px 高舞台占据 320x240 画面的上部 0..176, 底部 176..240 为 BattleHud 状态栏
+		root.y = 0;
 	}
 
 	public function load(parent:h2d.Object, onDone:Void->Void) {

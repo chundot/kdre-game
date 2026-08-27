@@ -442,11 +442,11 @@ class Fighter {
 			wy += mv;
 			return;
 		}
-		var step = mv > 0 ? 100 : -100;
+		var sign = mv > 0 ? 1 : -1;
 		var remain = mv < 0 ? -mv : mv;
 		while( remain > 0 ) {
-			var s = remain > 100 ? 100 : remain;
-			var ny = wy + step * s;
+			var step = remain > 100 ? 100 : remain;
+			var ny = wy + sign * step;
 			var gNew = st.groundPx(Std.int(wx / 100), Std.int(ny / 100));
 			var blocked = false;
 			if( gNew == kd.stage.StageMap.WALL ) {
@@ -472,7 +472,7 @@ class Fighter {
 			}
 			if( blocked ) break;
 			wy = ny;
-			remain -= s;
+			remain -= step;
 		}
 	}
 

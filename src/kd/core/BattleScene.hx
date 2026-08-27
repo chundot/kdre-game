@@ -95,9 +95,20 @@ class BattleScene {
 			battle.viewW = stage.stageW < 320 ? stage.stageW : 320;
 			battle.map = stage.map;
 			// 地图就绪后设置初始站位 (落到所在纵深的真实地面高度)
-			battle.placeFighter(f1, 120);
-			battle.placeFighter(f2, stage.stageW - 120);
+			battle.placeFighter(f1, 100);
+			battle.placeFighter(f2, stage.stageW > 0 ? stage.stageW - 100 : 340);
+			for( i in 0...extraCpus ) {
+				var fc = battle.fighters[2 + i];
+				battle.placeFighter(fc, Std.int(140 + (i * 35) % ((stage.stageW > 240 ? stage.stageW : 400) - 180)));
+			}
+			// 赋予脚底真实地面阴影
+			if( stage.shadowTile != null ) {
+				for( f in battle.fighters ) {
+					if( f.sprite != null ) f.sprite.setShadow(stage.shadowTile);
+				}
+			}
 			battle.updateCamera();
+			hud.setFighters(battle.fighters);
 			// ?seek=N: 载入后同步推进 N tick (自动化截图用)
 			#if js
 			if( seekTicks > 0 ) {
@@ -119,10 +130,9 @@ class BattleScene {
 			finishTimer = 90;
 		};
 
-		// HUD (仅显示 1P 与首位 CPU)
+		// 底部 4x2 战斗 HUD (复刻原版 media_1787820764740.png)
 		hud = new BattleHud(root);
-		hud.addFighter(f1, 0);
-		hud.addFighter(f2, 1);
+		hud.setFighters(battle.fighters);
 	}
 
 	function makeFighter(charId:Int, palIdx:Int, idx:Int, input:Null<kd.core.PlayerInput>):Fighter {
