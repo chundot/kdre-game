@@ -60,7 +60,10 @@ class Battle {
 	public function placeFighter(f:Fighter, xPx:Int) {
 		f.wx = xPx * 100;
 		if( map != null && map.data != null ) {
-			for( row in 0...map.data.heightInTiles ) {
+			var rows = map.data.heightInTiles;
+			// 优先从正数第 2 排到前排寻找可站立地面 (避免被塞进最上方顶墙)
+			var checkOrder = [for( r in 0...rows ) (rows - 2 - r + rows) % rows];
+			for( row in checkOrder ) {
 				var wyPx = row * 8 + 4;
 				var g = map.groundPx(xPx, wyPx);
 				if( g != kd.stage.StageMap.PIT && g != kd.stage.StageMap.WALL ) {
@@ -71,7 +74,7 @@ class Battle {
 					return;
 				}
 			}
-			f.wy = 400;
+			f.wy = (rows - 2) * 800 + 400;
 			f.wz = 0;
 		} else {
 			f.wy = 17600;

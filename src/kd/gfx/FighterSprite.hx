@@ -84,37 +84,43 @@ class FighterSprite extends h2d.Object {
 		if( boxGfx != null ) { boxGfx.remove(); boxGfx = null; }
 	}
 
-	public function setFrame(f:CharGraphicFrame) {
+	public function setFrame(f:CharGraphicFrame, flipH:Bool = false) {
 		if( f == null ) { clear(); return; }
-		var keyChanged = frameId != f.id || flipped != flipped;
+		flipped = flipH;
 		curFrame = f;
 		frameId = f.id;
-		keyChanged = true; // 简化: 每帧重建 (数量小, 池化)
 
-		// 2. 头/五官 — 必须先于部件分配 (heaps 子序即 z 序):
-		// 原版 sub_4788FA 在 frame.layer 层先画头再叠部件 (viewer characterRenderer 同序)
+		// 隐藏已有位图
+		for( b in partPool ) b.visible = false;
+		for( b in headPool ) b.visible = false;
+
+		var pi = 0;
 		var hi = 0;
+
+		// 1. 准备头部位图切片
+		var headBitmaps:Array<{ t:h2d.Tile, x:Float, y:Float }> = [];
 		renderHeadFace(f, (tile:h2d.Tile, x:Float, y:Float) -> {
-			while( hi >= headPool.length ) {
-				var nb = new h2d.Bitmap(null, this);
-				headPool.push(nb);
-			}
-			var hb = headPool[hi++];
-			hb.tile = tile;
-			hb.x = x;
-			hb.y = y;
-			hb.visible = true;
+			headBitmaps.push({ t: tile, x: x, y: y });
 		});
 
-		while( hi < headPool.length ) {
-			headPool[hi].visible = false;
-			hi++;
+		inline function emitHead() {
+			for( hb in headBitmaps ) {
+				while( hi >= headPool.length ) {
+					var nb = new h2d.Bitmap(null, this);
+					headPool.push(nb);
+				}
+				var b = headPool[hi++];
+				b.tile = hb.t;
+				b.x = hb.x;
+				b.y = hb.y;
+				b.visible = true;
+				// 确保子对象在容器内的层次
+				addChild(b);
+			}
 		}
 
-		// 1. 部件 (renderPart 逻辑, 叠在头部之上)
-		var pi = 0;
-		for( part in f.parts ) {
-			if( part.tpIndex < 0 || part.tpIndex >= patterns.length ) continue;
+		inline function emitPart(part:FramePart) {
+			if( part.tpIndex < 0 || part.tpIndex >= patterns.length ) return;
 			var pat = patterns[part.tpIndex];
 			var pw = pat.width;
 			var ph = pat.height;
@@ -133,7 +139,7 @@ class FighterSprite extends h2d.Object {
 					var srcRow = Std.int(tileId / 16);
 					var destCol = effFlipX ? pw - 1 - col : col;
 					var destRow = effFlipY ? ph - 1 - row : row;
-					var bmp = getPartBitmap(pi);
+					var bmp = getPartBitmap(pi++);
 					var t = bodyTile.sub(srcCol * 8, srcRow * 8, 8, 8);
 					if( effFlipX ) t.flipX();
 					if( effFlipY ) t.flipY();
@@ -141,14 +147,21 @@ class FighterSprite extends h2d.Object {
 					bmp.x = baseX + destCol * 8;
 					bmp.y = baseY + destRow * 8;
 					bmp.visible = true;
-					pi++;
+					addChild(bmp);
 				}
 			}
 		}
-		// 隐藏多余的部件池
-		while( pi < partPool.length ) {
-			partPool[pi].visible = false;
-			pi++;
+
+		// Layer 驱动的分层合成 (sub_4788FA / characterRenderer.ts)
+		var targetHeadLayer = f.layer;
+		var totalLayers = Std.int(Math.max(f.parts.length, targetHeadLayer + 1));
+		for( i in 0...totalLayers ) {
+			if( i == targetHeadLayer ) {
+				emitHead();
+			}
+			if( i < f.parts.length ) {
+				emitPart(f.parts[i]);
+			}
 		}
 
 		if( boxGfx != null ) boxGfx.remove();
@@ -174,7 +187,7 @@ class FighterSprite extends h2d.Object {
 		return partPool[i];
 	}
 
-	/** 头部/五官合成回调式渲染 (emit 摆位) */
+	/** 头部/五官合成 (忠实移植 characterRenderer.ts) */
 	function renderHeadFace(f:CharGraphicFrame, emit:(h2d.Tile, Float, Float)->Void) {
 		if( f.parts.length == 0 ) return;
 		var p0 = f.parts[0];
@@ -234,7 +247,7 @@ class FighterSprite extends h2d.Object {
 					if( rawTile == 0 ) continue;
 					var tileColIdx = rawTile - 1;
 					var destCol = effHeadFlipX ? pw - 1 - c : c;
-					var t = headTile.sub(tileColIdx * 8, bmpRowY, 8, 8);
+					var t = headTile.sub(tileColIdx * 8, bmpRowY + r * 8, 8, 8);
 					if( effHeadFlipX ) t.flipX();
 					if( effHeadFlipY ) t.flipY();
 					emit(t, headBaseX + destCol * 8, headBaseY + destRow * 8);

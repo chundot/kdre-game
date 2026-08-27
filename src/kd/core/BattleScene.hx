@@ -10,7 +10,8 @@ import kd.ui.BattleHud;
 
 /**
  * BattleScene — 战斗装配: 场景 + 双方角色 + HUD + 逻辑 tick (60Hz)。
- * 取代 TestScene 成为可玩的对战入口。
+ * 渲染投影 (sub_48977D): footLocalY = anchorY + (wy + wz)/100,
+ * 影子钉在当前纵深行的真实地面高度上, 与角色腾空高度无关。
  */
 class BattleScene {
 
@@ -25,10 +26,8 @@ class BattleScene {
 	var p1Pal:Int = 0;
 	var p2Pal:Int = 1;
 	var logicTick = 0;
-	var mouse:kd.core.PlayerInput;
 	var input1:kd.core.PlayerInput;
 	var input2:kd.core.PlayerInput;
-	var cpu1:Bool;
 	var cpu2:Bool;
 
 	var koShown = false;
@@ -68,26 +67,21 @@ class BattleScene {
 		if( cpu2 ) {
 			f2.brain = new kd.fighter.CpuBrain(f2, 2);
 		}
-		f1.x = 120;
-		f2.x = 340;
-		f1.y = 176;
-		f2.y = 176;
 		f1.facing = 1;
 		f2.facing = -1;
 
 		battle.addFighter(f1, 0);
 		battle.addFighter(f2, 1);
 		battle.stage = stage;
+		battle.placeFighter(f1, 120);
+		battle.placeFighter(f2, stage.stageW > 0 ? stage.stageW - 120 : 340);
 
 		// 七面楚歌: 追加 CPU 同队 (team 1)
-		var cpuLeader = f2;
 		for( i in 0...extraCpus ) {
 			var ci = Std.int(Math.random() * Assets.chars.length);
 			var pi = Std.int(Math.random() * 13);
 			var fc = makeFighter(ci, pi, 10 + i, null);
 			fc.brain = new kd.fighter.CpuBrain(fc, 2);
-			fc.x = 100 + Math.random() * (stage.stageW - 200 < 100 ? 200 : stage.stageW - 200);
-			fc.y = 176;
 			fc.facing = fc.x < f1.x ? 1 : -1;
 			battle.addFighter(fc, 1);
 		}
@@ -99,9 +93,10 @@ class BattleScene {
 		stage.load(root, () -> {
 			// 相机可视窗口 = 屏幕宽 320 (原版逻辑屏), 窄场景取场景宽
 			battle.viewW = stage.stageW < 320 ? stage.stageW : 320;
-			// 地图就绪后设置初始站位
-			f1.x = 120;
-			f2.x = stage.stageW - 120;
+			battle.map = stage.map;
+			// 地图就绪后设置初始站位 (落到所在纵深的真实地面高度)
+			battle.placeFighter(f1, 120);
+			battle.placeFighter(f2, stage.stageW - 120);
 			battle.updateCamera();
 			// ?seek=N: 载入后同步推进 N tick (自动化截图用)
 			#if js
@@ -167,12 +162,15 @@ class BattleScene {
 	// ---- 打击表现: 伤害数字 (DamageFont) + 火花 (Effect01) ----
 	var popups:Array<{ obj:h2d.Object, t:Int }> = [];
 
-	/** 命中反馈: 火花一闪 + 伤害数字上浮 (DamageFont 8x8 数字, Effect01 火花) */
+	/** 命中反馈: 火花一闪 + 伤害数字上浮 */
 	function spawnHitFx(t:Fighter) {
 		if( t.sprite == null ) return;
+		if( !Config.damageDisplay ) return; // ダメージひょうじ OFF
+		var sx = t.sprite.x;
+		var sy = t.sprite.y;
 		var root = new h2d.Object(root);
-		root.x = t.x - stage.scrollX;
-		root.y = t.y - t.z - 56;
+		root.x = sx;
+		root.y = sy - 56;
 		if( Assets.effect01 != null ) {
 			var sp = new h2d.Bitmap(Assets.effect01.sub(16, 0, 16, 16), root);
 			sp.x = -8;
@@ -191,6 +189,12 @@ class BattleScene {
 		popups.push({ obj: root, t: 0 });
 	}
 
+	/** 角色脚底渲染 Y (stage 局部坐标): anchorY + (wy + wz)/100 */
+	function footY(f:Fighter):Float {
+		var a = battle.map != null ? battle.map.anchorY() : 32;
+		return a + (f.wy + f.wz) / 100.0;
+	}
+
 	public function tick(dt:Float) {
 		if( stage == null ) return;
 
@@ -207,15 +211,15 @@ class BattleScene {
 			} else i++;
 		}
 
-
-		// 逻辑 60fps 定步
 		logicTick++;
 
-		// StageMap 就绪后才开打 (倒计时期间 pauseLogic=true 仅渲染)
-		if( !pauseLogic && stage.mapReady() ) {
-			if( !cameraInit ) {
+		// 地图注入 (异步载入完成后一次性)
+		if( battle.map == null && stage.mapReady() ) battle.map = stage.map;
+
+		// 逻辑 60fps 定步
+		if( !pauseLogic ) {
+			if( !cameraInit && stage.mapReady() ) {
 				cameraInit = true;
-				trace('MAP READY: w=' + stage.stageW + ' f1x=' + battle.fighters[0].x + ' f2x=' + battle.fighters[1].x + ' f1aid=' + battle.fighters[0].actionId + ' brain=' + (battle.fighters[1].brain != null ? 'y' : 'n'));
 				battle.updateCamera();
 			}
 			battle.tickBattle();
@@ -223,26 +227,28 @@ class BattleScene {
 		}
 		// 卷动每帧应用 (倒计时期间也生效)
 		stage.updateScroll();
-		if( logicTick % 300 == 0 ) {
-			var f1 = battle.fighters[0], f2 = battle.fighters[1];
-			trace('T' + logicTick + ': f1 x=' + Std.int(f1.x) + ' aid=' + f1.actionId + ' hp=' + f1.hp + ' | f2 x=' + Std.int(f2.x) + ' aid=' + f2.actionId + ' hp=' + f2.hp + ' tick=' + battle.tick);
-		}
 
-		// 渲染同步: 每帧 (渲染 60fps, 逻辑 60fps)
+		// 渲染同步: 投影公式 sub_48977D (ScreenX=X-scroll, ScreenY=base+Y+Z)
 		for( f in battle.fighters ) {
 			f.resolveFrame();
 			var sp = f.sprite;
-			if( sp == null ) continue;
-			sp.flipped = f.facing > 0; // 帧0原生朝左: 朝右时才镜像 (viewer 同源)
+			var wantFlip = f.facing > 0; // 帧0原生朝左: 朝右时才镜像 (viewer 同源)
 			var frame = f.currentFrame();
-			if( frame != null && sp.frameId != f.frameId ) sp.setFrame(frame);
-			sp.x = f.x;
-			sp.y = f.y - f.z;
-			// 影子 (脚底)
+			if( frame != null && (sp.frameId != f.frameId || sp.flipped != wantFlip) ) {
+				sp.setFrame(frame, wantFlip);
+			}
+			sp.x = f.wx / 100.0;
+			sp.y = footY(f);
+			// 影子钉在该纵深行的地面高度上 (与身体腾空无关, sub_40230C)
 			if( sp.shadowGfx != null ) {
-				sp.shadowGfx.x = f.x;
-				sp.shadowGfx.y = f.y;
-				sp.shadowGfx.alpha = Math.max(0.25, 1 - f.z / 160);
+				var gy:Null<Int> = null;
+				if( battle.map != null && battle.map.data != null )
+					gy = battle.map.groundPx(Std.int(f.wx / 100), Std.int(f.wy / 100));
+				if( gy == null || gy == kd.stage.StageMap.PIT || gy == kd.stage.StageMap.WALL ) gy = f.groundRefPx;
+				sp.shadowGfx.x = f.wx / 100.0;
+				sp.shadowGfx.y = (battle.map != null ? battle.map.anchorY() : 32) + f.wy / 100.0 - gy;
+				var lift = f.airborne ? Math.max(0, f.liftPx()) : 0;
+				sp.shadowGfx.alpha = Math.max(0.25, 1 - lift / 160);
 			}
 		}
 		hud.refresh(battle.fighters, null);
@@ -254,11 +260,6 @@ class BattleScene {
 				if( onDone != null ) onDone(battle.winnerTeam);
 			}
 		}
-	}
-
-	function loadMap():Null<kd.parsers.Types.StageMapData> {
-		// 地图已由 StageView 加载; 这里通过 StageView 提供
-		return stage.getMap();
 	}
 
 	public function dispose() {

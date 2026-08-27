@@ -4,10 +4,16 @@ import kd.parsers.StageData;
 import kd.parsers.Types;
 
 /**
- * StageMap — 关卡地形物理 (KD.exe sub_486633 / sub_486724 / sub_481F98)。
- * 高度等级: 1 级 = 4px; 地面世界坐标 GroundY = 176 - h*8 + ty*8 - 4*height
- * 坡度: 角色横向偏移 x%8 后按 6 种坡度线性抬升。
- * -1 高度 = 不可通行立面。
+ * StageMap — 关卡地形物理, 忠实移植 KD.exe sub_486633 / sub_446497 语义。
+ *
+ * 原版模型 (逆向确认):
+ *   - 世界坐标为整数定点数: 100 单位 = 1px; 地图格 8x8 px (800 单位)。
+ *   - groundPx(col,row,x%8) = 4*heightLevel + rampRise
+ *     rampRise 由坡度代码给出: code<=2 系数1, <=4 系数2, 其余系数4;
+ *     奇数代码朝 +x 上坡 rise=coef*(x%8)/2, 偶数代码朝 -x 上坡 rise=coef*(8-x%8)/2。
+ *   - 坑格 (即死穴/落穴/边界落穴): 返回 PIT(-1020), 角色持续下坠, 下沉超 32px 出局。
+ *   - 图外/立面墙: 返回 WALL(1020), 位移被阻挡。
+ *   - 高度等级 -1 为不可通行立面。
  */
 class StageMap {
 
@@ -15,9 +21,26 @@ class StageMap {
 	public var stageW:Int;   // 背景宽 (px)
 	public var viewW = 496;
 
+	/** 地面高度哨兵值 (单位: px, 与 sub_486633 返回值同义) */
+	public static inline var PIT:Int = -1020;
+	public static inline var WALL:Int = 1020;
+
 	static inline var TILE = 8;
-	static inline var H_UNIT = 4; // 1 高度等级 = 4px
-	static inline var BASE_Y = 176.0;
+
+	/**
+	 * 舞台局部坐标锚点: footY = anchorY + wyPx + wzUnits/100 (原版投影
+	 * ScreenY = baseY + Y/100 + Z/100 的 stage-local 形式)。
+	 * 取 176 - rows*8 时与旧实现的 GroundY = 176 - rows*8 + ty*8 - 4h 完全一致,
+	 * 保证角色脚底与背景美术的对位不变。
+	 */
+	public function anchorY():Int {
+		return 176 - (data != null ? data.heightInTiles : 6) * TILE;
+	}
+
+	/** 场景纵深总像素 (= 行数 * 8) */
+	public function depthPx():Int {
+		return data != null ? data.heightInTiles * TILE : 48;
+	}
 
 	public function new(d:StageMapData, stageW:Int) {
 		this.data = d;
@@ -25,116 +48,103 @@ class StageMap {
 	}
 
 	public inline function cellAt(tx:Int, ty:Int):Null<StageMapCell> {
-		if( tx < 0 || tx >= data.widthInTiles || ty < 0 || ty >= data.heightInTiles ) return null;
+		if( data == null || tx < 0 || tx >= data.widthInTiles || ty < 0 || ty >= data.heightInTiles ) return null;
 		return data.cells[ty * data.widthInTiles + tx];
 	}
 
-	/** 地表 Y 像素 (无坡度的脚底基准) */
-	public function groundYAt(ty:Int):Float {
-		return BASE_Y - data.heightInTiles * TILE + ty * TILE;
+	static inline function floorDiv(a:Int, b:Int):Int {
+		return Std.int(Math.floor(a / b));
 	}
 
-	/** 由世界 X 找所在列的地表 Y (含坡度修正, sub_486724) — 以基准面 176 为参考层 */
-	public function groundY(x:Float):Float {
-		return groundYNear(x, BASE_Y);
+	/** 坑格: 即死穴 / 落穴 / 边界落穴 (可坠落; 注意 terrainType 7 且 vx!=0 为传送带而非坑) */
+	public static function isPitCell(c:StageMapCell):Bool {
+		if( c == null ) return false;
+		if( c.height < 0 ) return true;
+		if( c.terrainType == 10 || c.terrainType == 255 ) return true;
+		if( c.terrainType == 7 && c.vx == 0 ) return true;
+		return false;
 	}
+
+	/** 立面墙: 不可通行的墙体类型 */
+	public static function isWallCell(c:StageMapCell):Bool {
+		return c != null && !isPitCell(c) && c.terrainType == 16;
+	}
+
+	// =====================================================================
+	// sub_486633 移植: 地面高度查询 (像素域)
+	// =====================================================================
 
 	/**
-	 * 距 yRef 最近的可行走地板 Y (2.5D 核心):
-	 * - 优先返回 yRef 上方 ≤8px 的台阶 (自动踏上);
-	 * - 否则返回 yRef 下方最近的一层 (当前层或下落目标);
-	 * - 该列无地板 (落穴/全墙) 返回 1e9。
-	 * 高处行 (如 col30 rows0-1) 是悬空平台, 站在主地面时不会被当作脚下地板。
+	 * 世界像素坐标 → 该处地面高度像素 (相对舞台底面基准), 或 PIT/WALL 哨兵。
+	 * 对应原版 sub_486633 经战斗包装 sub_446497 的调用约定。
 	 */
-	public function groundYNear(x:Float, yRef:Float):Float {
-		var c = floorCellNear(x, yRef);
-		if( c == null ) return 1e9;
-		return groundYAt(c.y) - c.height * H_UNIT + slopeRise(c.slope, x);
-	}
-
-	/** groundYNear 对应的地形格 (传送带/摩擦/伤害线查询用) */
-	public function floorCellNear(x:Float, yRef:Float):Null<StageMapCell> {
-		var tx = Std.int(x / TILE);
-		if( tx < 0 || tx >= data.widthInTiles ) return null;
-		var below:Null<StageMapCell> = null, belowY = 1e9;
-		var above:Null<StageMapCell> = null, aboveY = -1e9;
-		for( ty in 0...data.heightInTiles ) {
-			var c = cellAt(tx, ty);
-			if( c == null || c.height < 0 || c.terrainType == 7 || c.terrainType == 255 ) continue;
-			var g = groundYAt(ty) - c.height * H_UNIT + slopeRise(c.slope, x);
-			if( g >= yRef ) {
-				if( g < belowY ) { belowY = g; below = c; }
-			} else if( g > aboveY ) {
-				aboveY = g;
-				above = c;
-			}
+	public function groundPx(xPx:Int, yPx:Int):Int {
+		var col = floorDiv(xPx, TILE);
+		var row = floorDiv(yPx, TILE);
+		var c = cellAt(col, row);
+		if( c == null ) {
+			// 出图: 夹到边界格再查 (sub_486633 out-of-map 分支)
+			var cw = data.widthInTiles, ch = data.heightInTiles;
+			col = col < 0 ? 0 : (col >= cw ? cw - 1 : col);
+			row = row < 0 ? 0 : (row >= ch ? ch - 1 : row);
+			c = cellAt(col, row);
+			if( c == null ) return WALL;
+			return isPitCell(c) ? PIT : WALL;
 		}
-		if( above != null && yRef - aboveY <= 8 ) return above;
-		return below;
+		return cellGroundPx(c, xPx);
 	}
 
-	/** 该列在 limitY (越小越高) 之上是否还有地板 (行走阻挡判定用) */
-	public function hasFloorAbove(x:Float, limitY:Float):Bool {
-		var tx = Std.int(x / TILE);
-		if( tx < 0 || tx >= data.widthInTiles ) return false;
-		for( ty in 0...data.heightInTiles ) {
-			var c = cellAt(tx, ty);
-			if( c == null || c.height < 0 || c.terrainType == 7 || c.terrainType == 255 ) continue;
-			if( groundYAt(ty) - c.height * H_UNIT + slopeRise(c.slope, x) < limitY ) return true;
+	inline function cellGroundPx(c:StageMapCell, xPx:Int):Int {
+		if( isPitCell(c) ) return PIT;
+		if( isWallCell(c) ) return WALL;
+		var h = c.height < 0 ? 0 : c.height;
+		var g = h * 4;
+		var slope = c.slope;
+		if( slope > 0 && slope <= 6 ) {
+			var mx = xPx - floorDiv(xPx, TILE) * TILE; // x%8 (负数安全)
+			var mul = slope <= 2 ? 1 : (slope <= 4 ? 2 : 4);
+			g += ((slope & 1) == 1) ? Std.int(mul * mx / 2) : Std.int(mul * (TILE - mx) / 2);
 		}
-		return false;
+		return g;
 	}
 
-	/** 坡度线性抬升: 6 种代码 (1:1, 1:2, 1:4 左右双向) */
-	public function slopeRise(slope:Int, x:Float):Float {
-		if( slope == 0 ) return 0;
-		var phase = x % TILE;
-		switch( slope ) {
-			case 1: return phase / 2;            // / 1:1 (左低右高)
-			case 2: return (TILE - phase) / 2;   // \ 1:1 (左高右低)
-			case 3: return phase / 4;            // / x2
-			case 4: return (TILE - phase) / 4;   // \ x2
-			case 5: return phase / 8;            // / x4
-			case 6: return (TILE - phase) / 8;   // \ x4
-			default: return 0;
-		}
+	/** 坡度系数 1..3 (1/2/4 抬升档), 用于台阶容差放宽判定 */
+	public static function rampMul(code:Int):Int {
+		if( code <= 0 ) return 0;
+		return code <= 2 ? 1 : (code <= 4 ? 2 : 4);
 	}
 
-	/** 单元格属性查询 (伤害线/传送带/摩擦) — 站立面参考基准层 */
-	public function cellProps(x:Float):Null<StageMapCell> {
-		return floorCellNear(x, BASE_Y);
+	// =====================================================================
+	// 单元格属性查询 (传送带 / 摩擦 / 伤害线)
+	// =====================================================================
+
+	/** 所在格 (角色站立处); 无地图返回 null */
+	public function cellOf(xPx:Int, yPx:Int):Null<StageMapCell> {
+		return cellAt(floorDiv(xPx, TILE), floorDiv(yPx, TILE));
 	}
 
-	/** 碰撞: 世界 x 处是否被立面阻挡 (height<0 或壁) */
-	public function blocked(x:Float, y:Float):Bool {
-		var tx = Std.int(x / TILE);
-		for( ty in 0...data.heightInTiles ) {
-			var c = cellAt(tx, ty);
-			if( c == null ) continue;
-			if( c.height < 0 ) {
-				var cy = groundYAt(ty);
-				if( y >= cy - 32 && y <= cy + 24 ) return true;
-			}
-		}
-		// 场景左右边界
-		if( x < 0 || x > stageW ) return true;
-		return false;
+	/** 传送带推力 (单位/tick, 原版物件速度量纲); 平地返回 0 */
+	public function pushVx(xPx:Int, yPx:Int):Int {
+		var c = cellOf(xPx, yPx);
+		if( c == null || isPitCell(c) ) return 0;
+		return c.vx;
 	}
 
-	/** 伤害线: 返回所在格关联的伤害线定义 (含 v0 默认线) */
-	public function damageFloorAt(x:Float, y:Float):Null<DamageFloorEntry> {
-		var tx = Std.int(x / TILE);
-		var ty = Std.int((BASE_Y - y) / TILE); // 世界 y → 行
-		var c = cellAt(tx, ty);
-		if( c == null || c.damageFloorId <= 0 ) return null;
+	/** 地面阻力百分比 (位移每 tick 乘以它/100): 100=正常吸附即停; 冰面保留动量滑行 */
+	public function frictionAt(xPx:Int, yPx:Int):Int {
+		var c = cellOf(xPx, yPx);
+		if( c == null ) return 100;
+		if( c.frictionA == 90 && c.frictionB == 10 ) return 96; // v2 冰面 (A90/B10)
+		if( c.terrainType == 13 ) return 96;                    // v0 冰面
+		return 100;
+	}
+
+	/** 伤害地面定义查询 */
+	public function damageFloorAt(xPx:Int, yPx:Int):Null<DamageFloorEntry> {
+		var c = cellOf(xPx, yPx);
+		if( c == null || c.damageFloorId <= 0 || data == null ) return null;
 		var idx = c.damageFloorId - 1;
 		if( idx < data.damageFloors.length ) return data.damageFloors[idx];
 		return null;
-	}
-
-	/** 传送带推力 */
-	public function conveyorVx(x:Float):Float {
-		var c = cellProps(x);
-		return c == null ? 0 : c.vx * 0.1;
 	}
 }
