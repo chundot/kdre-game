@@ -15,8 +15,8 @@ class Main extends hxd.App {
 		js.Syntax.code("window.__cfg = {0}", kd.core.Config); // 调试句柄
 		js.Syntax.code("window.__kf = {0}", kd.ui.KFont);     // 调试句柄
 		#end
-		// 320x240 原生逻辑分辨率，使用 LetterBox 保证 4:3 画面完整且不被裁切
-		s2d.scaleMode = LetterBox(320, 240);
+		// 320x240 原生逻辑分辨率，使用 LetterBox 整数倍缩放 (1x, 2x, 3x, 4x...)，像素点对点锐利且居中
+		s2d.scaleMode = LetterBox(320, 240, true);
 
 		Assets.onLoaded = () -> {
 			#if js
@@ -68,7 +68,7 @@ class Main extends hxd.App {
 	override function onResize() {
 		super.onResize();
 		if( s2d != null ) {
-			s2d.scaleMode = LetterBox(320, 240);
+			s2d.scaleMode = LetterBox(320, 240, true);
 			s2d.checkResize();
 		}
 	}
