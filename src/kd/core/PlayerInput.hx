@@ -30,7 +30,8 @@ class PlayerInput {
 	public var pressedStart = false;
 	public var pressedSelect = false;
 
-	// 双击检测
+	var prevLeft = false;
+	var prevRight = false;
 	var lastDirKey = 0;   // 1=左 2=右
 	var lastDirTick = 0;
 	public var dashed = false;
@@ -58,23 +59,36 @@ class PlayerInput {
 		pressedSelect = sel && !selDown;
 		selDown = sel;
 
+		var lPressed = l && !prevLeft;
+		var rPressed = r && !prevRight;
+		prevLeft = l;
+		prevRight = r;
+
 		left = l; right = r; up = u; down = d;
 		aDown = a; bDown = b; cDown = c; startDown = st;
 
-		// 双击冲刺: 同向两次按下且间隔 <= 14 ticks
-		var dir = l && !r ? 1 : (r && !l ? 2 : 0);
-		if( dir != 0 && dir != lastDirKey && tick - lastDirTick <= 14 ) {
-			dashed = true;
-			dashedDir = dir;
-			lastDirKey = 0;
-		} else {
-			dashed = false;
-		}
-		if( dir != 0 ) {
-			if( dir != lastDirKey || tick - lastDirTick > 14 ) {
+		// 双击冲刺: 同一方向键在 14 tick 内连续按下 2 次
+		dashed = false;
+		if( lPressed ) {
+			if( lastDirKey == 1 && (tick - lastDirTick) <= 14 ) {
+				dashed = true;
+				dashedDir = 1;
+				lastDirKey = 0;
+			} else {
+				lastDirKey = 1;
 				lastDirTick = tick;
-				lastDirKey = dir;
 			}
+		} else if( rPressed ) {
+			if( lastDirKey == 2 && (tick - lastDirTick) <= 14 ) {
+				dashed = true;
+				dashedDir = 2;
+				lastDirKey = 0;
+			} else {
+				lastDirKey = 2;
+				lastDirTick = tick;
+			}
+		} else if( tick - lastDirTick > 14 ) {
+			lastDirKey = 0;
 		}
 	}
 

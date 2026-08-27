@@ -4,9 +4,18 @@ import kd.fighter.Aids;
 import kd.fighter.SeqTable;
 
 /**
- * Fighter — 战斗个体 (对应 KD.exe 角色对象, 612B 结构的关键字段)。
- * 状态机: ActionID 驱动, 帧号由 SeqTable(aid, tick) 决定,
- * 流派专属库 (spec) / Boss 重映射 (SpCharGraphic) 在 getFrame 解析。
+ * Fighter — 战斗个体。
+ * 物理 = KD.exe sub_402C05 (意图速度) + sub_4126CE (积分/地形碰撞) 的移植。
+ *
+ * 坐标系 (逆向确认):
+ *   - 定点整数: 100 单位 = 1 屏幕像素; 地图格 8px = 800 单位。
+ *   - wx/wy: 世界平面坐标 (wy 为纵深行方向, 每行 800 单位)。
+ *   - wz: 高度, **向上为负**; 站立在高度 h px 的地面上时 wz = -100*h;
+ *     下坠时 wz 向正方向增大。重力 gravity 每 tick 加到 velZ 上。
+ *   - 渲染投影: footLocalY = anchorY + (wy + wz)/100 (StageView.stageMap 提供 anchorY)。
+ *
+ * 状态机: ActionID 驱动 (sub_408F50 提交语义: 本帧设 subActionId 即下一状态),
+ * 帧号由 SeqTable(aid, tick) 决定; 流派专属库 / Boss 重映射在 resolveFrame 解析。
  */
 class Fighter {
 
@@ -23,16 +32,29 @@ class Fighter {
 	public var holdPartner:Null<Fighter> = null; // +288 背负/举起
 	public var holdWeapon:Bool = false;        // +480 持械
 
-	// ---- 物理 ----
-	public var x:Float;                        // 世界 X (px)
-	public var y:Float;                        // 世界 Y (px), 地面基准
-	public var z:Float = 0;                    // 垂直高度偏移 (px)
-	public var vx:Float = 0;
-	public var vy:Float = 0;                   // 垂直速度 (向下正)
-	public var vz:Float = 0;
+	// ---- 世界坐标 (定点: 100单位=1px) ----
+	public var wx:Int = 12000;                 // +328 X
+	public var wy:Int = 0;                     // +332 纵深 Y
+	public var wz:Int = 0;                     // +336 高度 (向上为负)
+	/** 每 tick 意图位移 (+340/+344/+348) */
+	public var velX:Int = 0;
+	public var velY:Int = 0;
+	public var velZ:Int = 0;
+	/** 减速量 (+352/+356, 每 tick 叠加到速度; 跑步衰减用) */
+	public var decX:Int = 0;
+	public var decY:Int = 0;
+	/** 重力加速度 (+360, 加到 velZ; 普通跳=30) */
+	public var gravity:Int = 0;
+	/** 空中标志 (+392) */
+	public var airborne:Bool = false;
+	/** 外部位移缓冲 (+372/+376: 击退/传送带/空中漂移写入) */
+	public var bufX:Int = 0;
+	public var bufY:Int = 0;
+	/** 短跳判定: 起跳后已消耗减半 */
+	var shortHopDone:Bool = false;
+
 	public var lastDamage:Int = 0;              // 最近一次实伤 (伤害数字弹出用)
 	public var facing:Int = 1;                 // 1 右 / -1 左
-	public var onGround:Bool = true;
 
 	// ---- 战斗属性 ----
 	public var hp:Int;
@@ -53,9 +75,9 @@ class Fighter {
 	public var dead:Bool = false;
 	public var hitStop:Int = 0;                // 命中停顿
 	public var invuln:Int = 0;                 // 无敌帧
-	public var dashBuf:Int = 0;                // 冲刺缓冲
 	public var guardHits:Int = 0;              // 防御累计 (8 发破防)
 	public var koTick:Int = 0;
+	public var damageCooldown:Int = 0;         // 伤害地面判定冷却
 
 	// ---- 输入 ----
 	public var input:kd.core.PlayerInput;
@@ -63,8 +85,7 @@ class Fighter {
 
 	// 输出
 	public var sprite:kd.gfx.FighterSprite = null;
-	public var flipped:Bool = false;           // 渲染朝向 (facing<0)
-	public var shadowAlpha:Float = 1;
+	public var flipped:Bool = false;           // 渲染朝向
 
 	public function new() {
 	}
@@ -86,7 +107,35 @@ class Fighter {
 
 	public var defense:Int = 0;
 
-	// ================= 状态机主循环 (每逻辑帧 1 tick) =================
+	// ---------- 像素访问器 (战斗外部的既有代码按 px 读坐标) ----------
+	/** 世界 X (像素) */
+	public var x(get, set):Float;
+	inline function get_x():Float return wx / 100.0;
+	inline function set_x(v:Float):Float { wx = Std.int(v * 100); return v; }
+	/** 纵深 Y (像素; 行数*8 内) */
+	public var y(get, set):Float;
+	inline function get_y():Float return wy / 100.0;
+	inline function set_y(v:Float):Float { wy = Std.int(v * 100); return v; }
+	/** 距最后落脚层的高度 (px, 向上为正) */
+	public function liftPx():Float return -(wz + groundRefPx * 100) / 100.0;
+	/** 最后落脚的地面高度缓存 (px; 吸附/走层更新) */
+	public var groundRefPx:Int = 0;
+
+	// ================= 属性换算 (原版字面公式, sub_402C05/sub_41CA5F/sub_41D067) =================
+	/** 敏捷 → 行走速度: W = max(50, SPD+5) */
+	public inline function walkV():Int {
+		return Std.int(Math.max(50, agl + 5));
+	}
+	/** 敏捷 → 冲刺/奔跑速度: D = max(50, 3*SPD+20) */
+	public inline function runV():Int {
+		return Std.int(Math.max(50, agl * 3 + 20));
+	}
+	/** 跳跃力 → 起跳初速: vz = -(405 + trunc(3*JMP/2)) */
+	public inline function jumpVz():Int {
+		return -(405 + Std.int(jmp * 3 / 2));
+	}
+
+	// ================= 状态机主循环 (每逻辑帧 1 tick, 对应 sub_402C05) =================
 
 	public function tick() {
 		if( dead ) return;
@@ -97,137 +146,420 @@ class Fighter {
 			brain.tick();
 		}
 		if( invuln > 0 ) invuln--;
+		if( damageCooldown > 0 ) damageCooldown--;
 
 		switch( actionId ) {
 			case Aids.IDLE, Aids.IDLE_WINK, Aids.IDLE_LOOK:
-				if( input != null ) handleMoveInput(true);
-				if( animTick > 240 ) animTick = 0;
+				if( !airborne ) {
+					if( input != null ) handleGroundInput(true);
+					if( animTick > 240 ) animTick = 0;
+				} else airControl();
 			case Aids.WALK:
-				if( input != null ) handleMoveInput(true);
-			case Aids.DASH:
-				if( input != null ) handleMoveInput(false);
-				vx = 3.2 * facing;
-				// 冲刺中可跳/攻
-				if( input != null && input.pressedA && input.bDown ) jumpStart();
-				else if( input != null && input.pressedA ) attack(123);
-				else if( input != null && input.pressedB ) attack(124);
-			case Aids.TAKEOFF:
-				if( animTick >= 16 ) { setState(Aids.AIR); }
-			case Aids.AIR:
-				applyGravity();
-				if( input != null ) applyAirControl();
-				if( vy >= 0 && y - z >= localGroundY() ) {
-					// 落到脚下局部地表 (2.5D: 可能是高台/斜坡)
-					y = localGroundY();
-					z = 0;
-					vy = 0;
-					onGround = true;
-					setState(Aids.LAND);
-					battle.onLand(this);
+				if( !airborne ) { if( input != null ) handleGroundInput(true); }
+				else airControl();
+			case Aids.RUN: // 10: 地面奔跑 / 空中腾空循环 (同 ID 双义, 与原版一致)
+				if( airborne ) {
+					airControl();
+				} else {
+					// 维持奔跑: 每tick重写全速; 松开输入转待机 (衰减靠 decX)
+					var d = runV();
+					if( input != null ) {
+						if( input.right && !input.left ) facing = 1;
+						else if( input.left && !input.right ) facing = -1;
+						var dy = (input.down ? 1 : 0) - (input.up ? 1 : 0);
+						velX = d * facing;
+						velY = Std.int(d * dy / 3);
+						if( !input.left && !input.right && !input.up && !input.down ) setState(Aids.IDLE);
+						attackFromButtons();
+					} else {
+						velX = d * facing;
+						velY = 0;
+					}
 				}
+			case Aids.TAKEOFF: // 7 普通 (垂直) 跳 空中段
+				momentumJumpDecay();
+				airControlLite();
+			case Aids.DASH: // 8 助跑(带惯性)跳 空中段
+				momentumJumpDecay();
+				airControlLite();
+				if( animTick == 24 ) setState(Aids.RUN);
 			case Aids.LAND:
-				vx *= 0.8;
-				if( animTick >= 34 ) setState(Aids.IDLE);
+				bufX = Std.int(bufX * 0.8);
+				if( input != null && animTick >= 6 && (input.left || input.right || input.up || input.down) ) {
+					handleGroundInput(true);
+				} else if( animTick >= 34 ) {
+					setState(Aids.IDLE);
+				}
 			case Aids.GUARD:
-				if( !input.cDown ) setState(Aids.IDLE);
-				handleMoveInput(true);
+				var holdGuard = input != null && (input.cDown
+					|| ((input.aDown || input.bDown) && kd.core.Config.attackButtonGuard));
+				if( !holdGuard ) setState(Aids.IDLE);
 			case Aids.HIT1, Aids.HIT2, Aids.KNOCKBACK_L, Aids.HIT_BEND, Aids.HIT_GUARD, Aids.S40:
 				if( animTick >= 10 ) setState(Aids.IDLE);
 			case Aids.BLOWBACK_START, Aids.LAUNCH_L, Aids.LAUNCH, Aids.LAUNCH_ARC, Aids.LAUNCH_HEAVY, Aids.BLOWBACK, Aids.FALL, Aids.S39, Aids.S41:
-				applyGravity();
-				if( vy >= 0 && y - z >= localGroundY() ) {
-					// 落地 → 滚地 (落点贴合局部地表)
-					y = localGroundY();
-					z = 0;
-					vy = 0;
-					onGround = true;
-					var landRoll = [Aids.ROLL1, Aids.ROLL2, Aids.ROLL6][Std.int(Math.abs(vx) / 2) % 3];
-					setState(landRoll);
-				}
+				// 空中受击: 积分在 physics(), 这里只等落地
 			case Aids.ROLL1, Aids.ROLL2, Aids.ROLL3, Aids.ROLL4, Aids.ROLL5, Aids.ROLL6, Aids.ROLL_SLAM, Aids.SPIN_DOWN, Aids.SPIN_LAUNCH, Aids.SPIN_LAUNCH_BOSS:
 				if( animTick >= 32 ) setState(Aids.IDLE);
 			case Aids.SHOCK1, Aids.SHOCK2:
 				if( animTick >= 30 ) setState(Aids.IDLE);
 			case Aids.HELD_FRONT, Aids.HELD_SIDE, Aids.HELD_BEHIND, Aids.HELD_SIDE2:
-				// 被抱住 — 位置随抓取者
+				// 被抱住 — 位置随抓取者 (syncHeld)
 			case Aids.GRAB1, Aids.GRAB2:
 				if( animTick >= 26 ) setState(Aids.IDLE);
 			case Aids.THROW_HOLDON:
 				if( animTick >= 56 ) setState(Aids.IDLE);
 			case Aids.THROWN_F, Aids.THROWN_B:
-				if( animTick >= 21 ) setState(Aids.DOWN);
+				if( !airborne && animTick >= 21 ) setState(Aids.DOWN);
+				else if( airborne ) { /* 等落地 (落地统一转 DOWN) */ }
 			case Aids.CAROUSEL, Aids.HIT_HEAVY:
 				if( animTick >= 48 ) setState(Aids.IDLE);
 			case Aids.DOWN, Aids.DOWN2:
-				if( animTick >= 16 ) {
-					// 起身 (可快速起身: 连打 A)
+				if( animTick >= 16 && input != null ) {
+					// 起身 (可快速起身: 连打 A/B)
 					if( input.pressedA || input.pressedB ) setState(Aids.IDLE);
 					else if( animTick >= 60 ) setState(Aids.IDLE);
 				}
 			default:
 				if( actionId >= 123 && actionId <= 143 ) {
 					var total = SeqTable.total(actionId);
-					if( animTick >= total ) setState(Aids.IDLE);
-				} else {
+					if( animTick >= total && !airborne ) setState(Aids.IDLE);
+					// 空中攻击保持到落地
+				} else if( !airborne ) {
 					setState(Aids.IDLE);
 				}
 		}
 	}
 
-	function handleMoveInput(canAttack:Bool) {
-		var l = input.left, r = input.right;
-		vx = 0;
-		// 2.5D 纵向移动: ↑↓ 在地板层级间移动 (每列 8px 一级, 由 Battle 地形贴合校正)
-		if( input.up && !input.down ) {
-			y -= 1.2;
-			setWalkState();
-		} else if( input.down && !input.up ) {
-			y += 1.2;
-			setWalkState();
-		}
-		if( l && !r ) {
-			// 冲刺检测: 双击
-			if( input.dashed ) { setState(Aids.DASH); return; }
-			facing = -1;
-			vx = -1.4;
-			setWalkState();
-		} else if( r && !l ) {
-			if( input.dashed ) { setState(Aids.DASH); return; }
-			facing = 1;
-			vx = 1.4;
-			setWalkState();
+	// ---------- 地面输入处理 (对应 sub_402C05 行走分支 v61/v58 → +340/+344) ----------
+
+	function handleGroundInput(canAttack:Bool) {
+		if( input == null ) return;
+		var dx = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+		var dy = (input.down ? 1 : 0) - (input.up ? 1 : 0);
+
+		// A+B 同按 → 跳 (P+K 同时按下, 原版唯一起跳方式)
+		tryJump(dx, dy);
+		if( airborne ) return;
+
+		if( dx != 0 || dy != 0 ) {
+			// 奔跑触发: 双击方向缓冲 (近似原版"同向持续≥10帧→输入相位翻转")
+			if( dx != 0 && input.dashed ) {
+				startRun(dx);
+				facing = dx;
+				return;
+			}
+			// 行走: vx = W*dx ; vy = 7W*dy/10 (整除, sub_402C05 11500)
+			var w = walkV();
+			setState(Aids.WALK);
+			if( dx != 0 ) facing = dx;
+			velX = w * dx;
+			velY = Std.int(7 * w * dy / 10);
 		} else {
-			if( actionId == Aids.WALK ) setState(Aids.IDLE);
-			else if( actionId != Aids.IDLE ) setState(Aids.IDLE);
+			if( actionId == Aids.WALK || actionId == Aids.RUN ) setState(Aids.IDLE);
+			else if( actionId != Aids.GUARD ) setState(Aids.IDLE);
+			velX = 0;
+			velY = 0;
 		}
 
-		// 跳: A+B
-		if( input.pressedA && input.bDown ) jumpStart();
-		else if( input.pressedB && input.aDown ) jumpStart();
-		else if( input.pressedA && !input.bDown ) attack(123);
-		else if( input.pressedB && !input.aDown ) attack(124);
-		else if( input.pressedC ) setState(Aids.GUARD);
-		// 投: A+C
-		if( input.pressedA && input.cDown ) grab();
-		else if( input.pressedC && input.aDown ) grab();
+		// 防御/攻击/抓投
+		if( canAttack ) {
+			attackFromButtons(true);
+		}
 	}
 
-	inline function setWalkState() {
-		if( actionId != Aids.WALK ) setState(Aids.WALK);
+	/** 攻击键处理: C 防, A 拳, B 踢, A+C 抓投 */
+	function attackFromButtons(groundOnly:Bool = false) {
+		var inp = input;
+		if( inp == null ) return;
+		if( inp.pressedA && inp.cDown ) { grab(); return; }
+		if( inp.pressedC && inp.aDown ) { grab(); return; }
+		if( inp.pressedC ) { setState(Aids.GUARD); return; }
+		if( inp.pressedA && (!inp.bDown || groundOnly) ) { attack(123); return; }
+		if( inp.pressedB && (!inp.aDown || groundOnly) ) { attack(124); return; }
 	}
 
-	public function jumpStart() {
-		setState(Aids.TAKEOFF);
-		vy = -jumpPower();
-		onGround = false;
+	function startRun(dx:Int) {
+		setState(Aids.RUN);
+		facing = dx;
+		var d = runV();
+		velX = d * dx;
+		decX = Std.int(-d / 30); // 原版维持衰减 -vx/30
+		kd.res.SoundBank.playSe("Dash");
+	}
+
+	/** 起跳 (sub_402C05 10955-11005): P+K 同按; 跑动/空中惯性时用动作 8, 否则动作 7 */
+	public function tryJump(dx:Int, dy:Int) {
+		var inp = input;
+		if( inp == null ) return;
+		var both = (inp.pressedA && inp.bDown) || (inp.pressedB && inp.aDown);
+		if( !both ) return;
+		var momentumJump = actionId == Aids.RUN || actionId == Aids.DASH || airborne;
+		shortHopDone = false;
+		airborne = true;
+		velZ = jumpVz();
+		gravity = 30;
+		decX = 0;
+		decY = 0;
+		if( momentumJump ) {
+			setState(Aids.DASH); // 8: 保留 velX/velY 惯性
+			velY = 50 * dy;
+		} else {
+			setState(Aids.TAKEOFF); // 7
+			velX = 150 * dx;
+			velY = 50 * dy;
+			if( dx != 0 ) facing = dx;
+		}
 		kd.res.SoundBank.playSe("Jump");
 	}
 
-	public function jumpPower():Float {
-		// 按跳跃力属性: 45..90 → 速度 (按住调高)
-		var p = 11.0 + jmp / 18.0;
-		return p;
+	/** 短跳: 起跳前 8 tick 内松开 P/K 任一键 → velZ 减半一次 (sub_4097FE case7/8) */
+	inline function momentumJumpDecay(always:Bool = false) {
+		if( shortHopDone ) return;
+		if( !always && actionId != Aids.TAKEOFF && actionId != Aids.DASH ) return;
+		if( animTick < 8 && input != null && (!input.aDown || !input.bDown) ) {
+			shortHopDone = true;
+			velZ = Std.int(velZ / 2);
+		}
 	}
+
+	/** 空中微操: 跳跃动作 7/8 中方向键每 tick ±3 单位漂移 (11476), 支持空中拳/飞踢 */
+	inline function airControlLite() {
+		if( input == null ) return;
+		var dx = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+		var dy = (input.down ? 1 : 0) - (input.up ? 1 : 0);
+		if( dx != 0 ) { bufX += 3 * dx; facing = dx; }
+		if( dy != 0 ) bufY += 3 * dy;
+		if( input.pressedA ) { attack(125); }
+		else if( input.pressedB ) { attack(126); }
+	}
+
+	/** 空中常规操控 (简化空中转向 + 空中出招) */
+	function airControl() {
+		momentumJumpDecay();
+		if( input == null ) return;
+		var dx = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+		if( dx != 0 ) {
+			facing = dx;
+			bufX += Std.int(Math.max(-300, Math.min(300, dx * 30)));
+		}
+		var dy = (input.down ? 1 : 0) - (input.up ? 1 : 0);
+		if( dy != 0 ) bufY += dy * 20;
+		if( input.pressedA ) { attack(125); }
+		else if( input.pressedB ) { attack(126); }
+	}
+
+	// =====================================================================
+	// 物理: 积分 + 地形碰撞 (sub_4126CE 移植)
+	// 由 Battle.tickBattle 在每个 f.tick() 之后调用
+	// =====================================================================
+
+	static inline var STEP_TOL = 400;       // 步行自动上坎容差 (单位, =4px=1级)
+	static inline var SLOPE_TOL = 1200;     // 坡道邻接吸附容差 (=12px)
+	static inline var DEPTH_STEP_TOL = 800; // 纵深换行允许台阶 (8px)
+	static inline var PIT_KO_DEPTH = 3200;  // 坠坑深度阈值 (=32px)
+
+	/**
+	 * @param st    地形表 (null 时用平地 fallback: AutoTest/headless)
+	 * @param fell  坠坑出局回调
+	 */
+	public function physics(st:kd.stage.StageMap, fell:Fighter->Void) {
+		if( heldBy != null ) return; // 抓投锁定: 位置由 syncHeld 强制 (16823)
+
+		// --- 简易速度合成 ---
+		if( decX != 0 ) {
+			if( (bufX < 0 && decX > 0) || (bufX > 0 && decX < 0) ) { bufX = 0; decX = 0; }
+			else bufX += decX;
+		}
+		if( decY != 0 ) bufY += decY;
+
+		// 传送带推力: 站立时叠加到缓冲 (物件驱动语义)
+		if( st != null && !airborne ) {
+			var push = st.pushVx(Std.int(wx / 100), Std.int(wy / 100));
+			if( push != 0 ) bufX += push;
+		}
+
+		var mvx = velX + bufX;
+		var mvy = velY + bufY;
+		bufX = 0;
+		bufY = 0;
+
+		// --- X 方向逐像素推进 (17079-17227) ---
+		if( mvx != 0 ) moveAxisX(st, mvx);
+
+		// --- Y 方向纵深闸门 (17090-17100) ---
+		if( mvy != 0 ) moveAxisY(st, mvy);
+
+		// --- 世界边界 (16997-17067) ---
+		var minX = 800, maxX = (st != null ? st.stageW - 8 : 496) * 100;
+		if( wx < minX ) wx = minX;
+		if( wx > maxX ) wx = maxX;
+		if( st != null ) {
+			var maxWy = st.depthPx() * 100 - 1;
+			if( wy < 0 ) wy = 0;
+			if( wy > maxWy ) wy = maxWy;
+		}
+
+		// --- Z: 高度积分 / 落地 / 吸附 ---
+		integrateZ(st, fell);
+	}
+
+	/** X 推进: 步行台阶容差 400, 坡邻接 1200 直接吸 Z, 更高阻挡 */
+	function moveAxisX(st:kd.stage.StageMap, mv:Int) {
+		var sign = mv > 0 ? 1 : -1;
+		var remain = mv < 0 ? -mv : mv;
+		var feetPx = -wz;
+		while( remain > 0 ) {
+			var step = remain > 100 ? 100 : remain;
+			var nx = wx + sign * step;
+			if( st == null ) {
+				wx = nx;
+			} else {
+				var gNew = st.groundPx(Std.int(nx / 100), Std.int(wy / 100));
+				if( gNew == kd.stage.StageMap.WALL ) break;         // 立面墙阻挡
+				if( gNew != kd.stage.StageMap.PIT && !airborne ) {
+					var diff = gNew * 100 - feetPx;                  // 目标地面相对脚底
+					var tol = STEP_TOL;
+					var slopeOk = diff > tol && diff <= SLOPE_TOL;
+					if( diff > tol ) {
+						if( !(slopeOk && !airborne) ) break;          // 过高的坎: 阻挡
+					}
+					// 上坎/坡道: 直接把 Z 吸附到新地面 (sub_4126CE ★坡道自动抬升)
+					wz = -gNew * 100;
+					velZ = 0;
+					gravity = 0;
+					groundRefPx = gNew;
+					feetPx = gNew * 100;
+				}
+				wx = nx;
+			}
+			remain -= step;
+		}
+	}
+
+	/** Y 纵深: 行走允许 ≤8px 台阶换行; 更高行阻挡; 空中不许插入比脚低的地板 */
+	function moveAxisY(st:kd.stage.StageMap, mv:Int) {
+		if( st == null ) {
+			wy += mv;
+			return;
+		}
+		var step = mv > 0 ? 100 : -100;
+		var remain = mv < 0 ? -mv : mv;
+		while( remain > 0 ) {
+			var s = remain > 100 ? 100 : remain;
+			var ny = wy + step * s;
+			var gNew = st.groundPx(Std.int(wx / 100), Std.int(ny / 100));
+			var blocked = false;
+			if( gNew == kd.stage.StageMap.WALL ) {
+				blocked = true;
+			} else if( gNew == kd.stage.StageMap.PIT ) {
+				// 走入坑上空: 允许 (随后站立吸附失败转入下坠)
+				if( !airborne ) {
+					airborne = true;
+					velZ = 0;
+					gravity = 30;
+					actionId = Aids.RUN; // freefall 分支: 保持空中态直到下次着地
+					animTick = 0;
+				}
+			} else if( !airborne ) {
+				var curG = st.groundPx(Std.int(wx / 100), Std.int(wy / 100));
+				var diff = gNew - curG;
+				if( diff > 0 ) {
+					blocked = diff * 100 > DEPTH_STEP_TOL; // 目标行更高且超容差: 阻挡
+				}
+			} else {
+				// 空中: 不许移进脚下地板以下 (插进地面)
+				if( -wz < gNew * 100 - 400 ) blocked = true;
+			}
+			if( blocked ) break;
+			wy = ny;
+			remain -= s;
+		}
+	}
+
+	/** Z 积分 + 落地检测 + 站立硬吸附 (16731-16737 / 17346 / LABEL_565) */
+	function integrateZ(st:kd.stage.StageMap, fell:Fighter->Void) {
+		if( st == null ) {
+			// 无地形 fallback (AutoTest): 平面 z=0
+			if( airborne ) {
+				velZ += gravity;
+				wz += velZ;
+				if( wz >= 0 ) {
+					wz = 0;
+					velZ = 0;
+					gravity = 0;
+					airborne = false;
+					onLanded(null);
+				}
+			} else {
+				wz = 0;
+			}
+			return;
+		}
+
+		var xPx = Std.int(wx / 100);
+		var yPx = Std.int(wy / 100);
+
+		if( !airborne ) {
+			// 站立: 硬吸附到当前格地面 (sub_4126CE 采样前吸附)
+			var g = st.groundPx(xPx, yPx);
+			if( g == kd.stage.StageMap.PIT ) {
+				// 站立点消失 (坑): 转入下坠
+				airborne = true;
+				velZ = 0;
+				gravity = 30;
+			} else if( g != kd.stage.StageMap.WALL ) {
+				wz = -g * 100;
+				groundRefPx = g;
+			}
+			return;
+		}
+
+		// 空中: 积分
+		velZ += gravity;
+		wz += velZ;
+
+		xPx = Std.int(wx / 100);
+		yPx = Std.int(wy / 100);
+		var g2 = st.groundPx(xPx, yPx);
+		if( g2 == kd.stage.StageMap.PIT ) {
+			// 坠坑: 下沉超过 32px 出局 (sub_4259A4 判据 *336 > 3200)
+			if( wz > PIT_KO_DEPTH ) {
+				dead = true;
+				hp = 0;
+				if( battle != null ) battle.notifyKo(this);
+				if( fell != null ) fell(this);
+			}
+			return;
+		}
+		if( g2 != kd.stage.StageMap.WALL && -wz < g2 * 100 ) {
+			// 已越过地面: 着地吸附三连 (Z=-g, VZ=0, G=0)
+			wz = -g2 * 100;
+			velZ = 0;
+			gravity = 0;
+			airborne = false;
+			groundRefPx = g2;
+			onLanded(st);
+		}
+	}
+
+	/** 落地状态分派 (17398 区段大 switch 的初步子集) */
+	function onLanded(st:kd.stage.StageMap) {
+		if( dead ) return;
+		if( battle != null ) battle.onLand(this);
+		switch( actionId ) {
+			case Aids.THROWN_F, Aids.THROWN_B:
+				setState(Aids.DOWN);
+			case Aids.LAUNCH, Aids.LAUNCH_ARC, Aids.LAUNCH_HEAVY, Aids.BLOWBACK, Aids.BLOWBACK_START, Aids.LAUNCH_L, Aids.S39, Aids.S41, Aids.FALL:
+				// 受击落地 → 按|速度|选滚地
+				var vAbs = velX < 0 ? -velX : velX;
+				var rolls = [Aids.ROLL1, Aids.ROLL2, Aids.ROLL6];
+				setState(rolls[Std.int(Math.min(2, vAbs / 150))]);
+			default:
+				setState(Aids.LAND);
+		}
+	}
+
+	// ---------- 攻击 / 受击 / 状态 ----------
 
 	public function attack(aid:Int) {
 		if( actionId == Aids.GUARD ) return;
@@ -252,30 +584,7 @@ class Fighter {
 	public var heldBy:Null<Fighter> = null;
 	public var holding:Null<Fighter> = null;
 
-	public function applyGravity() {
-		// 不在 0 处钳制: 落点由局部地表 (2.5D 地形) 决定, 见 localGroundY
-		if( z > 0 || vy > 0 ) {
-			vy += 0.45;
-			z -= vy;
-		}
-	}
-
-	/** 脚下 x 处局部地表世界 Y (2.5D: 平台/斜坡随 x 变化; 无地图时为基准 176) */
-	public function localGroundY():Float {
-		var st = battle != null ? battle.stage : null;
-		if( st != null && st.mapReady() && st.map != null )
-			return st.map.groundYNear(x, y - z); // 以脚为参考; 1e9 = 落穴 (继续下落)
-		return 176;
-	}
-
-	function applyAirControl() {
-		var l = input.left, r = input.right;
-		if( l && !r ) { facing = -1; vx = Math.max(vx - 0.3, -2.2); }
-		else if( r && !l ) { facing = 1; vx = Math.min(vx + 0.3, 2.2); }
-		else vx *= 0.92;
-	}
-
-	// ================= 受击 =================
+	// ================= 受击 (类型 0轻击 1重击击飞 2甩飞 3触电 4高空抛) =================
 
 	public function hurt(dmg:Int, from:Fighter, type:Int) {
 		if( invuln > 0 || dead ) return;
@@ -306,45 +615,76 @@ class Fighter {
 			return;
 		}
 		// 击退方向: 背离攻击者
-		var dir = x >= from.x ? 1 : -1;
+		var dir = wx >= from.wx ? 1 : -1;
 		switch( type ) {
-			case 0: // 轻攻击
+			case 0: // 轻攻击: 硬直小击退 (贴地滑动)
 				setState(Aids.HIT1);
-				vx = 0.8 * dir;
-			case 1: // 重攻击 → 击飞
+				bufX = 80 * dir;
+				invuln = 12;
+			case 1: // 重攻击 → 击飞腾空 (vz<0 向上, 原版 -300..-500 档)
 				setState(Aids.LAUNCH);
-				vx = 2.6 * dir;
-				vy = 6.5;
-				z = 0;
-				onGround = false;
-			case 2: // 投掷 → 甩飞
+				bufX = 260 * dir;
+				velZ = -650;
+				gravity = 30;
+				airborne = true;
+				invuln = 12;
+			case 2: // 投掷 → 弧线甩飞
 				setState(Aids.LAUNCH_ARC);
-				vx = 3.4 * dir;
-				vy = 8.5;
-				z = 0;
-				onGround = false;
+				bufX = 340 * dir;
+				velZ = -850;
+				gravity = 30;
+				airborne = true;
+				invuln = 12;
 			case 3: // 触电
 				setState(Aids.SHOCK1);
-				vx = 0;
+				bufX = 0;
+				velX = 0;
+				invuln = 20;
 			case 4: // 高空抛物线重击
 				setState(Aids.LAUNCH_HEAVY);
-				vx = 3.0 * dir;
-				vy = 9.0;
-				z = 0;
-				onGround = false;
+				bufX = 300 * dir;
+				velZ = -900;
+				gravity = 30;
+				airborne = true;
+				invuln = 12;
 			default:
 				setState(Aids.HIT1);
+				invuln = 12;
 		}
-		invuln = 12;
 		battle.onHurt(this);
+	}
+
+	/** 伤害地面结算 (电击带 SHOCK 态; 每帧最多一次, 自带冷却) */
+	public function applyDamageFloor(def:kd.parsers.Types.DamageFloorEntry):Bool {
+		if( dead || damageCooldown > 0 ) return false;
+		damageCooldown = 30;
+		var dmg = def.damageBase;
+		if( dmg <= 0 ) dmg = 1;
+		hp -= dmg;
+		lastDamage = dmg;
+		if( hp <= 0 ) {
+			hp = 0;
+			ko();
+			return true;
+		}
+		if( def.damageType == 2 ) {
+			kd.res.SoundBank.playSe("Shock");
+			setState(Aids.SHOCK1);
+		} else {
+			kd.res.SoundBank.playSe("Hit01");
+			setState(Aids.HIT1);
+		}
+		battle.onHurt(this);
+		return true;
 	}
 
 	public function ko() {
 		hp = 0;
 		dead = true;
 		koTick = 0;
-		setState(Aids.DOWN);
+		if( !airborne ) setState(Aids.DOWN);
 		holding = null;
+		if( heldBy != null ) heldBy.holding = null;
 		heldBy = null;
 		battle.notifyKo(this);
 	}
@@ -353,6 +693,7 @@ class Fighter {
 		dead = false;
 		hp = hp_;
 		koTick = 0;
+		airborne = false;
 		setState(Aids.IDLE);
 	}
 
@@ -377,7 +718,6 @@ class Fighter {
 		if( bossType > 0 ) {
 			var curRole = frameId;
 			var tab = bossType == 1 ? kd.res.Assets.spGraphic1 : kd.res.Assets.spGraphic2;
-			// 表中未定义的动作直接取 IDLE 布局
 			for( m in tab ) {
 				if( m.actionId == aid ) {
 					frameId = m.frameId;
@@ -398,7 +738,12 @@ class Fighter {
 		return frameId;
 	}
 
-	/** 攻击判定框 (当前帧 hitBox, 世界坐标) */
+	/** 战斗高度基准 (px, 向上为正): -wz/100 */
+	public inline function zPx():Float {
+		return -wz / 100.0;
+	}
+
+	/** 攻击判定框 (当前帧 hitBox, 局部相对于角色世界原点 (x, z)) */
 	public function attackBox():Null<{ l:Float, t:Float, r:Float, b:Float }> {
 		var f = currentFrame();
 		if( f == null ) return null;
@@ -406,24 +751,24 @@ class Fighter {
 		if( hb.right - hb.left <= 0 ) return null;
 		return {
 			l: x + (facing > 0 ? hb.left : -hb.right),
-			t: y - z + hb.top,
+			t: -zPx() + hb.top,
 			r: x + (facing > 0 ? hb.right : -hb.left),
-			b: y - z + hb.bottom
+			b: -zPx() + hb.bottom
 		};
 	}
 
-	/** 受击判定框 (damageBox, 世界坐标) */
+	/** 受击判定框 (damageBox, 局部相对于角色世界原点 (x, z)) */
 	public function hurtBox():{ l:Float, t:Float, r:Float, b:Float } {
 		var f = currentFrame();
-		if( f == null ) return { l: x - 8, t: y - z - 48, r: x + 8, b: y - z };
+		if( f == null ) return { l: x - 8, t: -zPx() - 48, r: x + 8, b: -zPx() };
 		var db = f.damageBox;
 		var w = db.right - db.left;
-		if( w <= 0 ) return { l: x - 8, t: y - z - 32, r: x + 8, b: y - z };
+		if( w <= 0 ) return { l: x - 8, t: -zPx() - 32, r: x + 8, b: -zPx() };
 		return {
 			l: x + (facing > 0 ? db.left : -db.right),
-			t: y - z + db.top,
+			t: -zPx() + db.top,
 			r: x + (facing > 0 ? db.right : -db.left),
-			b: y - z + db.bottom
+			b: -zPx() + db.bottom
 		};
 	}
 
@@ -452,13 +797,14 @@ class Fighter {
 		animTick = 0;
 	}
 
-	/** 抓取者位置同步 (被抱/被投) */
+	/** 抓取者位置同步 (被抱/被投): 三轴强制锁定 (sub_4126CE 16823 区段语义) */
 	public function syncHeld() {
 		if( heldBy == null ) return;
 		var h = heldBy;
-		x = h.x - h.facing * 12;
+		wx = h.wx - h.facing * 1200;
 		facing = -h.facing;
-		y = h.y;
-		z = h.z;
+		wy = h.wy;
+		wz = h.wz;
+		airborne = h.airborne;
 	}
 }
