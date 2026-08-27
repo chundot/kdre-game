@@ -5,30 +5,33 @@ import kd.gfx.Bmp2Tile;
 import kd.res.Assets;
 
 /**
- * BattleHud — 原版战斗底部状态栏 (严格 1:1 复刻原版截屏 media_1787820764740.png)。
+ * BattleHud — 原版战斗底部 HUD (严格复刻 KD.exe sub_443E80)。
  *
- * 布局规范:
- * - 尺寸: 320x64 (Y=176..240), 纯黑背景 + 顶部 1px 白边框;
- * - 格局: 4 列 x 2 行 (最多支持 8 角色同屏显示);
- *   - 第 1 行: Y=180 (槽位 0..3: 1P/CPU1/CPU2/CPU3)
- *   - 第 2 行: Y=208 (槽位 4..7: CPU4/CPU5/CPU6/CPU7)
- * - 每格信息:
- *   - 第 1 行 (Y): 角色标签 (1P/2P/CPU) + 名字 (KFont 绘制, 如 "1P くにお", "CPU りき");
- *   - 第 2 行 (Y+12):
- *     - 左侧: 16x14 紫色底框 (#7155A0) + 1px 边框 + 头像五官;
- *     - 右侧: 52x6 双色血条 (橙色底色 #DE6E21 + 淡紫色血量 #9E8CE6)。
+ * 核心素材映射 (sub_47C5F0 / sub_443E80):
+ * - System01.bmp (320x64): 底部完整窗框 (x=0, y=176)
+ * - System02.bmp (144x40):
+ *   - (0, 0, 48, 8): 白/绿 HP 条
+ *   - (48, 0, 48, 8): 橙色底色 HP 条 (空血/背景)
+ *   - (96, 0, 48, 8): 紫色当前 HP 条
+ *   - (0, 8, 16, 16): 脸部紫色底框
+ *   - (48, 8, 16, 16): 正常表情
+ *   - (64, 8, 16, 16): 受击表情
+ *   - (80, 8, 16, 16): KO/濒死表情
+ *   - (0..56, 24, 8, 8): 数字 1..8
+ *   - (64, 24, 8, 8): 'P'
+ *   - (72, 24, 24, 8): 'CPU' (24x8)
+ *
+ * 坐标公式 (sub_443E80):
+ * - 槽位 i (0..7):
+ *   - xLeft = 79 * (i % 4) + 8  (8, 87, 166, 245)
+ *   - v28   = 28 * (i / 4) + 182 (182, 210)
  */
 class BattleHud extends h2d.Object {
 
-	static final BAR_W = 54;
-	static final BAR_H = 6;
-
-	var bgGraphics:h2d.Graphics;
+	var bgFrame:h2d.Bitmap;
 	var hudRoot:h2d.Object;
 	var fighters:Array<Fighter> = [];
 
-	// 8 槽位 UI 引用
-	var slotRoots:Array<h2d.Object> = [];
 	var hpFills:Array<h2d.Bitmap> = [];
 	var hpBgs:Array<h2d.Bitmap> = [];
 	var faceIcons:Array<h2d.Bitmap> = [];
@@ -39,32 +42,23 @@ class BattleHud extends h2d.Object {
 	public function new(?parent:h2d.Object) {
 		super(parent);
 
-		// 1. 底部 320x64 纯黑底色 + 顶部 1px 白边框
-		bgGraphics = new h2d.Graphics(this);
-		bgGraphics.beginFill(0x000000, 1.0);
-		bgGraphics.drawRect(0, 176, 320, 64);
-		bgGraphics.endFill();
-
-		bgGraphics.lineStyle(1, 0xFFFFFF, 1.0);
-		bgGraphics.moveTo(0, 176);
-		bgGraphics.lineTo(320, 176);
+		// 1. 底框 (System01.bmp, 320x64 @ Y=176)
+		var sys1 = Assets.system01;
+		if( sys1 != null ) {
+			bgFrame = new h2d.Bitmap(sys1, this);
+			bgFrame.x = 0;
+			bgFrame.y = 176;
+		} else {
+			var g = new h2d.Graphics(this);
+			g.beginFill(0x000000, 1.0);
+			g.drawRect(0, 176, 320, 64);
+			g.endFill();
+			g.lineStyle(1, 0xFFFFFF, 1.0);
+			g.moveTo(0, 176);
+			g.lineTo(320, 176);
+		}
 
 		hudRoot = new h2d.Object(this);
-	}
-
-	public function reset() {
-		fighters = [];
-		slotRoots = [];
-		hpFills = [];
-		hpBgs = [];
-		faceIcons = [];
-		hudRoot.removeChildren();
-	}
-
-	public function addFighter(f:Fighter, slot:Int) {
-		if( slot >= 8 ) return;
-		fighters.push(f);
-		rebuild();
 	}
 
 	public function setFighters(list:Array<Fighter>) {
@@ -72,66 +66,95 @@ class BattleHud extends h2d.Object {
 		rebuild();
 	}
 
-	function rebuild() {
+	public function rebuild() {
 		hudRoot.removeChildren();
-		slotRoots = [];
 		hpFills = [];
 		hpBgs = [];
 		faceIcons = [];
 
-		var colWidth = 78;
-		var startX = 6;
+		var sys2 = Assets.system02;
 
 		for( i in 0...fighters.length ) {
 			if( i >= 8 ) break;
 			var f = fighters[i];
-			var col = i % 4;
-			var row = Std.int(i / 4);
-
-			var slotX = startX + col * colWidth;
-			var slotY = 180 + row * 28;
+			var xLeft = 79 * (i % 4) + 8;
+			var v28 = 28 * Std.int(i / 4) + 182;
 
 			var slotObj = new h2d.Object(hudRoot);
-			slotRoots.push(slotObj);
 
-			// 1. 标签 + 名字 (KFont 绘制: e.g. "1P くにお", "CPU りき")
-			var tag = f.playerIdx >= 0 ? 'P' : 'CPU';
-			KFont.drawText(slotObj, slotX, slotY, ' ');
+			// 1. 玩家标签 (1P..8P / CPU) - 使用 System02 图块
+			if( sys2 != null ) {
+				if( f.playerIdx < 0 ) {
+					// CPU (72, 24, 24, 8)
+					var cpuBm = new h2d.Bitmap(sys2.sub(72, 24, 24, 8), slotObj);
+					cpuBm.x = xLeft;
+					cpuBm.y = v28;
+				} else {
+					var pNum = f.playerIdx % 8;
+					var numBm = new h2d.Bitmap(sys2.sub(pNum * 8, 24, 8, 8), slotObj);
+					numBm.x = xLeft;
+					numBm.y = v28;
+					var pBm = new h2d.Bitmap(sys2.sub(64, 24, 8, 8), slotObj);
+					pBm.x = xLeft + 8;
+					pBm.y = v28;
+				}
+			} else {
+				var tag = f.playerIdx >= 0 ? 'P' : 'CPU';
+				KFont.drawText(slotObj, xLeft, v28, tag);
+			}
 
-			// 2. 头像框 (X=slotX, Y=slotY+12, 16x14 紫色底框 #7155A0 + 1px 纯黑描边)
-			var boxG = new h2d.Graphics(slotObj);
-			boxG.beginFill(0x7155A0, 1.0);
-			boxG.drawRect(slotX, slotY + 12, 16, 14);
-			boxG.endFill();
-			boxG.lineStyle(1, 0x000000, 1.0);
-			boxG.drawRect(slotX, slotY + 12, 16, 14);
+			// 2. 角色名字 (KFont 绘制于 xLeft + 18, v28)
+			KFont.drawText(slotObj, xLeft + 18, v28, f.name);
 
-			// 头像切片 (Face.bmp 取该角色的常规正面脸)
+			// 3. 脸部底框 (System02 (0, 8, 16, 16) @ xLeft, v28 + 8)
+			if( sys2 != null ) {
+				var boxBm = new h2d.Bitmap(sys2.sub(0, 8, 16, 16), slotObj);
+				boxBm.x = xLeft;
+				boxBm.y = v28 + 8;
+			}
+
+			// 4. 头像五官 (Face.bmp 16x14 @ xLeft + 1, v28 + 9)
 			var fid = f.charId < Assets.chars.length ? Assets.chars[f.charId].faceId : 0;
 			if( Assets.faceBmp != null ) {
-				var faceT = Bmp2Tile.get('face_hud_$fid', Assets.faceBmp, Assets.faceBmp.palette, 0);
-				// 取该角色脸部第 0, 1 两格 16x8
+				var faceT = Bmp2Tile.get('face_hud_', Assets.faceBmp, Assets.faceBmp.palette, 0);
 				var iconT = faceT.sub(0, fid * 16, 16, 14);
 				var iconBm = new h2d.Bitmap(iconT, slotObj);
-				iconBm.x = slotX;
-				iconBm.y = slotY + 12;
+				iconBm.x = xLeft + 1;
+				iconBm.y = v28 + 9;
+				faceIcons.push(iconBm);
+			} else if( sys2 != null ) {
+				var iconBm = new h2d.Bitmap(sys2.sub(48, 8, 16, 16), slotObj);
+				iconBm.x = xLeft;
+				iconBm.y = v28 + 8;
 				faceIcons.push(iconBm);
 			}
 
-			// 3. HP 条 (X=slotX+18, Y=slotY+16, 54x6)
-			// 橙色空血背景 (#DE6E21)
-			var bgTile = h2d.Tile.fromColor(0xFFDE6E21, BAR_W, BAR_H);
-			var bgBm = new h2d.Bitmap(bgTile, slotObj);
-			bgBm.x = slotX + 18;
-			bgBm.y = slotY + 16;
-			hpBgs.push(bgBm);
+			// 5. HP 条 (xLeft + 17, v28 + 10, 48x8)
+			if( sys2 != null ) {
+				// 橙色底色 (48, 0, 48, 8)
+				var bgBm = new h2d.Bitmap(sys2.sub(48, 0, 48, 8), slotObj);
+				bgBm.x = xLeft + 17;
+				bgBm.y = v28 + 10;
+				hpBgs.push(bgBm);
 
-			// 淡紫色当前血量 (#9E8CE6)
-			var fillTile = h2d.Tile.fromColor(0xFF9E8CE6, BAR_W, BAR_H);
-			var fillBm = new h2d.Bitmap(fillTile, slotObj);
-			fillBm.x = slotX + 18;
-			fillBm.y = slotY + 16;
-			hpFills.push(fillBm);
+				// 紫色当前血量 (96, 0, 48, 8)
+				var fillBm = new h2d.Bitmap(sys2.sub(96, 0, 48, 8), slotObj);
+				fillBm.x = xLeft + 17;
+				fillBm.y = v28 + 10;
+				hpFills.push(fillBm);
+			} else {
+				var bgTile = h2d.Tile.fromColor(0xFFDE6E21, 48, 8);
+				var bgBm = new h2d.Bitmap(bgTile, slotObj);
+				bgBm.x = xLeft + 17;
+				bgBm.y = v28 + 10;
+				hpBgs.push(bgBm);
+
+				var fillTile = h2d.Tile.fromColor(0xFF9E8CE6, 48, 8);
+				var fillBm = new h2d.Bitmap(fillTile, slotObj);
+				fillBm.x = xLeft + 17;
+				fillBm.y = v28 + 10;
+				hpFills.push(fillBm);
+			}
 		}
 	}
 
@@ -141,6 +164,8 @@ class BattleHud extends h2d.Object {
 			rebuild();
 		}
 
+		var sys2 = Assets.system02;
+
 		for( i in 0...fighters.length ) {
 			if( i >= hpFills.length ) break;
 			var f = fighters[i];
@@ -148,12 +173,29 @@ class BattleHud extends h2d.Object {
 			if( pct < 0 ) pct = 0;
 			if( pct > 1 ) pct = 1;
 
-			var curW = Std.int(BAR_W * pct);
+			var curW = Std.int(48 * pct);
 			if( curW <= 0 ) {
 				hpFills[i].visible = false;
 			} else {
 				hpFills[i].visible = true;
-				hpFills[i].tile = h2d.Tile.fromColor(0xFF9E8CE6, curW, BAR_H);
+				if( sys2 != null ) {
+					hpFills[i].tile = sys2.sub(96, 0, curW, 8);
+				} else {
+					hpFills[i].tile = h2d.Tile.fromColor(0xFF9E8CE6, curW, 8);
+				}
+			}
+
+			// 受击/濒死状态切换表情
+			if( i < faceIcons.length && sys2 != null ) {
+				if( f.dead ) {
+					faceIcons[i].tile = sys2.sub(80, 8, 16, 16);
+					faceIcons[i].x = 79 * (i % 4) + 8;
+					faceIcons[i].y = 28 * Std.int(i / 4) + 182 + 8;
+				} else if( f.actionId >= 12 && f.actionId <= 16 ) {
+					faceIcons[i].tile = sys2.sub(64, 8, 16, 16);
+					faceIcons[i].x = 79 * (i % 4) + 8;
+					faceIcons[i].y = 28 * Std.int(i / 4) + 182 + 8;
+				}
 			}
 		}
 
