@@ -44,21 +44,47 @@ class ConfigState extends h2d.Object {
 		"キーコンフィグモードに　うつります",
 	];
 
-	static final SPEEDS = ["100%", " 50%", " 66%", " 75%", " 80%", " 83%", " 85%", " 87%", " 88%", " 90%"];
-
 	// 14 种武器对应的 CG 帧号 (KD.exe dword_4B719C)
 	static final WEAPON_CG_FRAMES = [8, 21, 22, 23, 34, 48, 57, 65, 69, 80, 96, 111, 173, 180];
 
-	// 全局配置持久化静态变量
-	public static var fpsDisplay:Bool = false;
-	public static var speedIndex:Int = 0;
-	public static var hitStop:Bool = true;
-	public static var sameChar:Bool = false;
-	public static var damageDisplay:Bool = true;
-	public static var weaponCount:Int = 4;
-	public static var attackButtonGuard:Bool = true;
-	public static var randomMartialType:Bool = false;
-	public static var weaponPoints:Array<Int> = [10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10];
+	// ---- 配置项统一转发到 kd.core.Config (单一来源 + localStorage 持久化) ----
+	static var fpsDisplay(get, set):Bool;
+	static function get_fpsDisplay() return kd.core.Config.fpsDisplay;
+	static function set_fpsDisplay(v:Bool) { kd.core.Config.fpsDisplay = v; kd.core.Config.save(); return v; }
+
+	static var speedIndex(get, set):Int;
+	static function get_speedIndex() return kd.core.Config.speedIndex;
+	static function set_speedIndex(v:Int) { kd.core.Config.speedIndex = v; kd.core.Config.save(); return v; }
+
+	static var hitStop(get, set):Bool;
+	static function get_hitStop() return kd.core.Config.hitStop;
+	static function set_hitStop(v:Bool) { kd.core.Config.hitStop = v; kd.core.Config.save(); return v; }
+
+	static var sameChar(get, set):Bool;
+	static function get_sameChar() return kd.core.Config.sameChar;
+	static function set_sameChar(v:Bool) { kd.core.Config.sameChar = v; kd.core.Config.save(); return v; }
+
+	static var damageDisplay(get, set):Bool;
+	static function get_damageDisplay() return kd.core.Config.damageDisplay;
+	static function set_damageDisplay(v:Bool) { kd.core.Config.damageDisplay = v; kd.core.Config.save(); return v; }
+
+	static var weaponCount(get, set):Int;
+	static function get_weaponCount() return kd.core.Config.weaponCount;
+	static function set_weaponCount(v:Int) { kd.core.Config.weaponCount = v; kd.core.Config.save(); return v; }
+
+	static var attackButtonGuard(get, set):Bool;
+	static function get_attackButtonGuard() return kd.core.Config.attackButtonGuard;
+	static function set_attackButtonGuard(v:Bool) { kd.core.Config.attackButtonGuard = v; kd.core.Config.save(); return v; }
+
+	static var randomMartialType(get, set):Bool;
+	static function get_randomMartialType() return kd.core.Config.randomMartialType;
+	static function set_randomMartialType(v:Bool) { kd.core.Config.randomMartialType = v; kd.core.Config.save(); return v; }
+
+	static var weaponPoints(get, set):Array<Int>;
+	static function get_weaponPoints() return kd.core.Config.weaponPoints;
+	static function set_weaponPoints(v:Array<Int>) { kd.core.Config.weaponPoints = v; kd.core.Config.save(); return v; }
+
+	static final SPEEDS = kd.core.Config.SPEEDS;
 
 	var game:kd.core.Game;
 	var mode:Int = 0; // 0=主菜单 (State 5), 1=武器出现率 (State 6), 2=键位 (State 7)

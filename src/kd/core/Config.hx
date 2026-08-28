@@ -1,0 +1,88 @@
+package kd.core;
+
+/**
+ * Config — 全局配置单一来源 (对应原版 KD.ini / コンフィグ 持久化结构)。
+ * ConfigState 与 StoryConfigState 的 UI 只读写这里; 引擎消费点:
+ *   speed        → Main/Game 逻辑节拍 (ゲームスピード)
+ *   hitStop      → Battle.applyHit 命中停顿
+ *   damageDisplay→ BattleScene.spawnHitFx 伤害数字
+ *   fpsDisplay   → Main FPS 角标
+ *   sameChar     → CharSelectState 同角色光标限制
+ *   weaponCount / weaponRates → 武器投放系统 (未实装, 先持久化)
+ *   attackButtonGuard → Fighter.GUARD 保持条件
+ *   randomMartialType → CharSelectState 随机选人时连流派一起随机
+ */
+class Config {
+
+	public static var fpsDisplay:Bool = false;
+	public static var speedIndex:Int = 0;       // 0..9 → SPEEDS 表
+	public static var hitStop:Bool = true;
+	public static var sameChar:Bool = false;
+	public static var damageDisplay:Bool = true;
+	public static var weaponCount:Int = 4;
+	public static var attackButtonGuard:Bool = true;
+	public static var randomMartialType:Bool = false;
+	/** 14 种武器出现率点数 (合计 ≤140) */
+	public static var weaponPoints:Array<Int> = [10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10];
+
+	public static final SPEEDS:Array<String> = ["100%", " 50%", " 66%", " 75%", " 80%", " 83%", " 85%", " 87%", " 88%", " 90%"];
+
+	static var loaded = false;
+
+	/** localStorage 读取 (KD.ini 等价物) */
+	public static function load() {
+		if( loaded ) return;
+		loaded = true;
+		#if js
+		try {
+			var s:String = js.Browser.window.localStorage.getItem("kd.cfg");
+			if( s != null && s.length > 0 ) {
+				var o:haxe.DynamicAccess<Dynamic> = haxe.Json.parse(s);
+				if( o.exists("fps") ) fpsDisplay = o.get("fps") == true;
+				if( o.exists("spd") ) speedIndex = o.get("spd");
+				if( o.exists("hs") ) hitStop = o.get("hs") == true;
+				if( o.exists("sc") ) sameChar = o.get("sc") == true;
+				if( o.exists("dd") ) damageDisplay = o.get("dd") == true;
+				if( o.exists("wc") ) weaponCount = o.get("wc");
+				if( o.exists("abg") ) attackButtonGuard = o.get("abg") == true;
+				if( o.exists("rmt") ) randomMartialType = o.get("rmt") == true;
+				if( o.exists("wp") ) {
+					var arr:Array<Dynamic> = o.get("wp");
+					for( i in 0...14 ) weaponPoints[i] = arr != null && i < arr.length ? arr[i] : 10;
+				}
+			}
+		} catch( e:Dynamic ) { trace('[CFG] load fail: $e'); }
+		#end
+	}
+
+	public static function save() {
+		#if js
+		try {
+			var wp = [];
+			for( p in weaponPoints ) wp.push(p);
+			var s = haxe.Json.stringify({
+				fps: fpsDisplay, spd: speedIndex, hs: hitStop, sc: sameChar,
+				dd: damageDisplay, wc: weaponCount, abg: attackButtonGuard,
+				rmt: randomMartialType, wp: wp
+			});
+			js.Browser.window.localStorage.setItem("kd.cfg", s);
+		} catch( e:Dynamic ) { trace('[CFG] save fail: $e'); }
+		#end
+	}
+
+	/** 游戏速度百分比 (逻辑帧执行率): 100/50/66/75/80/83/85/87/88/90 */
+	public static function speedPercent():Int {
+		return switch( speedIndex % SPEEDS.length ) {
+			case 1: 50;
+			case 2: 66;
+			case 3: 75;
+			case 4: 80;
+			case 5: 83;
+			case 6: 85;
+			case 7: 87;
+			case 8: 88;
+			case 9: 90;
+			default: 100;
+		};
+	}
+}

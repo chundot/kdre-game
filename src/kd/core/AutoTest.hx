@@ -29,26 +29,26 @@ class AutoTest {
 	}
 
 	static function run2(mapData:kd.parsers.Types.StageMapData) {
-		// 构造战斗 (无渲染)
+		// 构造战斗 (无渲染): 挂接真实 Stage01 地形表
 		var battle = new Battle();
 		battle.viewW = 496;
+		battle.map = new kd.stage.StageMap(mapData, mapData.widthInTiles * 8);
 
 		var f1 = makeF(0, 0, 1);
 		var f2 = makeF(1, 1, 1);
-		f1.x = 120;
-		f2.x = 376;
-		f1.facing = 1;
-		f2.facing = -1;
 		battle.addFighter(f1, 0);
 		battle.addFighter(f2, 1);
+		battle.placeFighter(f1, 120);
+		battle.placeFighter(f2, mapData.widthInTiles * 8 - 120);
+		f1.facing = 1;
+		f2.facing = -1;
 		if( seven ) {
 			// 七面楚歌: 追加 6 CPU 同队
 			for( i in 0...6 ) {
 				var fc = makeF(2 + i, 10 + i, 1);
-				fc.x = 80 + Math.random() * 300;
-				fc.y = 176;
-				fc.facing = fc.x < 200 ? 1 : -1;
 				battle.addFighter(fc, 1);
+				battle.placeFighter(fc, Std.int(80 + Math.random() * (mapData.widthInTiles * 8 - 160)));
+				fc.facing = fc.x < 200 ? 1 : -1;
 			}
 			trace('[AUTOTEST] 七面楚歌模式: 8 名格斗家');
 		}
@@ -86,11 +86,17 @@ class AutoTest {
 		trace('[AUTOTEST] ==== 结果 ====');
 		trace('总 tick: ${battle.tick}, 命中次数: $hitCount, KO: $koCount, 结束: ${battle.finished}');
 		trace('f1(${f1.name}): hp=${f1.hp}/${f1.maxHp} | f2(${f2.name}): hp=${f2.hp}/${f2.maxHp}');
+		var dxs = Std.int(Math.abs(f1.x - f2.x));
+		var dys = Std.int(Math.abs(f1.y - f2.y));
+		trace('间距 dx=$dxs 纵深差 dy=$dys | f1 aid=${f1.actionId} aidT=${f1.animTick} | f2 aid=${f2.actionId}');
 		var ok = hitCount > 3 && (koCount >= 1 || f1.hp < f1.maxHp || f2.hp < f2.maxHp);
 		trace('[AUTOTEST] ' + (ok ? 'PASS ✓ (战斗闭环: 出拳→受击→扣血→OK)' : 'FAIL ✗ (战斗未交互)'));
 		#if js
 		// 结果标志: headless 自动化可直接读取 (无需解析控制台)
-		js.Syntax.code("window.__kdTest = {0}", { ok: ok, ticks: battle.tick, hits: hitCount, ko: koCount, finished: battle.finished });
+		js.Syntax.code("window.__kdTest = {0}", {
+			ok: ok, ticks: battle.tick, hits: hitCount, ko: koCount, finished: battle.finished,
+			dx: dxs, dy: dys, hp1: f1.hp, hp2: f2.hp
+		});
 		#end
 	}
 

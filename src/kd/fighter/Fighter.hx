@@ -59,6 +59,7 @@ class Fighter {
 	// ---- 战斗属性 ----
 	public var hp:Int;
 	public var maxHp:Int;
+	public var stock:Int = 0;                  // HP 库存 (packed 高位, 原版显示于血条右侧)
 	public var punch:Int = 0;
 	public var kick:Int = 0;
 	public var thw:Int = 0;
@@ -82,6 +83,18 @@ class Fighter {
 	// ---- 输入 ----
 	public var input:kd.core.PlayerInput;
 	public var brain:Null<CpuBrain> = null;
+
+	/**
+	 * packed HP 显示值 (sub_474EB0, u16 @ fighter+214):
+	 *   高位 v25 = stock (剩余 HP 库存), 低位 v26 = 当前血量 (0..255 标度)。
+	 * 初始打包: sub_41D61F — min(255, maxHp) (生存模式按 CPU 倍率折算)。
+	 */
+	public function packedHp():Int {
+		var cur = maxHp > 0 ? Std.int(hp * 255 / maxHp) : 0;
+		if( cur < 0 ) cur = 0;
+		if( cur > 255 ) cur = 255;
+		return (stock << 8) | cur;
+	}
 
 	// 输出
 	public var sprite:kd.gfx.FighterSprite = null;
@@ -774,10 +787,14 @@ class Fighter {
 
 		// 流派特技库: 攻击态 123..125/127/129/130 使用 spec 库帧
 		var specLibs = [123, 124, 125, 127, 129, 130];
-		if( Lambda.has(specLibs, aid) ) {
-			specialOverlay = true;
+		if( Lambda.has(specLibs, aid) && type >= 1 ) {
+			var lib = kd.res.Assets.specCg[type - 1];
 			var specFrame = SeqTable.frame(aid, tick);
-			if( specFrame >= 0 ) frameId = specFrame;
+			// 序列表帧号超出当前流派库帧数时回退基础帧, 避免越界导致角色不渲染
+			if( specFrame >= 0 && specFrame < lib.length ) {
+				specialOverlay = true;
+				frameId = specFrame;
+			}
 		}
 		return frameId;
 	}

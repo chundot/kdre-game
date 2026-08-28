@@ -1,100 +1,111 @@
 package kd.ui;
 
-import kd.core.BattleScene;
-import kd.gfx.Bmp2Tile;
-import kd.parsers.Bmp;
-import kd.res.Kd;
+import kd.fighter.Fighter;
 
 /**
- * BattleState — 战斗状态 (复刻原版开战呼语)。
- * System03.bmp (72x120) = 三段呼语切片: READY? / FIGHT!! / WIN!!
- * (原版战斗画面无文字倒计时, 用呼语图块)。
+ * BattleState — 复刻原版状态 10 准备态 (sub_44E5BA)。
+ *
+ * 原版行为 (逆向确认):
+ * - 120 tick 准备期: tick 1..60 显示 READY? 切片、61..120 显示 FIGHT!! 切片,
+ *   均以 tick/10%2 闪烁, 绘制于 (124,68) (System03 72x40 切片);
+ * - 准备期内玩家**已可操作**: 双方照常跑完整战斗模拟 (sub_402C05→sub_4126CE);
+ * - 120 tick 后进入战斗 (状态 11), 呼语消失;
+ * - HUD 每 tick 绘制; 角色开局分立两侧面向中心 (出生记录由流程层写入)。
+ * KO 后原版进入状态 12 回合结束序列 (WIN 文本 + 240 tick 后选项菜单),
+ * 复刻版用等价的 WIN 文本阶段 (160,168 闪烁) 后转 Anteroom 结算画面。
  */
 class BattleState extends h2d.Object {
 
-	static inline var COUNTDOWN = 120; // 2 秒 (60fps)
+	static inline var READY_LEN = 120;   // 原版准备期 120 tick
+	static inline var WIN_LEN = 150;     // 原版状态12 前段 (WIN 文本闪烁窗口)
+	var readyLen:Int = READY_LEN;
 
 	var game:kd.core.Game;
-	var battle:BattleScene;
-	var phase:Int = 0;   // 0=READY?, 1=战斗, 2=WIN!! 等待
-	var countdown:Int;
+	var battle:kd.core.BattleScene;
+	var phase:Int = 0;   // 0=准备, 1=战斗, 2=WIN 等待
+	var readyTick:Int = 0;
+	var holdReady:Bool = false;  // ?readyhold=1: 定住 READY? 亮相位 (截图/自动化用)
+	var holdWin:Bool = false;    // ?winhold=1: 定住 WIN 文本相位
+	var winTick:Int = 0;
 	var callout:h2d.Bitmap = null;
 	var calloutTile:h2d.Tile = null;
-	var wantCallout = -1; // 期望显示的呼语行 (素材未就绪时挂起, 就绪后自动补显)
-	var ended = false;
+	var winText:h2d.Object = null;
 	var winTeam = 0;
 
 	public function new(game:kd.core.Game) {
 		super();
 		this.game = game;
-		// ?fast=1: 自动化截图用短倒计时
-		countdown = COUNTDOWN;
-		#if js
-		if( js.Browser.location.search.indexOf("fast=1") >= 0 ) countdown = 12;
-		#end
-		Kd.load("Graphic/System03.bmp", b -> Bmp.parse(b), bmp -> {
-			if( bmp != null ) calloutTile = Bmp2Tile.get("sys03", bmp, bmp.palette, 0);
-		});
+		// System03 已随 Assets.loadAll 预载, 进入战斗即可用
+		calloutTile = kd.res.Assets.system03;
 
-		battle = new BattleScene(game.stageId, game.p1Char, game.p2Char, game.p1Pal, game.p2Pal, game.p2Cpu);
+		battle = new kd.core.BattleScene(game.stageId, game.p1Char, game.p2Char, game.p1Pal, game.p2Pal, game.p2Cpu);
 		#if js
 		var m = new EReg("seek=([0-9]+)", "");
 		if( m.match(js.Browser.location.search) ) battle.seekTicks = Std.parseInt(m.matched(1));
+		var ready = new EReg("ready=([0-9]+)", "");
+		if( ready.match(js.Browser.location.search) ) readyLen = Std.parseInt(ready.matched(1));
 		#end
 		battle.mode = game.mode;
 		if( game.mode == 4 ) battle.extraCpus = 6; // 七面楚歌: 1P + 7 CPU
+		#if js
+		if( js.Browser.location.search.indexOf("readyhold=1") >= 0 ) holdReady = true;
+		if( js.Browser.location.search.indexOf("winhold=1") >= 0 ) holdWin = true;
+		#end
 		battle.start(game.app);
-		battle.pauseLogic = true;
+		// 原版准备态不暂停模拟: 玩家可操作
+		battle.pauseLogic = false;
 	}
 
-	function showCallout(row:Int) {
-		wantCallout = row;
-		if( calloutTile == null ) return; // 素材未就绪: tick 中自动补显
+	/** 呼语切片显示 (READY?=0 / FIGHT!!=1), 位置 (124,68) 同 sub_44E5BA */
+	function showCallout(row:Int, visible:Bool) {
+		if( calloutTile == null ) return;
 		if( callout == null ) {
-			callout = new h2d.Bitmap(calloutTile, this);
-			callout.x = Std.int((320 - 72) / 2);
-			callout.y = 88;
+			callout = new h2d.Bitmap(calloutTile, battle.root);
+			callout.x = 124;
+			callout.y = 68;
 		}
 		callout.tile = calloutTile.sub(0, row * 40, 72, 40);
-		callout.visible = true;
+		callout.visible = visible;
+	}
+
+	/** 原版状态 12 的 WIN 文本: (160,168) 居中闪烁 */
+	function showWinText(team:Int) {
+		if( winText != null ) return;
+		var msg = team < 0 ? "DRAW GAME" : (team == 0 ? "1P WIN!!" : (game.p2Cpu ? "CPU WIN!!" : "2P WIN!!"));
+		if( game.mode == 4 ) msg = team == 0 ? "1P WIN!!" : "CPU TEAM WIN!!";
+		winText = new h2d.Object(battle.root);
+		KFont.drawText(winText, 160, 168, msg, 4);
 	}
 
 	public function tick() {
-		// System03 异步就绪后补显挂起的呼语
-		if( wantCallout >= 0 && calloutTile != null && (callout == null || !callout.visible) ) {
-			var row = wantCallout;
-			wantCallout = -1;
-			showCallout(row);
-		}
 		if( phase == 0 ) {
-			countdown--;
-			// READY? 闪烁
-			if( callout != null ) callout.visible = (countdown / 20) % 2 < 1;
-			if( countdown == 60 ) showCallout(0);
-			if( countdown <= 0 ) {
+			readyTick++;
+			if( holdReady ) readyTick = 20; // 定在 READY? 亮相位 (20/10=2 偶数亮)
+			// READY?(前60) / FIGHT!!(后60), tick/10 闪烁
+			var blink = Std.int(readyTick / 10) % 2 == 0;
+			showCallout(readyTick <= 60 ? 0 : 1, blink);
+			if( readyTick >= readyLen ) {
 				phase = 1;
-				showCallout(1); // FIGHT!!
-				haxe.Timer.delay(() -> {
-					if( callout != null && phase == 1 ) callout.visible = false;
-				}, 700);
-				battle.pauseLogic = false;
-				battle.onDone = team -> {
-					phase = 2;
-					ended = true;
-					winTeam = team;
-					showCallout(2); // WIN!!
-					haxe.Timer.delay(() -> {
-						if( phase == 2 ) game.gotoResult(team);
-					}, 1500);
-				};
+				if( callout != null ) callout.visible = false;
+			}
+		} else if( phase == 2 ) {
+			winTick++;
+			if( holdWin ) winTick = 20; // 定在 WIN 亮相位 (20/10=2 偶数亮)
+			if( winText != null ) winText.visible = Std.int(winTick / 10) % 2 == 0;
+			if( winTick >= WIN_LEN ) {
+				phase = 3;
+				game.gotoAnteroom(winTeam);
 			}
 		}
-		// 每帧渲染同步 (pauseLogic=true 时仅同步精灵不推进逻辑,
-		// 原版 READY? 阶段双方已站场显示)
+
 		battle.tick(1 / 60);
-		// 提前跳过倒计时
-		if( phase == 0 && (hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.ENTER)) ) {
-			countdown = 0;
+
+		// 战斗结束 → WIN 文本阶段 (原版状态 12 前段)
+		if( phase == 1 && battle.battle.finished ) {
+			phase = 2;
+			winTick = 0;
+			winTeam = battle.battle.winnerTeam;
+			showWinText(winTeam);
 		}
 	}
 

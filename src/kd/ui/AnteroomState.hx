@@ -1,0 +1,269 @@
+package kd.ui;
+
+import kd.gfx.Bmp2Tile;
+import kd.gfx.FighterSprite;
+import kd.parsers.Palette;
+import kd.res.Assets;
+import kd.res.Kd;
+
+/**
+ * AnteroomState — 回合结算/准备室 (原版状态 19, sub_45DC7E/sub_45E773)。
+ *
+ * 逆向要点 (KD.exe.c):
+ * - 布局 sub_45E15F(this,0): 标题窗 (9,3,22x14) + 副题窗 (11,1,18x4) + 标题文字
+ *   `しゅつじょうせんしゅ　ひかえしつ` 居中 @ (160-2*len,20) + Anteroom.bmp (110x78 @ 104,48)
+ *   + 菜单窗 (8,18,24x5);
+ * - 菜单 2x2 (strings @ VA 0x4B2B6C):
+ *   0 つぎのしあい @ (96,152)   1 ステータス @ (168,152)
+ *   2 ランキング @ (96,168)     3 きろく @ (168,168);
+ *   可见性 (sub_45E15F): i==0 恒显, i==1 需 +2566, i==2 需 +2568, i==3 恒显;
+ *   (+2566=0 当 story 章节号==0x11 且进度>1; +2568=0 当章节号>=0x11, sub_45DC7E L48214-48220)
+ * - 光标 ">>" @ (72*(sel%2)+86, 16*(sel/2)+152) (sub_45E773 L48640);
+ *   左右输入仅换列: sel=(sel+dir+2)%2+2*(sel/2); 上下输入仅换行: sel=(sel+2*dir+4)%4;
+ *   sel==2 不可选时回 0, sel==0 不可选时回 1 (L48544-48547);
+ * - 确认分派 (sub_45E773 L48569-587): 0→次战(状态15), 1→ステータス(状态14),
+ *   2→ランキング(状态17), 3→きろく(状态20);
+ * - 角色动作状态 +13100 (sub_45DC7E L48244-48256):
+ *   有武器/掉落物 → 4; 未到最终战或第一章 → rand()%3+1 (1/2/3);
+ *   否则 rand()%4+100 (100..103);
+ * - 渲染 (sub_45E773): 帧选择 = AnteroomCG[152字节/帧 基址 + (dword_4B93B0/5 或 /10 或 /3 或 /12)
+ *   摆动位决定 ±1 帧]; 站位 case1/3/4: (144,112)/(176,112) flip=i==1;
+ *   case2: (152,112)/(167,112) + 第二组摆人; case0x64/0x67: (160,112±3);
+ *   case1/3 帧 152*(sway+0/5), case2 帧 152*(sway+2)+第二组 608, case4 帧 152*(sway+13),
+ *   case100 帧 152*(sway+9-2*(i==1)), case101 帧 152*(sway+11), case102 帧 152*(sway+15)。
+ */
+class AnteroomState extends h2d.Object {
+
+	// 菜单文案 = exe VA 0x4B2B6C 起原始 Shift-JIS 字符串
+	static final MENU = ["つぎのしあい", "ステータス", "ランキング", "きろく"];
+	// 标题 = VA 0x4B2B30, lstrlen=32 SJIS 字节 (16 全角字) → x = 160-32 = 96
+	static inline var TITLE = "しゅつじょうせんしゅ　ひかえしつ";
+	static inline var CURSOR_STR = ">>";
+
+	var game:kd.core.Game;
+	var tickCount = 0;
+	var sel = 0;
+	var sp1:FighterSprite;
+	var sp2:FighterSprite;
+	var menuRoot:h2d.Object;
+	var cursor:h2d.Bitmap;
+	var loaded = 0;
+	var total = 2;
+	var banner:h2d.Object;
+	// +2566 (ステータス可选) / +2568 (ランキング可选) — 故事章节控制, 复刻默认 1
+	var statusAvail = 1;
+	var rankAvail = 1;
+	// +13100 动作状态 (1/2/3=日常, 4=持械, 100..103=终章)
+	var actState = 1;
+	// +13112 动画基址 (AnteroomCG 内帧摆动锚点): 0..N-152
+	var animBase = 0;
+
+	public function new(game:kd.core.Game) {
+		super();
+		this.game = game;
+
+		// 原版 sub_45DC7E: +13100 依故事进度随机分派 (复刻: 无武器素材 → 1..3 / 100..103)
+		actState = game.lastRoundWinTeam >= 0 && isFinalLike() ? Std.int(Math.random() * 4) + 100 : Std.int(Math.random() * 3) + 1;
+		if( actState > 103 || (actState > 3 && actState < 100) ) actState = 1;
+		// 帧基址随 tick 摆动在渲染时计算 (dword_4B93B0 = 全局 tick)
+
+		// 原版 sub_45E15F(-1) 全量重绘 = sub_451EB5(1,1) 洋红背景 + 各子窗
+		UiKit.menuBackground(this);
+		// 上部菜单/标题窗 + Anteroom.bmp (110x78 @ x=104,y=48)
+		UiKit.menuWindowTiles(this, 9, 3, 22, 14, true);
+		UiKit.menuWindowTiles(this, 11, 1, 18, 4, true);
+		// 标题 @ (160-lstrlenA, 20): lstrlen 按 SJIS 字节计=32 (全角=2字节/字) → x=96 (L48415)
+		KFont.drawText(this, 160 - 4 * TITLE.length, 20, TITLE, 0);
+		if( Assets.anteroomBmp != null ) {
+			var t = Bmp2Tile.get("anteroom", Assets.anteroomBmp, Assets.anteroomBmp.palette, -1);
+			var bg = new h2d.Bitmap(t, this);
+			bg.x = 104;
+			bg.y = 48;
+		}
+
+		// 胜负提示 (原版为 sub_45E15F(this,1) 按 +13101/+2564 分支文案, 复刻等价合成)
+		banner = new h2d.Object(this);
+		var w = game.lastRoundWinTeam;
+		var msg = w < 0 ? "ひきわけ" : (w == 0 ? "１Ｐ　チーム　ＯＫ！" : (game.p2Cpu ? "ＣＰＵ　チーム　ＯＫ！" : "２Ｐ　チーム　ＯＫ！"));
+		KFont.ensure(() -> {
+			KFont.drawText(banner, 16, 208, msg, 0);
+		});
+
+		// 双方身体贴图 (AnteroomBody%02d.bmp, 文件号 = 皮肤组+1)
+		loadBody(game.p1Char, sp -> { sp1 = sp; onLoaded(); });
+		loadBody(game.p2Char, sp -> { sp2 = sp; onLoaded(); });
+
+		// 2x2 菜单窗 + 选项 (sub_45E15F L48431/48451-48455)
+		UiKit.menuWindowTiles(this, 8, 18, 24, 5, true);
+		menuRoot = new h2d.Object(this);
+		KFont.ensure(() -> {
+			for( i in 0...4 ) {
+				// (i==0 恒显) && (i!=2 || rankAvail) && i==1 需 statusAvail
+				var show = i == 0 || i == 3 || (i == 1 ? statusAvail != 0 : rankAvail != 0);
+				if( !show ) continue;
+				KFont.drawText(menuRoot, 72 * (i % 2) + 96, 16 * Std.int(i / 2) + 152, MENU[i]);
+			}
+			// 光标 ">>" @ (72*(sel%2)+86, 16*(sel/2)+152) (sub_45E773 L48640)
+			cursor = new h2d.Bitmap(KFont.sheet.sub(8 * (54 % 16), 8 * Std.int(54 / 16), 8, 8), menuRoot);
+			refreshCursor();
+		});
+	}
+
+	/** 近似原版终章判定: 生存连胜高时进入 100 系庆祝 */
+	function isFinalLike():Bool {
+		return game.mode == 2 && game.winHistory.length >= 3;
+	}
+
+	function loadBody(charId:Int, done:FighterSprite->Void) {
+		// 文件号 = 皮肤组 + 1 (sub_45DC7E L48233: AnteroomBody%02d.bmp, %02d = sub_426550(+26)+1);
+		// 4 张图是不同姿势 (调色板完全相同), 对应 4 个皮肤组 (チーム配色)
+		var def = Assets.chars[charId];
+		var n = (def.skinId % 4) + 1;
+		var cached = Assets.anteroomBodyBmp.get(n);
+		if( cached != null ) {
+			done(makeSprite(cached, charId));
+			return;
+		}
+		Kd.load('Graphic/AnteroomBody${StringTools.lpad(Std.string(n), "0", 2)}.bmp', b -> kd.parsers.Bmp.parse(b), bmp -> {
+			if( bmp != null ) Assets.anteroomBodyBmp.set(n, bmp);
+			done(bmp != null ? makeSprite(bmp, charId) : null);
+		});
+	}
+
+	function makeSprite(bmp:kd.parsers.Types.BMPImage, charId:Int):FighterSprite {
+		var sp = new FighterSprite(this);
+		// 调色板 (sub_478523 L59229): 01pPalette.bin + SkinColor 皮肤重映射 (sub_485DFD),
+		// 透明索引 0; a2=0 时仍先载入 01p — 复刻直接用 Assets.palettes[0]
+		var def = Assets.chars[charId];
+		var pal = Palette.clone(Assets.palettes[0]);
+		var skin = Assets.skinColors.get(def.skinId);
+		if( skin != null ) pal = Palette.applySkin(pal, skin);
+		sp.bodyTile = Bmp2Tile.get('antrbody${def.skinId % 4}', bmp, pal, 0);
+		sp.faceTile = Bmp2Tile.get('face', Assets.faceBmp, Assets.faceBmp.palette, 0);
+		sp.headTile = Bmp2Tile.get('head_p${def.skinId % 4}', Assets.headBmp, pal, 0);
+		sp.patterns = Assets.anteroomTp;
+		return sp;
+	}
+
+	function onLoaded() {
+		loaded++;
+		if( loaded < total ) return;
+		if( sp1 != null ) setup(sp1, game.p1Char, 1);
+		if( sp2 != null ) setup(sp2, game.p2Char, -1);
+	}
+
+	function setup(sp:FighterSprite, charId:Int, facing:Int) {
+		var def = Assets.chars[charId];
+		sp.faceId = def.faceId;
+		sp.headId = def.headId;
+		sp.flipped = facing > 0;
+	}
+
+	function refreshCursor() {
+		if( cursor == null ) return;
+		cursor.x = 72 * (sel % 2) + 86;
+		cursor.y = 16 * Std.int(sel / 2) + 152;
+		cursor.visible = true;
+	}
+
+	/** 菜单可用性 (sub_45E15F L48453): sel==1 需 statusAvail, sel==2 需 rankAvail */
+	function selectable(i:Int):Bool {
+		return i == 0 || i == 3 || (i == 1 ? statusAvail != 0 : rankAvail != 0);
+	}
+
+	/**
+	 * 帧选择 (sub_45E773 case 分支语义):
+	 * dword_4B93B0(全局 tick) 除数依 case 而定, 摆动位 (>5 或 %2) 决定 +0/+1 帧;
+	 * 帧偏移基址 +13112 (0) 上叠加 152*case偏移。
+	 */
+	function frameFor(idx:Int):Int {
+		var n = Assets.anteroomCg.length;
+		if( n == 0 ) return 0;
+		var t = tickCount;
+		var f:Int;
+		var swayTick:Int;
+		switch( actState ) {
+			case 1: swayTick = Std.int(t / 2); f = (swayTick % 10 > 5 ? 1 : 0) + 0; // 帧 152*sway
+			case 2: swayTick = Std.int(t / 10); f = (swayTick % 2) + 2;             // 帧 152*(sway+2)
+			case 3: swayTick = Std.int(t / 2); f = (swayTick % 10 > 5 ? 1 : 0) + 5; // 帧 152*(sway+5)
+			case 4: swayTick = Std.int(t / 2); f = (swayTick % 10 > 5 ? 1 : 0) + 13;// 帧 152*(sway+13)
+			case 100: swayTick = Std.int(t / 2); f = (swayTick % 10 > 5 ? 1 : 0) + (idx == 1 ? 7 : 9); // 9-2*(i==1)
+			case 101: swayTick = Std.int(t / 3); f = (swayTick % 10 > 5 ? 1 : 0) + 11;
+			case 102: swayTick = Std.int(t / 12); f = (swayTick % 2) + 15;
+			default: swayTick = Std.int(t / 2); f = (swayTick % 10 > 5 ? 1 : 0) + 0;
+		}
+		// 152 字节/帧: AnteroomCG 帧 = 摆动选择帧号 (原版 v39 = char*基址偏移, 除以帧尺寸 152 得帧号)
+		f = f % n;
+		return f >= 0 ? f : 0;
+	}
+
+	public function tick() {
+		tickCount++;
+
+		// 角色渲染 (sub_45E773 case): 站位依 +13100
+		renderPair();
+
+		if( game.inTransition() ) return;
+
+		// 2x2 菜单导航 (sub_45E773 L48533-48549):
+		// 左右输入仅换列, 上下输入仅换行; 不可选项回跳
+		var left = hxd.Key.isPressed(hxd.Key.LEFT) || hxd.Key.isPressed(hxd.Key.A);
+		var right = hxd.Key.isPressed(hxd.Key.RIGHT) || hxd.Key.isPressed(hxd.Key.D);
+		var up = hxd.Key.isPressed(hxd.Key.UP) || hxd.Key.isPressed(hxd.Key.W);
+		var down = hxd.Key.isPressed(hxd.Key.DOWN) || hxd.Key.isPressed(hxd.Key.S);
+		var hdir = (right ? 1 : 0) - (left ? 1 : 0);
+		var vdir = (down ? 1 : 0) - (up ? 1 : 0);
+		if( hdir != 0 ) {
+			sel = (sel + hdir + 2) % 2 + 2 * Std.int(sel / 2);
+			kd.res.SoundBank.playSe("Cursour");
+			refreshCursor();
+		} else if( vdir != 0 ) {
+			sel = (sel + 2 * vdir + 4) % 4;
+			kd.res.SoundBank.playSe("Cursour");
+			refreshCursor();
+		}
+		if( sel == 2 && rankAvail == 0 ) sel = 0;
+		if( sel == 0 && statusAvail == 0 ) sel = 1;
+
+		if( hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.ENTER) ) {
+			// 确认分派 (sub_45E773 L48569-587): 0 次战 / 1 ステータス / 2 ランキング / 3 きろく
+			switch( sel ) {
+				case 0: game.gotoBattle();          // つぎのしあい
+				case 1: game.gotoCharSelect();      // ステータス (复刻: 转选人)
+				case 2: game.gotoStageSelect();     // ランキング (复刻: 转选关)
+				default: game.gotoTitle();          // きろく (复刻: 转标题)
+			}
+		}
+		if( hxd.Key.isPressed(hxd.Key.K) || hxd.Key.isPressed(hxd.Key.ESCAPE) ) {
+			game.gotoTitle();
+		}
+	}
+
+	/** 双人渲染 (sub_45E773 各 case 站位) */
+	function renderPair() {
+		var n = Assets.anteroomCg.length;
+		if( n == 0 ) return;
+		switch( actState ) {
+			case 2:
+				// case 2: (152,112)/(167,112) + 第二组摆人 (168-17j, 112+2*sway2)
+				if( sp1 != null ) place(sp1, game.p1Char, 0, 152, 112, false, frameFor(0));
+				if( sp2 != null ) place(sp2, game.p2Char, 1, 167, 112, true, frameFor(1));
+			case 100:
+				// case 0x64: (160, 112-3*n) flip=n==0
+				if( sp1 != null ) place(sp1, game.p1Char, 0, 160, 112, true, frameFor(0));
+				if( sp2 != null ) place(sp2, game.p2Char, 1, 160, 109, false, frameFor(1));
+			default:
+				// case 1/3/4/101/102: (144,112)/(176,112) flip=i==1
+				if( sp1 != null ) place(sp1, game.p1Char, 0, 144, 112, false, frameFor(0));
+				if( sp2 != null ) place(sp2, game.p2Char, 1, 176, 112, true, frameFor(1));
+		}
+	}
+
+	function place(sp:FighterSprite, charId:Int, idx:Int, x:Int, y:Int, flip:Bool, f:Int) {
+		sp.x = x;
+		sp.y = y;
+		// setFrame 会重设 flipped (默认 false), 因此翻转必须作为参数传入
+		if( sp.flipped != flip || sp.frameId != f )
+			sp.setFrame(Assets.anteroomCg[f], flip);
+	}
+}

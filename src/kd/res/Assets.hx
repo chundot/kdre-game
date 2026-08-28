@@ -49,6 +49,14 @@ class Assets {
 	public static var damageFont:h2d.Tile = null; // 80x8 伤害数字 0-9
 	public static var effect01:h2d.Tile = null;   // 32x152 打击火花/状态文字
 	public static var system04:h2d.Tile = null;   // 40x32 KUNIO・RIKI 标志(背景平铺) + 5帧光标
+	public static var system03:h2d.Tile = null;   // 72x120 READY?/FIGHT!!/WIN!! 三段呼语
+
+	// ---- 结算/准备室 (Anteroom, sub_45DC7E/sub_45E773) ----
+	public static var anteroomBmp:Null<BMPImage> = null;        // 110x78 房间背景
+	public static var anteroomCg:Array<CharGraphicFrame> = [];  // 152B/帧 动作库
+	public static var anteroomTp:Array<TilePattern> = [];
+	public static var anteroomBodyBmp:Map<Int, Null<BMPImage>> = new Map(); // key=皮肤组+1 (1..4)
+	public static var charSelBody:Null<BMPImage> = null; // CharSelBody.bmp 120x24 选人剪影 (8 流派列)
 
 	public static var onLoaded:Void->Void = null;
 
@@ -97,6 +105,16 @@ class Assets {
 		Kd.load("Graphic/DamageFont.bmp", b -> Bmp.parse(b), bmp -> { damageFont = kd.gfx.Bmp2Tile.get("dmgfont", bmp, bmp.palette, 0); log('DamageFont.bmp'); });
 		Kd.load("Graphic/Effect01.bmp", b -> Bmp.parse(b), bmp -> { effect01 = kd.gfx.Bmp2Tile.get("eff01", bmp, bmp.palette, 0); log('Effect01.bmp'); });
 		Kd.load("Graphic/System04.bmp", b -> Bmp.parse(b), bmp -> { system04 = kd.gfx.Bmp2Tile.get("sys04", bmp, bmp.palette, -1); log('System04.bmp'); });
+		Kd.load("Graphic/System03.bmp", b -> Bmp.parse(b), bmp -> {
+			system03 = kd.gfx.Bmp2Tile.get("sys03", bmp, bmp.palette, 0);
+			system03.flipY(); // BMP 底行在前: 呼语字形需垂直翻正
+			log('System03.bmp');
+		});
+
+		Kd.load("Graphic/Anteroom.bmp", b -> Bmp.parse(b), bmp -> { anteroomBmp = bmp; log('Anteroom.bmp ${bmp.width}x${bmp.height}'); });
+		Kd.load("Data/AnteroomCG.dat", b -> CharGraphic.parse(b), cg -> { anteroomCg = cg; log('AnteroomCG.dat ${cg.length} 帧'); });
+		Kd.load("Data/AnteroomTilePat.dat", b -> TilePat.parse(b), tp -> { anteroomTp = tp; log('AnteroomTilePat.dat ${tp.length} 模式'); });
+		Kd.load("Graphic/CharSelBody.bmp", b -> Bmp.parse(b), bmp -> { charSelBody = bmp; log('CharSelBody.bmp ${bmp.width}x${bmp.height}'); });
 
 		Kd.load("Graphic/Weapon.bmp", b -> Bmp.parse(b), bmp -> { weaponBmp = bmp; log('Weapon.bmp'); });
 		Kd.load("Data/WeaponCG.dat", b -> CharGraphic.parse(b), cg -> { weaponCg = cg; log('WeaponCG.dat ${cg.length} 帧'); });
@@ -118,7 +136,9 @@ class Assets {
 			&& bodyBmps.length >= 5 && baseCg.length > 0 && baseTp.length > 0
 			&& specCg.length >= 5 && specTp.length >= 5
 			&& misuzuBmp != null && misuzuCg.length > 0 && ddBmp != null && ddCg.length > 0
-			&& weaponBmp != null && weaponCg.length > 0 && weaponTp.length > 0;
+			&& weaponBmp != null && weaponCg.length > 0 && weaponTp.length > 0
+			&& system03 != null && anteroomBmp != null && anteroomCg.length > 0 && anteroomTp.length > 0
+			&& charSelBody != null;
 		if( done ) {
 			if( onLoaded != null ) {
 				var cb = onLoaded;

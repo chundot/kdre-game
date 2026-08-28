@@ -17,9 +17,20 @@ import kd.parsers.Types;
 class FighterSprite extends h2d.Object {
 
 	// Face Pattern 表 (byte_4B0113 / byte_4B011F / byte_4B012A)
-	static final FACE_WIDTHS = [0, 2, 2, 2, 2, 2, 1, 1, 2, 2];
-	static final FACE_HEIGHTS = [0, 1, 1, 1, 1, 1, 2, 2, 1, 1];
-	static final FACE_TILE_TABLE = [0, 0, 0, 1, 2, 3, 4, 5, 6, 3, 7, 8, 10, 9, 11, 12, 13, 14, 15, 3];
+	public static final FACE_WIDTHS = [0, 2, 2, 2, 2, 2, 1, 1, 2, 2];
+	public static final FACE_HEIGHTS = [0, 1, 1, 1, 1, 1, 2, 2, 1, 1];
+	public static final FACE_TILE_TABLE = [0, 0, 0, 1, 2, 3, 4, 5, 6, 3, 7, 8, 10, 9, 11, 12, 13, 14, 15, 3];
+
+	/** 脸 pattern id (选人界面用: pattern 1 = 普通正面脸) */
+	public static function facePatternOf(faceId:Int):Int {
+		return 1;
+	}
+
+	/** 脸 tile 表项 (FACE_TILE_TABLE[2*pattern + r*pw + c]) */
+	public static function faceTileOf(pattern:Int, r:Int, c:Int):Int {
+		var idx = 2 * pattern + (r * 2 + c);
+		return idx < FACE_TILE_TABLE.length ? FACE_TILE_TABLE[idx] : 0;
+	}
 	// Head 模式表 (byte_4B012A[22..61] @ VA 0x4B0140): 每组 [tl,tr,bl,br] (1-based, 0=空)
 	static final HEAD_TILE_TABLE = [
 		[1, 2, 3, 4], [5, 6, 0, 0], [7, 8, 0, 0], [9, 10, 11, 12], [13, 14, 15, 16],
@@ -126,14 +137,19 @@ class FighterSprite extends h2d.Object {
 			var ph = pat.height;
 			var partFlipX = part.flags1 != 0;
 			var partFlipY = part.flags2 != 0;
+			// effFlipX = 部件翻转 XOR 整体翻转 (sub_478C4C L59617-59620)
 			var effFlipX = flipped ? !partFlipX : partFlipX;
 			var effFlipY = partFlipY;
-			var baseX = flipped ? -part.offsetX - pw * 8 : part.offsetX;
+			// 原版 flip 语义 (sub_48FB00 L70461-70468): 锚点不动, 仍从 offsetX 起;
+			// flip 时 Blit 宽取负 → 逐列从 pw-1 列向左排 (即输出列 = pw-1-col), 不把整体挪到锚点左侧。
+			// 输出列: destCol = effFlipX ? pw-1-col : col; 所有块画在 [offsetX + destCol*8] 区间内。
+			var baseX = part.offsetX;
 			var baseY = part.offsetY;
 			for( row in 0...ph ) {
 				for( col in 0...pw ) {
 					var rawTile = pat.tileIndices[row * pw + col];
-					if( rawTile == 0 ) continue;
+					// 0 或越界脏数据 = 空切片 (viewer characterRenderer 同: rawTile==0 || >1000 跳过)
+					if( rawTile == 0 || rawTile > 1000 ) continue;
 					var tileId = rawTile - 1;
 					var srcCol = tileId % 16;
 					var srcRow = Std.int(tileId / 16);
@@ -208,7 +224,8 @@ class FighterSprite extends h2d.Object {
 			var baseTileOffset = faceId * 16;
 			var rawHeadX = p0.offsetX + relOx + (frameHeadFlipX && pw == 1 ? 8 : 0);
 			var rawHeadY = p0.offsetY + relOy + (frameHeadFlipY && ph == 1 ? 8 : 0);
-			var headBaseX = flipped ? (-rawHeadX - pw * 8) : rawHeadX;
+			// flip 时头锚点不动 (sub_478C4C L59561-59566 同部件语义), 逐列反向即可
+			var headBaseX = rawHeadX;
 			var headBaseY = rawHeadY;
 			for( r in 0...ph ) {
 				for( c in 0...pw ) {
@@ -235,7 +252,8 @@ class FighterSprite extends h2d.Object {
 			var ph = 2;
 			var rawHeadX = p0.offsetX + relOx;
 			var rawHeadY = p0.offsetY + relOy;
-			var headBaseX = flipped ? (-rawHeadX - pw * 8) : rawHeadX;
+			// 受击头 flip 锚点同样不动 (L59559-59566: v31 = rawHeadX + 8*pw - headOffX - 8 由逐列反向覆盖)
+			var headBaseX = rawHeadX;
 			var headBaseY = rawHeadY;
 			var headStyle = headId % 2;
 			var bmpRowY = (headStyle * 2) * 8;

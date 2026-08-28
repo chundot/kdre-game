@@ -230,6 +230,24 @@ class Game {
 		});
 	}
 
+	// ---- 回合结算/准备室 (原版状态 18/19, sub_45DC7E/sub_45E773) ----
+	public var lastRoundWinTeam:Int = 0;
+
+	/** 调试状态直接安装 (不做转场): AnimViewerState 等工具界面用 */
+	public function installState(obj:h2d.Object) {
+		var s = obj;
+		switchTo(s, () -> (cast s : kd.ui.AnimViewerState).tick());
+	}
+
+	public function gotoAnteroom(winTeam:Int) {
+		lastRoundWinTeam = winTeam;
+		if( winTeam >= 0 ) winHistory.push(winTeam);
+		transitionTo(() -> {
+			var s = new kd.ui.AnteroomState(this);
+			switchTo(s, () -> s.tick());
+		});
+	}
+
 	public var demoName = "Opening";
 
 	public function gotoDemo(?name:String) {

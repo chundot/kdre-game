@@ -39,7 +39,10 @@ class StoryConfigState extends h2d.Object {
 	public static var difficulty:Int = 1; // 0=やさしい, 1=ふつう, 2=むずかしい
 	public static var friendlyFire:Bool = false;
 	public static var cpuCombo:Int = 0;
-	public static var weaponCount:Int = 4;
+	// 武器数与其他设置界面共享同一持久化来源 (kd.core.Config)
+	public static var weaponCount(get, set):Int;
+	static function get_weaponCount() return kd.core.Config.weaponCount;
+	static function set_weaponCount(v:Int) { kd.core.Config.weaponCount = v; kd.core.Config.save(); return v; }
 	public static var totalTeams:Int = 8;
 	public static var battleTeams:Int = 4;
 	public static var combineMove:Bool = true;

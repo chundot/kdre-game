@@ -30,9 +30,12 @@ import kd.res.Assets;
  * - 底座由 System02.bmp (16x16) 提供紫色底框与下半部的嘴唇/下巴/衣领;
  * - sub_443E80 规定: Face.bmp 叠加在 (xLeft + 1, v28 + 9), 完美居中并与嘴巴无缝对齐!
  *
- * 三层血条逻辑 (sub_443E80):
- * - HP 在 50%~100% 时: 橙色底 (48, 0) + 紫色顶条 (96, 0, 48 * (pct-0.5)/0.5);
- * - HP 在 0%~50% 时: 白色底 (0, 0) + 橙色顶条 (48, 0, 48 * pct/0.5)。
+ * 血条逻辑 (sub_443E80 L38469-38504, packed HP = sub_474EB0 u16 @ fighter+214):
+ * - v25 = value/256 (库存, >0 时血条右侧 (xLeft+64, v28+10) 右对齐显示数字);
+ * - v26 = value%256 (当前血量 0..255 标度, sub_41D61F 初始 = min(255, maxHp));
+ * - v26 >= 128: 先铺橙色条 (+2, 全宽), 再叠紫色条 (+3, 宽 48*(v26-128)/128);
+ *   v26 == 255 时只画全宽紫色 (48x8);
+ * - v26 < 128: 底为 v25<=0 ? 白色 (+1) : 紫色 (+3), 全宽; 再叠橙色 (+2, 宽 48*v26/128)。
  *
  * 坐标公式 (sub_443E80):
  * - 槽位 i (0..7):
@@ -198,34 +201,33 @@ class BattleHud extends h2d.Object {
 		for( i in 0...fighters.length ) {
 			if( i >= hpFills.length ) break;
 			var f = fighters[i];
-			var pct = f.maxHp > 0 ? f.hp / f.maxHp : 0.0;
-			if( pct < 0 ) pct = 0;
-			if( pct > 1 ) pct = 1;
 
-			// sub_443E80 三层血条逻辑:
-			// 高于 50%: 橙色底 (48, 0) + 紫色顶条 (96, 0) 随血量收缩
-			// 低于 50%: 白色底 (0, 0) + 橙色顶条 (48, 0) 随血量收缩
+			// sub_443E80 packed HP 分支 (严格复刻):
+			//   v25 = value/256 (库存), v26 = value%256 (当前血量 0..255)
+			//   v26 >= 128: 橙色底 (+2, 全宽) + 紫色顶条 (+3, 48*(v26-128)/128); v26==255 时全宽紫色
+			//   v26 <  128: v25<=0 ? 白色底 (+1) : 紫色底 (+3), 全宽 + 橙色条 (+2, 48*v26/128)
+			//   v25 > 0: 血条右侧 (xLeft+64, v28+10 右对齐) 显示库存数字
+			var value = f.packedHp();
+			var v25 = value >> 8;
+			var v26 = value & 0xFF;
 			if( sys2 != null ) {
-				if( pct >= 0.5 ) {
-					hpBgs[i].tile = sys2.sub(48, 0, 48, 8);
-					var curW = Std.int(48 * (pct - 0.5) / 0.5);
-					if( curW <= 0 ) {
-						hpFills[i].visible = false;
-					} else {
-						hpFills[i].visible = true;
-						hpFills[i].tile = sys2.sub(96, 0, curW, 8);
-					}
+				if( v26 >= 128 ) {
+					if( v26 < 255 ) hpBgs[i].tile = sys2.sub(48, 0, 48, 8);
+					var w = v26 == 255 ? 48 : Std.int(48 * (v26 - 128) / 128);
+					hpFills[i].visible = true;
+					hpFills[i].tile = sys2.sub(96, 0, w, 8);
 				} else {
-					hpBgs[i].tile = sys2.sub(0, 0, 48, 8);
-					var curW = Std.int(48 * pct / 0.5);
-					if( curW <= 0 ) {
+					hpBgs[i].tile = sys2.sub(v25 <= 0 ? 0 : 96, 0, 48, 8);
+					var w = Std.int(48 * v26 / 128);
+					if( w <= 0 ) {
 						hpFills[i].visible = false;
 					} else {
 						hpFills[i].visible = true;
-						hpFills[i].tile = sys2.sub(48, 0, curW, 8);
+						hpFills[i].tile = sys2.sub(48, 0, w, 8);
 					}
 				}
 			} else {
+				var pct = v26 / 255.0;
 				var curW = Std.int(48 * pct);
 				if( curW <= 0 ) {
 					hpFills[i].visible = false;

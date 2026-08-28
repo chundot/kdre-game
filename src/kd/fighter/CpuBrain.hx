@@ -50,47 +50,58 @@ class CpuBrain {
 
 		switch( fighter.actionId ) {
 			case Aids.IDLE, Aids.IDLE_WINK, Aids.IDLE_LOOK, Aids.WALK:
-				var r = Math.random();
-				if( dist > 70 ) {
-					// 接近
-					if( r < 0.9 ) {
-						fighter.facing = toward;
-						if( toward > 0 ) inp.right = true; else inp.left = true;
-					}
-				} else if( dist > 26 ) {
-					// 中距离: 接近为主 (攻击判定只有 ~20px 射程)
-					fighter.facing = toward;
-					if( r < 0.8 ) {
-						if( toward > 0 ) inp.right = true; else inp.left = true;
-					} else if( r < 0.9 ) {
-						inp.aDown = true; inp.pressedA = true; inp.bDown = true; // A+B 跳
-					} else {
-						inp.pressedB = true; // 偶尔远踢
-					}
-				} else {
-					// 贴身 (<=26): 攻击窗口
-					fighter.facing = toward;
-					if( r < 0.5 ) {
-						inp.pressedA = true; // 拳
-					} else if( r < 0.7 ) {
-						inp.pressedB = true; // 踢
-					} else if( r < 0.8 ) {
-						inp.pressedC = true; // 防御蓄势
-					} else if( r < 0.9 ) {
-						inp.aDown = true; inp.pressedC = true; // A+C 抓投
-					} else {
-						// 后撤
-						if( toward > 0 ) inp.left = true; else inp.right = true;
-					}
-				}
+				closeCombat(dist, toward);
 			case Aids.GRAB1, Aids.GRAB2:
 				// 抓住后等待自动甩投
 			case Aids.DOWN, Aids.DOWN2:
 				// 快速起身
 				inp.pressedA = true;
 			case Aids.GUARD:
-				inp.cDown = true;
+				// 35% 概率继续举盾, 其余解除并照常进攻 (防止永久防御锁)
+				if( Math.random() < 0.35 ) {
+					inp.cDown = true;
+					return;
+				}
+				closeCombat(dist, toward);
 			default:
+		}
+	}
+
+	/** 接近 / 中距离 / 贴身的统一决策 */
+	function closeCombat(dist:Float, toward:Int) {
+		var inp = fighter.input;
+		var r = Math.random();
+		if( dist > 70 ) {
+			// 接近
+			if( r < 0.9 ) {
+				fighter.facing = toward;
+				if( toward > 0 ) inp.right = true; else inp.left = true;
+			}
+		} else if( dist > 26 ) {
+			// 中距离: 接近为主 (攻击判定只有 ~20px 射程)
+			fighter.facing = toward;
+			if( r < 0.8 ) {
+				if( toward > 0 ) inp.right = true; else inp.left = true;
+			} else if( r < 0.9 ) {
+				inp.aDown = true; inp.pressedA = true; inp.bDown = true; // A+B 跳
+			} else {
+				inp.pressedB = true; // 偶尔远踢
+			}
+		} else {
+			// 贴身 (<=26): 攻击窗口
+			fighter.facing = toward;
+			if( r < 0.5 ) {
+				inp.pressedA = true; // 拳
+			} else if( r < 0.7 ) {
+				inp.pressedB = true; // 踢
+			} else if( r < 0.8 ) {
+				inp.pressedC = true; // 防御蓄势
+			} else if( r < 0.9 ) {
+				inp.aDown = true; inp.pressedC = true; // A+C 抓投
+			} else {
+				// 后撤
+				if( toward > 0 ) inp.left = true; else inp.right = true;
+			}
 		}
 	}
 

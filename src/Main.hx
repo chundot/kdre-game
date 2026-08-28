@@ -57,6 +57,15 @@ class Main extends hxd.App {
 				game.gotoBattle();
 				return;
 			}
+			if( q.indexOf("anim=") >= 0 ) {
+				// 调试: 动画帧查看器 (?anim=1 或 ?anim=<人物号>)
+				var startChar = 0;
+				var m2 = ~/anim=([0-9]+)/;
+				if( m2.match(q) ) startChar = Std.parseInt(m2.matched(1)) - 1;
+				var viewer = new kd.ui.AnimViewerState(game, startChar);
+			game.installState(viewer);
+			return;
+			}
 			if( q.indexOf("flow=1") >= 0 ) {
 				kd.core.FlowTest.run(game);
 			}
