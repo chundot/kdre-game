@@ -25,6 +25,13 @@ class Config {
 	/** 14 种武器出现率点数 (合计 ≤140) */
 	public static var weaponPoints:Array<Int> = [10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10];
 
+	// バトルモード「そのほかのせってい」6 项中的战斗规则项 (原版 manager+79/80/76/99/100, 即时生效)
+	public static var itemSpawn:Bool = true;      // アイテムのしゅつげん
+	public static var friendlyFire:Bool = false;  // みかたどうしのあたりはんてい
+	public static var comboMove:Bool = false;     // がったいわざのしよう
+	public static var terrainDamage:Bool = true;  // ちけいダメージ
+	public static var deathTerrain:Bool = true;   // そくしちけい
+
 	public static final SPEEDS:Array<String> = ["100%", " 50%", " 66%", " 75%", " 80%", " 83%", " 85%", " 87%", " 88%", " 90%"];
 
 	static var loaded = false;

@@ -103,8 +103,7 @@ class KFont {
 		one.set("-", 129);
 		one.set(".", 193);
 
-		for( p in GLYPH_PAIRS ) two.set(p.s, p.g);
-		i = 0;
+		for( p in GLYPH_PAIRS ) two.set(p.s, p.g);		i = 0;
 		while( i < DAKUTEN.length ) {
 			dak.set(DAKUTEN.charAt(i), DAKUTEN.charAt(i + 1));
 			i += 2;
@@ -138,6 +137,13 @@ class KFont {
 			out += d >= 0 && d <= 9 ? String.fromCharCode(0xFF10 + d) : s.charAt(i);
 		}
 		return out;
+	}
+
+	/** ASCII 二字对 (如 "1>".."8>") → 字形索引; 无匹配返回 -1 */
+	public static function pairGlyph(s:String):Int {
+		for( p in GLYPH_PAIRS )
+			if( p.s == s ) return p.g;
+		return -1;
 	}
 
 	/**

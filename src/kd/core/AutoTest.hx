@@ -40,6 +40,7 @@ class AutoTest {
 		battle.addFighter(f2, 1);
 		battle.placeFighter(f1, 120);
 		battle.placeFighter(f2, mapData.widthInTiles * 8 - 120);
+		var statePhysics = StatePhysicsTest.run(battle.map);
 		f1.facing = 1;
 		f2.facing = -1;
 		if( seven ) {
@@ -89,12 +90,14 @@ class AutoTest {
 		var dxs = Std.int(Math.abs(f1.x - f2.x));
 		var dys = Std.int(Math.abs(f1.y - f2.y));
 		trace('间距 dx=$dxs 纵深差 dy=$dys | f1 aid=${f1.actionId} aidT=${f1.animTick} | f2 aid=${f2.actionId}');
-		var ok = hitCount > 3 && (koCount >= 1 || f1.hp < f1.maxHp || f2.hp < f2.maxHp);
+		var battleOk = hitCount > 3 && (koCount >= 1 || f1.hp < f1.maxHp || f2.hp < f2.maxHp);
+		var ok = battleOk && statePhysics.ok;
 		trace('[AUTOTEST] ' + (ok ? 'PASS ✓ (战斗闭环: 出拳→受击→扣血→OK)' : 'FAIL ✗ (战斗未交互)'));
 		#if js
 		// 结果标志: headless 自动化可直接读取 (无需解析控制台)
 		js.Syntax.code("window.__kdTest = {0}", {
-			ok: ok, ticks: battle.tick, hits: hitCount, ko: koCount, finished: battle.finished,
+			ok: ok, battleOk: battleOk, statePhysics: statePhysics,
+			ticks: battle.tick, hits: hitCount, ko: koCount, finished: battle.finished,
 			dx: dxs, dy: dys, hp1: f1.hp, hp2: f2.hp
 		});
 		#end

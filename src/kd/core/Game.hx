@@ -39,6 +39,12 @@ class Game {
 	public var p2Pal:Int = 1;
 	public var p1Type:Int = 0;
 	public var p2Type:Int = 0;
+	// バトルモード チームせってい (原版 byte_4B9985/86/87): 参加人数 2..8 / 玩家数 / CPU数
+	public var participants:Int = 4;
+	public var players:Int = 1;
+	public var cpus:Int = 3;
+	// ストーリーモード プレイにんずう (原版 +11968, 相位 8 写入)
+	public var storyPlayerCount:Int = 1;
 	public var p1Cpu:Bool = false;
 	public var p2Cpu:Bool = false;
 	public var winHistory:Array<Int> = []; // 每轮获胜队伍
@@ -243,6 +249,9 @@ class Game {
 		lastRoundWinTeam = winTeam;
 		if( winTeam >= 0 ) winHistory.push(winTeam);
 		transitionTo(() -> {
+			// 原版状态 19 init sub_45DC7E L48287-48290: +13044>=3 → Loser.wav 否则 Winner.wav,
+			// sub_456D33 传 (1,0) = 循环 BGM (复刻无 +13044 败北计数, 按回合胜队近似)
+			kd.res.SoundBank.playBgm(winTeam == 0 ? "Winner" : "Loser");
 			var s = new kd.ui.AnteroomState(this);
 			switchTo(s, () -> s.tick());
 		});

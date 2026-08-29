@@ -1,29 +1,24 @@
 package kd.ui;
 
-import kd.fighter.CharGfx;
 import kd.gfx.Bmp2Tile;
 import kd.gfx.FighterSprite;
+import kd.parsers.Palette;
 import kd.res.Assets;
 
 /**
- * StoryCharSelectState — 故事模式专属人物选择界面 (严格按原版 C 源码 sub_459E91 1:1 复刻)。
- * 完美对齐原版截图:
- * 1. 窗口 1 (左上头像框: 3,1 / 7x7):
- *    - 内部 (28,12..76,60: 48x48) #C57100 底色框;
- *    - 角色处于战斗姿态 (sub_47900E 动作 1u -> Frame 1 战斗架势);
- * 2. 窗口 2 (右上信息框: 13,1 / 24x7):
- *    - (136, 20): 玩家编号 (1P/2P) + 角色名 + "LV 1";
- *    - (136, 44): 流派名称 (かくとうか / カンフー / じゅうどうか...);
- * 3. 窗口 3 (左下数值框: 1,9 / 21x14):
- *    - 10 项能力双列对齐 (HP/ぶき, てわざ/ぶきなげ, あしわざ/ぼうぎょ, なげわざ/すばやさ, ばね/りばーす);
- * 4. 窗口 4 (右下必杀技框: 23,9 / 15x11):
- *    - (200, 78): "ひっさつ　わざ";
- *    - (192, 96 + 24*j): 3 个必杀技 (合体技带原版  实体心形图标 ♥);
- * 5. 底部联动说明: "しようする　キャラを　えらんでください"。
+ * StoryCharSelectState — 故事模式专属人物选择界面 (复刻原版状态 14, sub_459DE1/sub_45AB5E/渲染 sub_459E91)。
+ * 按原版 C 源码复刻:
+ * 1. 左上头像框 (sub_452045 3,1,7,7 = px(24,8) 56x56; 内填 (28,12) 48x48 #C57100, L46601-46608):
+ *    两层 1:1 合成 (L46687-46699) — CharSelBody 整格 24x24 (列=24*タイプ) @ (40,28) +
+ *    Face.bmp 脸上半条 16x8 @ (44,20) (sub_47900E mode1);
+ * 2. 右上信息框 (13,1,24x7 = px(104,8)): LV / 流派名;
+ * 3. 左下数值框 (1,9,21x14 = px(8,72)): 10 项能力双列 (20/100, 84+20i);
+ * 4. 右下必杀技框 (23,9,15x11 = px(184,72)): ひっさつ　わざ + 3 技;
+ * 5. 底部说明 (16,208)。
  */
 class StoryCharSelectState extends h2d.Object {
 
-	static final FIGHT_TYPES = ["かくとうか", "カンフー", "じゅうどうか", "マーシャル", "プロレス"];
+	static final FIGHT_TYPES = ["かくとうか", "マーシャルアーツ", "カンフー", "じゅうどうか", "タイガーマスク"];
 
 	static final SPECIAL_NAMES:Map<Int, String> = [
 		0 => "",
@@ -53,7 +48,6 @@ class StoryCharSelectState extends h2d.Object {
 
 	var mainRoot:h2d.Object;
 	var previewRoot:h2d.Object;
-	var previewSprite:FighterSprite;
 	var descRoot:h2d.Object;
 	var tickCount = 0;
 	var built = false;
@@ -92,12 +86,9 @@ class StoryCharSelectState extends h2d.Object {
 		var bgBm = new h2d.Bitmap(bgTile, mainRoot);
 		bgBm.x = 28; bgBm.y = 12;
 
-		// 角色战斗姿势 (sub_47900E 动作 1u -> Frame 1 战斗架势)
-		previewSprite = new FighterSprite(previewRoot);
-		CharGfx.apply(previewSprite, c.typeId, palId % 13, c.faceId, c.headId, c.skinId);
-		CharGfx.setFrame(previewSprite, 1); // 战斗架势!
-		previewSprite.x = 52;
-		previewSprite.y = 52;
+		// 角色立像: 两层合成 (sub_459E91 L46687-46699) —
+		// 下层身体: CharSelBody 整格 24x24 (源 (24*タイプ,0)) @ (40,28); 上层脸: Face.bmp 16x8 上半条 @ (44,20)
+		refreshPreview(previewRoot, curCharId, c.typeId, palId);
 
 		// 2. 窗口 2: 右上框 (sub_452045: 13, 1, 24, 7 -> X=104, Y=8, W=192, H=56)
 		UiKit.menuWindowTiles(mainRoot, 13, 1, 24, 7, true);
@@ -145,16 +136,53 @@ class StoryCharSelectState extends h2d.Object {
 		descRoot = KFont.drawMulti(this, 16, 208, prompt);
 	}
 
+	/** 左上框内立像两层合成 (sub_459E91 L46687-46699):
+	 *  身体 = CharSelBody 24x24 整格 (24*タイプ 列) @ (40,28), 调色板 = 角色肤色重映射;
+	 *  脸 = Face.bmp 脸 CG 上半条 16x8 (2x1 瓦片) @ (44,20)。 */
+	function refreshPreview(parent:h2d.Object, charId:Int, typeId:Int, palId:Int) {
+		var c = Assets.chars[charId % Assets.chars.length];
+
+		// 下层: 身体整格 24x24 (列 = 24*type; 原版 CharSelBody 120x24 = 5 列 24x24)
+		var body = Assets.charSelBody;
+		if( body != null ) {
+			var pal = Assets.palettes[palId % Assets.palettes.length];
+			var skin = Assets.skinColors.get(c.skinId);
+			if( skin != null ) pal = Palette.applySkin(pal, skin);
+			var t = Bmp2Tile.get('charselbody_p${palId % Assets.palettes.length}', body, pal, 0);
+			var col = typeId % 5;
+			var bm = new h2d.Bitmap(t.sub(col * 24, 0, 24, 24), parent);
+			bm.x = 40;
+			bm.y = 28;
+		}
+
+		// 上层: 脸上半条 16x8 (sub_478682 mode1: 2 列 x 1 行 8px 瓦片)
+		var faceBmp = Assets.faceBmp;
+		if( faceBmp != null ) {
+			var faceTile = Bmp2Tile.get("face", faceBmp, faceBmp.palette, 0);
+			var pat = FighterSprite.facePatternOf(c.faceId);
+			for( cx in 0...2 ) {
+				var rel = FighterSprite.faceTileOf(pat, 0, cx);
+				var gid = c.faceId * 16 + rel;
+				var sub = faceTile.sub((gid % 16) * 8, Std.int(gid / 16) * 8, 8, 8);
+				var bm = new h2d.Bitmap(sub, parent);
+				bm.x = 44 + cx * 8;
+				bm.y = 20;
+			}
+		}
+	}
+
 	public function tick() {
 		tickCount++;
 		if( !built || game.inTransition() ) return;
 
+		// 换角色音 (原版选人态 L39820/39845: 角色切换播 Cursour)
 		if( hxd.Key.isPressed(hxd.Key.LEFT) || hxd.Key.isPressed(hxd.Key.A) ) {
 			if( currentSelectingPlayer == 0 ) {
 				p1CharId = (p1CharId + Assets.chars.length - 1) % Assets.chars.length;
 			} else {
 				p2CharId = (p2CharId + Assets.chars.length - 1) % Assets.chars.length;
 			}
+			kd.res.SoundBank.playSe("Cursour");
 			refresh();
 		}
 		if( hxd.Key.isPressed(hxd.Key.RIGHT) || hxd.Key.isPressed(hxd.Key.D) ) {
@@ -163,11 +191,14 @@ class StoryCharSelectState extends h2d.Object {
 			} else {
 				p2CharId = (p2CharId + 1) % Assets.chars.length;
 			}
+			kd.res.SoundBank.playSe("Cursour");
 			refresh();
 		}
 
 		// 确认键 J / ENTER
 		if( hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.ENTER) ) {
+			// 确认音 (原版 L39874: 锁定播 Click)
+			kd.res.SoundBank.playSe("Click");
 			if( currentSelectingPlayer == 0 && !game.p2Cpu ) {
 				// 双人故事模式: 继续选择 2P 搭档
 				currentSelectingPlayer = 1;

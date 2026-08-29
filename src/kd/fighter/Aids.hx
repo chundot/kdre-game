@@ -58,6 +58,6 @@ class Aids {
 	public static inline var CAROUSEL = 85;
 	public static inline var SPIN_LAUNCH = 89;
 	public static inline var ATK_BASE = 123; // 123..143 攻击状态
-	public static inline var ROPE_BOUNCE = 131; // 131: 擂台绳索弹性反弹
+	public static inline var AIR_DASH_KICK = 131; // 131: 冲刺跳踢；撞墙反弹使用 LAUNCH_L(34)
 	public static inline var SPIN_LAUNCH_BOSS = 135;
 }

@@ -146,24 +146,31 @@ class CharCreateState extends h2d.Object {
 
 		var grid = isKatakana ? KATAKANA_GRID : HIRAGANA_GRID;
 
+		// 光标音 (原版菜单态同模式: 光标移动播 Cursour)
 		if( hxd.Key.isPressed(hxd.Key.UP) || hxd.Key.isPressed(hxd.Key.W) ) {
 			curRow = (curRow + grid.length - 1) % grid.length;
+			kd.res.SoundBank.playSe("Cursour");
 			refreshCursor();
 		}
 		if( hxd.Key.isPressed(hxd.Key.DOWN) || hxd.Key.isPressed(hxd.Key.S) ) {
 			curRow = (curRow + 1) % grid.length;
+			kd.res.SoundBank.playSe("Cursour");
 			refreshCursor();
 		}
 		if( hxd.Key.isPressed(hxd.Key.LEFT) || hxd.Key.isPressed(hxd.Key.A) ) {
 			curCol = (curCol + 12 - 1) % 12;
+			kd.res.SoundBank.playSe("Cursour");
 			refreshCursor();
 		}
 		if( hxd.Key.isPressed(hxd.Key.RIGHT) || hxd.Key.isPressed(hxd.Key.D) ) {
 			curCol = (curCol + 1) % 12;
+			kd.res.SoundBank.playSe("Cursour");
 			refreshCursor();
 		}
 
 		if( hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.ENTER) ) {
+			// 确认音 (原版菜单态同模式: 确认播 Click)
+			kd.res.SoundBank.playSe("Click");
 			var char = grid[curRow][curCol];
 			if( char == "カタカナ" || char == "ひらがな" ) {
 				isKatakana = !isKatakana;

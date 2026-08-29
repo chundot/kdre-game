@@ -29,6 +29,8 @@ class TitleState extends h2d.Object {
 		// 原版: P1 拳/踢/防御 (按钮 0/1/2); 复刻版映射 J/K/L + Enter/Space
 		if( hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.K) || hxd.Key.isPressed(hxd.Key.L)
 			|| hxd.Key.isPressed(hxd.Key.ENTER) || hxd.Key.isPressed(hxd.Key.SPACE) ) {
+			// 确认音 (sub_453AAA L44168: 任意确认键播 Click 后转菜单)
+			kd.res.SoundBank.playSe("Click");
 			game.gotoMenu();
 		}
 	}

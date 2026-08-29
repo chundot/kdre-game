@@ -80,20 +80,41 @@ class UiKit {
 		for( c in 0...40 ) [for( r in 0...30 ) 0]
 	];
 
+	static var bgSnapshot:Array<Array<Int>> = null;
+
+	/** 记录当前 bgTileMap (常驻窗口画完后调用), 供临时窗口关闭后恢复 */
+	public static function saveBg() {
+		bgSnapshot = [for( c in 0...40 ) bgTileMap[c].copy()];
+	}
+
+	/** 恢复到 saveBg 时的状态: 临时窗口的遮蔽标记 (10) 不残留, 重开的窗口投影才能重画 */
+	public static function restoreBg() {
+		if( bgSnapshot == null ) return;
+		for( c in 0...40 ) bgTileMap[c] = bgSnapshot[c].copy();
+	}
+
 	/**
 	 * 绘制原版菜单背景 (System04.bmp, 复刻 sub_451EB5):
 	 * 1. 行 0..23 (y=0..191): 错位砖块平铺 KUNIO・RIKI 标志 (40x8, 8px 错位)
 	 * 2. 行 24 (y=192..199): 分隔线 (System04 pattern 9)
 	 * 3. 行 25..29 (y=200..239): 纯黑底色 (用于底部 2 行说明)
 	 */
-	public static function menuBackground(parent:h2d.Object):h2d.Object {
+	/**
+	 * 绘制原版菜单背景 (System04.bmp, 复刻 sub_451EB5):
+	 * 1. 行 0..23 (y=0..191): 错位砖块平铺 KUNIO・RIKI 标志 (40x8, 8px 错位)
+	 * 2. 行 24 (y=192..199): 分隔线 (System04 pattern 9)
+	 * 3. 行 25..29 (y=200..239): 纯黑底色 (用于底部 2 行说明)
+	 * fullBricks=true (状态 8 选人画面): 砖块铺满 y=0..239, 无分隔线与黑底 (sub_454469 a2=-1 分支 L44428-44432)。
+	 */
+	public static function menuBackground(parent:h2d.Object, fullBricks:Bool = false):h2d.Object {
 		var root = new h2d.Object(parent);
 		var sys4 = kd.res.Assets.system04;
 		if( sys4 == null ) return root;
 
 		var logo = sys4.sub(0, 0, 40, 8);
 		// 24 行 40x8 图块, 对应 sub_451EB5
-		for( r in 0...24 ) {
+		var rows = fullBricks ? 30 : 24;
+		for( r in 0...rows ) {
 			var startX = 8 * ((r + 1) % 5) - 40;
 			var x = startX;
 			while( x < 320 ) {
@@ -108,6 +129,8 @@ class UiKit {
 				bgTileMap[c][r] = offset;
 			}
 		}
+		if( fullBricks ) return root;
+
 		// 行 24 (y=192): 分隔线 (Pattern 9: (32, 24, 8, 8))
 		var div = sys4.sub(32, 24, 8, 8);
 		for( c in 0...40 ) {

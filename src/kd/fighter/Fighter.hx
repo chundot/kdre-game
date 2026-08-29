@@ -79,6 +79,10 @@ class Fighter {
 	public var guardHits:Int = 0;              // 防御累计 (8 发破防)
 	public var koTick:Int = 0;
 	public var damageCooldown:Int = 0;         // 伤害地面判定冷却
+	/** 每次提交不同动作递增；Battle 用它将一次攻击窗口对同一目标限为一次命中。 */
+	public var actionSerial:Int = 0;
+	/** 原版动作参数 +436 的第一批映射；当前用于撞墙反弹方向。 */
+	public var stateArg0:Int = 0;
 
 	// ---- 输入 ----
 	public var input:kd.core.PlayerInput;
@@ -191,17 +195,15 @@ class Fighter {
 						if( both ) {
 							tryJump(facing, 0);
 						} else if( input.pressedA ) {
-							attack(129); // 冲刺直拳
+							attack(126); // 奔跑拳
 						} else if( input.pressedB ) {
-							attack(130); // 冲刺滑铲
+							attack(125); // 奔跑踢
 						}
 					} else {
 						velX = d * facing;
 						velY = 0;
 					}
 				}
-			case Aids.ROPE_BOUNCE: // 131 擂台弹性绳索反弹 (sub_402C05 20039)
-				if( animTick >= 20 ) setState(Aids.IDLE);
 			case Aids.TAKEOFF: // 7 普通 (垂直) 跳 空中段
 				momentumJumpDecay();
 				airControlLite();
@@ -213,14 +215,20 @@ class Fighter {
 				bufX = Std.int(bufX * 0.8);
 				if( input != null && animTick >= 6 && (input.left || input.right || input.up || input.down) ) {
 					handleGroundInput(true);
-				} else if( animTick >= 34 ) {
+				} else if( animTick >= 30 ) { // 11 奔跑急停: tick>=30 → SA=3/4
 					setState(Aids.IDLE);
 				}
 			case Aids.GUARD:
 				var holdGuard = input != null && (input.cDown
 					|| ((input.aDown || input.bDown) && kd.core.Config.attackButtonGuard));
 				if( !holdGuard ) setState(Aids.IDLE);
-			case Aids.HIT1, Aids.HIT2, Aids.KNOCKBACK_L, Aids.HIT_BEND, Aids.HIT_GUARD, Aids.S40:
+			case Aids.HIT1, Aids.HIT2: // 12/13: tick>6 → SA=3 (animations.md §3)
+				if( animTick >= 7 ) setState(Aids.IDLE);
+			case Aids.KNOCKBACK_L: // 14 腹击预备: tick>15 → 15 腹击弯腰
+				if( animTick >= 16 ) setState(Aids.HIT_BEND);
+			case Aids.HIT_BEND: // 15: 弯腰后恢复
+				if( animTick >= 24 ) setState(Aids.IDLE);
+			case Aids.HIT_GUARD, Aids.S40:
 				if( animTick >= 10 ) setState(Aids.IDLE);
 			case Aids.BLOWBACK_START, Aids.LAUNCH_L, Aids.LAUNCH, Aids.LAUNCH_ARC, Aids.LAUNCH_HEAVY, Aids.BLOWBACK, Aids.FALL, Aids.S39, Aids.S41:
 				// 空中受击: 积分在 physics(), 这里只等落地
@@ -247,9 +255,9 @@ class Fighter {
 				}
 			default:
 				if( actionId >= 123 && actionId <= 143 ) {
-					var total = SeqTable.total(actionId);
-					if( animTick >= total && !airborne ) setState(Aids.IDLE);
-					// 空中攻击保持到落地
+					var end = SeqTable.transitionTick(actionId, type, bossType);
+					if( end > 0 && animTick >= end )
+						setState(SeqTable.transitionNext(actionId, airborne, bossType));
 				} else if( !airborne ) {
 					setState(Aids.IDLE);
 				}
@@ -300,8 +308,8 @@ class Fighter {
 		if( inp.pressedA && inp.cDown ) { grab(); return; }
 		if( inp.pressedC && inp.aDown ) { grab(); return; }
 		if( inp.pressedC ) { setState(Aids.GUARD); return; }
-		if( inp.pressedA && (!inp.bDown || groundOnly) ) { attack(123); return; }
-		if( inp.pressedB && (!inp.aDown || groundOnly) ) { attack(124); return; }
+		if( inp.pressedA && (!inp.bDown || groundOnly) ) { attack(124); return; }
+		if( inp.pressedB && (!inp.aDown || groundOnly) ) { attack(123); return; }
 	}
 
 	function startRun(dx:Int) {
@@ -351,12 +359,15 @@ class Fighter {
 	/** 空中微操: 跳跃动作 7/8 中方向键每 tick ±3 单位漂移 (11476), 支持空中拳/飞踢 */
 	inline function airControlLite() {
 		if( input == null ) return;
+		var fromAid = actionId;
 		var dx = (input.right ? 1 : 0) - (input.left ? 1 : 0);
 		var dy = (input.down ? 1 : 0) - (input.up ? 1 : 0);
 		if( dx != 0 ) { bufX += 3 * dx; facing = dx; }
 		if( dy != 0 ) bufY += 3 * dy;
-		if( input.pressedA ) { attack(125); }
-		else if( input.pressedB ) { attack(126); }
+		var punchAid = fromAid == Aids.DASH ? 130 : 128;
+		var kickAid = fromAid == Aids.DASH ? 129 : 127;
+		if( input.pressedA ) attack(punchAid);
+		else if( input.pressedB ) attack(kickAid);
 	}
 
 	/** 空中常规操控 (简化空中转向 + 空中出招) */
@@ -420,22 +431,14 @@ class Fighter {
 		if( wx < minX ) {
 			wx = minX;
 			if( actionId == Aids.RUN && !airborne ) {
-				actionId = Aids.ROPE_BOUNCE;
-				animTick = 0;
-				facing = 1;
-				velX = 280;
-				decX = -14;
+				enterWallBounce(-1);
 				kd.res.SoundBank.playSe("Hit");
 			}
 		}
 		if( wx > maxX ) {
 			wx = maxX;
 			if( actionId == Aids.RUN && !airborne ) {
-				actionId = Aids.ROPE_BOUNCE;
-				animTick = 0;
-				facing = -1;
-				velX = -280;
-				decX = 14;
+				enterWallBounce(1);
 				kd.res.SoundBank.playSe("Hit");
 			}
 		}
@@ -462,13 +465,9 @@ class Fighter {
 			} else {
 				var gNew = st.groundPx(Std.int(nx / 100), Std.int(wy / 100));
 				if( gNew == kd.stage.StageMap.WALL ) {
-					// 冲刺撞立面墙/擂台绳索: 触发 Action 131 弹性反弹 (sub_402C05 20039)
+					// 普通墙碰撞进入 34；131 是冲刺跳踢，不能复用为墙反弹。
 					if( actionId == Aids.RUN && !airborne ) {
-						actionId = Aids.ROPE_BOUNCE;
-						animTick = 0;
-						facing = -sign;
-						velX = -sign * 280;
-						decX = sign * 14;
+						enterWallBounce(sign);
 						kd.res.SoundBank.playSe("Hit");
 					}
 					break;
@@ -491,6 +490,18 @@ class Fighter {
 			}
 			remain -= step;
 		}
+	}
+
+	function enterWallBounce(sign:Int):Void {
+		stateArg0 = sign < 0 ? 1 : 0;
+		setStateHard(Aids.LAUNCH_L);
+		facing = -sign;
+		velX = -sign * 280;
+		decX = sign * 14;
+		// 当前复刻尚未接入原版完整的墙反弹物理分派，先给 34 一个可落地的小弧线。
+		airborne = true;
+		velZ = -300;
+		gravity = 30;
 	}
 
 	/** Y 纵深: 行走允许 ≤8px 台阶换行; 更高行阻挡; 空中不许插入比脚低的地板 */
@@ -538,9 +549,10 @@ class Fighter {
 		if( st == null ) {
 			// 无地形 fallback (AutoTest): 平面 z=0
 			if( airborne ) {
+				var prevWz = wz;
 				velZ += gravity;
 				wz += velZ;
-				if( wz >= 0 ) {
+				if( velZ >= 0 && -prevWz >= 0 && -wz < 0 ) {
 					wz = 0;
 					velZ = 0;
 					gravity = 0;
@@ -571,7 +583,8 @@ class Fighter {
 			return;
 		}
 
-		// 空中: 积分
+		// 空中: 积分；落地必须是从地面上方向下穿面，不能从平台下方上升吸附。
+		var prevWz = wz;
 		velZ += gravity;
 		wz += velZ;
 
@@ -588,7 +601,9 @@ class Fighter {
 			}
 			return;
 		}
-		if( g2 != kd.stage.StageMap.WALL && -wz < g2 * 100 ) {
+		var groundZ = g2 * 100;
+		var crossedDown = velZ >= 0 && -prevWz >= groundZ && -wz < groundZ;
+		if( g2 != kd.stage.StageMap.WALL && crossedDown ) {
 			// 已越过地面: 着地吸附三连 (Z=-g, VZ=0, G=0)
 			wz = -g2 * 100;
 			velZ = 0;
@@ -649,13 +664,16 @@ class Fighter {
 			// 防御: 1/4 削血, 挡 8 发破防
 			kd.res.SoundBank.playSe("Guard0" + (1 + Std.int(Math.random() * 2)));
 			guardHits++;
-			hp -= Std.int(dmg / 4);
+			var chip = Std.int(dmg / 4);
+			if( chip < 1 ) chip = 1;
+			hp -= chip;
+			lastDamage = chip;
 			if( guardHits >= 8 ) {
 				guardHits = 0;
-				hurtFull(dmg, from, type);
-			} else {
-				setState(Aids.HIT_GUARD);
+				hitStop = 6;
 			}
+			// 普通格挡保持 AID77；AID61 是被抓反弹，不能作为格挡受击状态。
+			if( hp <= 0 ) ko();
 			return;
 		}
 		hurtFull(dmg, from, type);
@@ -751,7 +769,7 @@ class Fighter {
 		hp = hp_;
 		koTick = 0;
 		airborne = false;
-		setState(Aids.IDLE);
+		setStateHard(Aids.IDLE);
 	}
 
 	// ================= 帧解析 =================
@@ -766,10 +784,13 @@ class Fighter {
 		if( holdWeapon && (aid == Aids.IDLE || aid == Aids.WALK) ) heldDelta = 135;
 		if( holdPartner != null && (aid == Aids.IDLE || aid == Aids.WALK) ) heldDelta = 44;
 
-		var raw = SeqTable.frame(aid, tick);
-		if( raw < 0 ) raw = 0;
-		frameId = raw + heldDelta;
-		specialOverlay = false;
+		// 无帧状态 (SeqTable 未收录: 2/9/31/32/41 等, animations.md §2) 保留前一帧
+		var raw = SeqTable.frame(aid, tick, type);
+		if( raw >= 0 ) frameId = raw + heldDelta;
+
+		// 库选择 (sub_41C915 优先级 BO → SO → 通用): spec 由 SeqDef 驱动
+		var sdef = SeqTable.defOf(aid, type);
+		specialOverlay = bossType == 0 && sdef != null && sdef.spec > 0;
 
 		// Boss 重映射 (sub_41C915): bossType 1=美铃, 2=双截龙
 		if( bossType > 0 ) {
@@ -783,18 +804,6 @@ class Fighter {
 			}
 			if( frameId == curRole && tab.length > 0 ) frameId = tab[0].frameId;
 			return frameId;
-		}
-
-		// 流派特技库: 攻击态 123..125/127/129/130 使用 spec 库帧
-		var specLibs = [123, 124, 125, 127, 129, 130];
-		if( Lambda.has(specLibs, aid) && type >= 1 ) {
-			var lib = kd.res.Assets.specCg[type - 1];
-			var specFrame = SeqTable.frame(aid, tick);
-			// 序列表帧号超出当前流派库帧数时回退基础帧, 避免越界导致角色不渲染
-			if( specFrame >= 0 && specFrame < lib.length ) {
-				specialOverlay = true;
-				frameId = specFrame;
-			}
 		}
 		return frameId;
 	}
@@ -843,19 +852,30 @@ class Fighter {
 		var A = kd.res.Assets;
 		if( bossType == 1 ) return A.misuzuCg;
 		if( bossType == 2 ) return A.ddCg;
-		if( specialOverlay && type >= 1 ) return A.specCg[type - 1];
+		if( specialOverlay && A.specCg[type] != null ) return A.specCg[type];
 		return A.baseCg;
+	}
+
+	/** 当前帧对应的切片模式表 (必须与 currentLib 同步切换, 否则 tpIndex 错位) */
+	public function currentPatterns():Array<kd.parsers.Types.TilePattern> {
+		var A = kd.res.Assets;
+		if( bossType == 1 ) return A.misuzuTp != null && A.misuzuTp.length > 0 ? A.misuzuTp : A.baseTp;
+		if( bossType == 2 ) return A.ddTp != null && A.ddTp.length > 0 ? A.ddTp : A.baseTp;
+		if( specialOverlay && A.specTp[type] != null && A.specTp[type].length > 0 ) return A.specTp[type];
+		return A.baseTp;
 	}
 
 	public function setState(aid:Int) {
 		if( actionId == aid ) return;
 		actionId = aid;
 		animTick = 0;
+		actionSerial++;
 	}
 
 	public function setStateHard(aid:Int) {
 		actionId = aid;
 		animTick = 0;
+		actionSerial++;
 	}
 
 	/** 抓取者位置同步 (被抱/被投): 三轴强制锁定 (sub_4126CE 16823 区段语义) */

@@ -386,6 +386,8 @@ class ConfigState extends h2d.Object {
 				sel = (sel + ITEMS.length - 1) % ITEMS.length;
 				if( sel < scrollOffset ) scrollOffset = sel;
 				else if( sel >= scrollOffset + 7 ) scrollOffset = sel - 6;
+				// 光标音 (sub_44E835 L42374: 上下光标移动播 Cursour)
+				kd.res.SoundBank.playSe("Cursour");
 				refreshMainItems();
 				updateDesc();
 			}
@@ -393,6 +395,7 @@ class ConfigState extends h2d.Object {
 				sel = (sel + 1) % ITEMS.length;
 				if( sel >= scrollOffset + 7 ) scrollOffset = sel - 6;
 				else if( sel < scrollOffset ) scrollOffset = sel;
+				kd.res.SoundBank.playSe("Cursour");
 				refreshMainItems();
 				updateDesc();
 			}
@@ -426,12 +429,15 @@ class ConfigState extends h2d.Object {
 					case 6: attackButtonGuard = !attackButtonGuard; refreshMainItems();
 					case 7: randomMartialType = !randomMartialType; refreshMainItems();
 					case 8:
+						// 进入子菜单确认音 (sub_44E835 L42390: 项 8/9 确认播 Click)
+						kd.res.SoundBank.playSe("Click");
 						mode = 1;
 						mainRoot.visible = false;
 						weaponRoot.visible = true;
 						refreshWeaponMenu();
 						updateDesc();
 					case 9:
+						kd.res.SoundBank.playSe("Click");
 						mode = 2;
 						mainRoot.visible = false;
 						keyRoot.visible = true;
@@ -489,15 +495,20 @@ class ConfigState extends h2d.Object {
 			// 键位设置
 			if( hxd.Key.isPressed(hxd.Key.LEFT) || hxd.Key.isPressed(hxd.Key.A) ) {
 				keyPlayerSel = (keyPlayerSel + 4 - 1) % 4;
+				// 玩家列表切换音 (sub_44ED4D L42535: 列表滚动播 Cursour)
+				kd.res.SoundBank.playSe("Cursour");
 				refreshKeyMenu();
 			}
 			if( hxd.Key.isPressed(hxd.Key.RIGHT) || hxd.Key.isPressed(hxd.Key.D) ) {
 				keyPlayerSel = (keyPlayerSel + 1) % 4;
+				kd.res.SoundBank.playSe("Cursour");
 				refreshKeyMenu();
 			}
 
 			if( hxd.Key.isPressed(hxd.Key.K) || hxd.Key.isPressed(hxd.Key.ESCAPE)
 				|| hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.ENTER) ) {
+				if( hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.ENTER) )
+					kd.res.SoundBank.playSe("Click");
 				mode = 0;
 				keyRoot.visible = false;
 				mainRoot.visible = true;

@@ -100,7 +100,7 @@ class AnimViewerState extends h2d.Object {
 			y += i == 1 ? 14 : 10;
 		}
 		// 序列帧条 (当前帧高亮)
-		var total = SeqTable.total(seq.aid);
+		var total = Std.int(Math.max(1, SeqTable.totalOf(seq)));
 		var t = tickInSeq < total ? tickInSeq : total - 1;
 		var barW = 126;
 		var bar = new h2d.Bitmap(h2d.Tile.fromColor(0xFF404040, barW, 2), infoRoot);
@@ -116,13 +116,16 @@ class AnimViewerState extends h2d.Object {
 
 	function refreshFrame() {
 		var seq = curSeq();
-		var f = SeqTable.frame(seq.aid, tickInSeq);
+		var f = SeqTable.frameOf(seq, tickInSeq);
 		if( f < 0 ) f = 0;
-		// specOverride 时仍用基础库帧号 (帧库布局一致, 流派库为增量包)
-		var lib = Assets.baseCg;
-		if( f >= 0 && f < lib.length ) {
+		// spec 驱动切库: SeqDef.spec>0 → CharGraphic0N/TilePat0N (与战斗渲染同源)
+		var spec = specOverride >= 0 ? specOverride : seq.spec;
+		var cg = spec > 0 ? Assets.specCg[spec - 1] : Assets.baseCg;
+		var tp = spec > 0 ? Assets.specTp[spec - 1] : Assets.baseTp;
+		if( cg != null && tp != null && f < cg.length ) {
 			frameShown = f;
-			sp.setFrame(lib[f], false);
+			sp.patterns = tp;
+			sp.setFrame(cg[f], false);
 		}
 	}
 

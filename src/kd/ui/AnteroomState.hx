@@ -226,6 +226,8 @@ class AnteroomState extends h2d.Object {
 		if( sel == 0 && statusAvail == 0 ) sel = 1;
 
 		if( hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.ENTER) ) {
+			// 确认音 (sub_45E773 L48553: sub_476DC7(0,0) 即播 Click, 先于菜单分派)
+			kd.res.SoundBank.playSe("Click");
 			// 确认分派 (sub_45E773 L48569-587): 0 次战 / 1 ステータス / 2 ランキング / 3 きろく
 			switch( sel ) {
 				case 0: game.gotoBattle();          // つぎのしあい

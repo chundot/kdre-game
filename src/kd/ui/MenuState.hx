@@ -1,29 +1,47 @@
 package kd.ui;
 
+import kd.core.Config;
+
 /**
- * MenuState — 模式选择菜单 (复刻 KD.exe 状态 3: sub_44C3D6 / sub_44C60C / sub_453B85)。
- * 完美对齐原版截图 1:
- * - 窗口 1: 标题 "モードセレクト" (14,2 / 11x4);
- * - 窗口 2: 项目列表 (13,8 / 14x12), 5 项垂直完美居中 (Y=76..140);
- * - 多级分支弹出窗口同时同屏展示:
- *   - 一级子窗: [はじめから / つづきから]
- *   - 二级子窗: [▶ 1P / 2P] (位于一级子窗右侧，两个子窗并存展示)
- * - 底部联动多级说明文字。
+ * MenuState — 模式选择菜单 (复刻 KD.exe 状态 3: sub_44C3D6 / sub_44C60C / sub_453B85, 相位机 +2562)。
+ * 按原版相位结构复刻 (KD.exe.c 行号见各相位注释):
+ * - 相位 0 主菜单: 窗 (13,8,13,12), 5 项 @ x=128, y=76..140, 光标 ">>" @ x=116 (L41510/63240);
+ *   确认: 0 ストーリー→相位7 (L41606); 1 バトル→(L按住=七面楚歌, L41617-41619)
+ *   默认人数 4/1/3 (L41624-41626) →相位1; 2 サバイバル→相位2; 3 かちぬき→mode3/4 (原版相位10, 复刻近似);
+ *   4 コンフィグ→状态5 (L41644-41645);
+ * - 相位 1 人数行 (窗 tile(10,14,19,6), sub_4851A0/sub_485510): 表头「にんずう　プレイヤー　　ＣＰＵ」
+ *   @(96,128), 三组 %d人 @ (104/152/200,144), 光标 ">>" @ (48*列+92,144); 左右=列循环,
+ *   上下=改数 (人数 2..8, CPU=人数-玩家 互补, sub_4851F7); 确认→相位3, 取消→相位0;
+ * - 相位 3 バトル子菜单 (tile(11,11,17,8), L41677-41679): キャラせんたくへ/チームせってい/そのほかのせってい
+ *   @ x=120, y=100/116/132, 光标 x=108; 确认 0→选人(状态8) L41750, 1→相位4, 2→相位6; 取消→相位1;
+ * - 相位 4 チームせってい (tile(5,14,28,8), sub_48F050/sub_48F3C5): 「チームすう」@(56,128),
+ *   队数 @(72,152), 各队人数 @ (104+20i,152) 间画 VS, 光标「↓」@y142; Σ各队==人数 才可确认,
+ *   否则显示「にんずうが　あまっています。」(L70291); ≥2玩家原版进相位5 所属チーム (复刻: 自动分配);
+ * - 相位 6 そのほかのせってい (tile(8,9,23,10), sub_401000): 6 项即时生效设置窗;
+ * - 相位 2 サバイバル难度 (tile(23,8,15,14), sub_485750): なんいど/きろく 5 档, 确认后人数 1/1/0 → 选人;
+ * - 相位 7/8 ストーリー [はじめから/つづきから] (窗 tile(20,8) w10 h6) → [１Ｐ/２Ｐ] (窗 tile(26,8) w7 h6):
+ *   はじめから→相位8; つづきから→きろく读档 (状态20, L41899-41901); １Ｐ/２Ｐ→状态4 故事配置 (L41929-41933)。
+ * SE: 窗口部件轮询统一播 Cursour (移动/改值) / Click (确认) — sub_480227 L63153。
  */
 class MenuState extends h2d.Object {
 
 	static final ITEMS = ["ストーリーモード", "バトルモード", "サバイバルモード", "かちぬきかくとう", "コンフィグ"];
+	// 相位 0 各项说明 (sub_453B85 L44186-44220 原文)
 	static final DESCS = [
-		"５しゅるいの　なんいどから\nえらぶことが　できます",
-		"バトルに　さんかする　さいだいにんずうと\nプレイヤーと　ＣＰＵの　にんずうを　きめてください",
-		"さいごの　ひとりに　なるまで\nたたかうモードです",
-		"ただ　ひたすらに　たたかいつづける\nモードです",
-		"せっていを　へんこうすることが\nできます",
+		"げんざい　こうじちゅうです",
+		"さいごの　ひとりに　なるまで　たたかうモードです\nＣボタンを　おしながら　けっていすると　ななめんそかモードに　なります",
+		"ただ　ひたすらに　たたかいつづける　モードです\n５しゅるいの　なんいどから　えらぶことが　できます",
+		"チームで　ふくすうかい　たたかい　さいしゅうてきな　とくてんで\nゆうしょうチームが　けっていする　モードです",
+		"せっていを　へんこうすることが　できます",
 	];
 
-	static final SUB_STORY_1 = ["はじめから", "つづきから"];
+	static final SUB_STORY = ["はじめから", "つづきから"];
 	static final SUB_PLAYERS = ["１Ｐ", "２Ｐ"];
-	static final SUB_SURVIVAL = ["VERY EASY", "EASY", "NORMAL", "HARD", "VERY HARD"];
+	static final SUB_BATTLE = ["キャラせんたくへ", "チームせってい", "そのほかのせってい"];
+	// サバイバル难度 5 档 (0xB6D6C.., 右侧纪录 = manager+11380+4i, 复刻无存档恒 0)
+	static final DIFFS = ["ちょやさ", "やさしい", "ふつう", "むずかしい", "ちょむず"];
+	// そのほかのせってい 6 项 (0xB0060..0xB0104)
+	static final OTHER_ITEMS = ["アイテムのしゅつげん", "みかたどうしのあたりはんてい", "がったいわざのしよう", "ぶきのかず", "ちけいダメージ", "そくしちけい"];
 
 	var game:kd.core.Game;
 	var sel = 0;
@@ -31,16 +49,55 @@ class MenuState extends h2d.Object {
 	var cursorIcon:h2d.Bitmap;
 	var descRoot:h2d.Object;
 
-	// 多级子窗口
-	var branch1Root:h2d.Object = null;
-	var branch1Sel:Int = 0;
-	var branch1Cursor:h2d.Bitmap;
+	// 相位机 (原版 +2562): 0 主菜单 / 1 人数 / 2 难度 / 3 バトル子菜单 / 4 チーム / 6 そのほか / 7 ストーリー / 8 １Ｐ２Ｐ
+	var phase:Int = 0;
 
-	var branch2Root:h2d.Object = null;
-	var branch2Sel:Int = 0;
-	var branch2Cursor:h2d.Bitmap;
+	// 相位 1: 人数行
+	var numCol = 0;
+	var numRoot:h2d.Object;
+	var numCursor:h2d.Bitmap;
+	var numTexts:Array<h2d.Object> = [];
 
-	var activeBranchLevel:Int = 0; // 0=主菜单, 1=分支1, 2=分支2
+	// 相位 2: 难度
+	var diffSel = 0;
+	var diffRoot:h2d.Object;
+	var diffCursor:h2d.Bitmap;
+
+	// 相位 3: バトル子菜单
+	var subSel = 0;
+	var subRoot:h2d.Object;
+	var subCursor:h2d.Bitmap;
+
+	// 相位 4: チームせってい
+	var teamCount = 2;
+	var teamSizes:Array<Int> = [2, 2];
+	var teamCol = 0;
+	var teamRoot:h2d.Object;
+	var teamDyn:h2d.Object; // 动态内容 (refreshTeamWindow 只清这里, 保留窗框)
+	var teamCursor:h2d.Bitmap;
+	var teamWarn:h2d.Object = null;
+
+	// 相位 5: 所属チーム (sub_48E990/sub_48ECDE, 窗 tile(3,13,32,9))
+	var teamAssign:Array<Int> = []; // 玩家 i → 队 (原版 this+36+玩家号)
+	var assignSel = 0;
+	var assignRoot:h2d.Object;
+	var assignCursor:h2d.Bitmap;
+
+	// 相位 6: そのほか
+	var otherSel = 0;
+	var otherScroll = 0;
+	var otherRoot:h2d.Object;
+	var otherCursor:h2d.Bitmap;
+	var otherTexts:Array<h2d.Object> = [];
+
+	// 相位 7/8: ストーリー分支 (窗 tile(20,8) / tile(26,8))
+	var storySel = 0;
+	var storyRoot:h2d.Object;
+	var storyCursor:h2d.Bitmap;
+	var playerSel = 0;
+	var playerRoot:h2d.Object;
+	var playerCursor:h2d.Bitmap;
+
 	var tickCount = 0;
 
 	public function new(game:kd.core.Game) {
@@ -52,204 +109,544 @@ class MenuState extends h2d.Object {
 	function build() {
 		if( itemRoot != null ) return;
 
-		// 1. 原版菜单背景 (System04.bmp)
 		UiKit.menuBackground(this);
 
-		// 2. 窗口 1: 标题 (图块 14,2 / 11x4)
+		// 标题窗 (14,2,11,4) L41505-41507; 文字左对齐 @x=128 (窗内水平居中: 128-112=200-184=16)
 		UiKit.menuWindowTiles(this, 14, 2, 11, 4, true);
-		KFont.drawText(this, 112 + 44, 16 + 12, "モードセレクト", 4);
+		KFont.drawText(this, 128, 28, "モードセレクト");
 
-		// 3. 窗口 2: 项目列表 (图块 13,8 / 14x12)
-		UiKit.menuWindowTiles(this, 13, 8, 14, 12, true);
+		// 主菜单窗 (13,8,13,12) L41510-41511
+		UiKit.menuWindowTiles(this, 13, 8, 13, 12, true);
 		itemRoot = new h2d.Object(this);
 		for( i in 0...ITEMS.length )
 			KFont.drawText(itemRoot, 128, 76 + i * 16, ITEMS[i]);
 
-		// 4. 光标: 54 号实心三角箭头 (>>)
-		cursorIcon = new h2d.Bitmap(KFont.sheet.sub(8 * (54 % 16), 8 * Std.int(54 / 16), 8, 8), this);
-		cursorIcon.x = 114;
+		// 光标 ">>" @ x=116 (sub_4805DF: 项目X-12)
+		cursorIcon = new h2d.Bitmap(glyphTile(54), this);
+		cursorIcon.x = 116;
 		cursorIcon.y = 76;
 		cursorIcon.visible = true;
 
+		// 常驻窗口 (标题+主菜单) 画完后记录 bgTileMap 基准
+		UiKit.saveBg();
+
 		updateDesc();
+	}
+
+	/** 字形索引 → 8x8 tile (Font00.bmp 16 列) */
+	public static function glyphTile(g:Int):h2d.Tile {
+		return KFont.sheet.sub(8 * (g % 16), 8 * Std.int(g / 16), 8, 8);
+	}
+
+	static var cursorTileCache:h2d.Tile = null;
+	static function cursorTile():h2d.Tile {
+		if( cursorTileCache == null ) cursorTileCache = glyphTile(54);
+		return cursorTileCache;
+	}
+
+	static var downArrowTileCache:h2d.Tile = null;
+	static function downArrowTile():h2d.Tile {
+		if( downArrowTileCache == null ) downArrowTileCache = glyphTile(KFont.GLYPHS.indexOf(0x2193));
+		return downArrowTileCache;
+	}
+
+	function clearPhaseWindows() {
+		UiKit.restoreBg(); // 先恢复遮蔽标记, 重开的窗口投影才能完整重画
+		for( r in [numRoot, diffRoot, subRoot, teamRoot, assignRoot, otherRoot, storyRoot, playerRoot] )
+			if( r != null ) r.remove();
+		numRoot = diffRoot = subRoot = teamRoot = assignRoot = otherRoot = storyRoot = playerRoot = null;
+		if( teamWarn != null ) { teamWarn.remove(); teamWarn = null; }
 	}
 
 	function updateDesc() {
 		if( descRoot != null ) descRoot.remove();
-		if( activeBranchLevel == 0 ) {
-			descRoot = KFont.drawMulti(this, 16, 208, DESCS[sel]);
-			if( cursorIcon != null ) cursorIcon.y = 76 + sel * 16;
-		} else if( activeBranchLevel == 1 ) {
-			if( sel == 0 ) {
-				descRoot = KFont.drawMulti(this, 16, 208, "さいしょから　はじめるのか　つづきから　はじめるのか　えらんでください");
-			} else if( sel == 1 ) {
-				descRoot = KFont.drawMulti(this, 16, 208, "バトルに　さんかする　さいだいにんずうと\nプレイヤーと　ＣＰＵの　にんずうを　きめてください");
-			} else if( sel == 2 ) {
-				descRoot = KFont.drawMulti(this, 16, 208, "５しゅるいの　なんいどから　えらぶことが　できます");
+		var text:String = switch( phase ) {
+			case 0: DESCS[sel];
+			case 1: "バトルに　さんかする　さいだいにんずうと\nプレイヤーと　ＣＰＵの　にんずうを　きめてください"; // 0xB1770/0xB179C
+			case 2: "なんいどを　えらんで　ください"; // 0xB17D0
+			case 3: switch( subSel ) {
+				case 0: "すべての　せっていを　しゅうりょうして\nキャラクターせんたくへ　すすみます"; // 0xB17F0/0xB1818
+				case 1: "チームにんずうや　プレイヤーの　しょぞくするチームを　せっていします"; // 0xB183C
+				default: "アイテムのうむや　みかたどうしの　あたりはんていを　せっていします"; // 0xB1884
 			}
-		} else if( activeBranchLevel == 2 ) {
-			descRoot = KFont.drawMulti(this, 16, 208, "プレイにんずうを　えらんでください");
+			case 4: "チームのかずと　それぞれの　チームのにんずうを　きめてください。"; // 0xB18C8
+			case 5: "かくプレイヤーが　しょぞくする　チームを　きめてください。\n><で　プレイヤーを　せんたくして　<>で　チームいどう"; // 0xB190C/0xB1948
+			case 6: switch( otherSel ) {
+				case 0: "てきを　たおしたときに　アイテムが　しゅつげんするかどうか　せっていします"; // 0xB1980
+				case 1: "おなじチームの　キャラに　こうげきが　あたるかどうかを　せっていします\nＯＮにすると　こうげきが　あたるように　なります"; // 0xB19CC/0xB1A14
+				case 2: "がったいわざを　しようするか　しないかを　せっていします"; // 0xB1A48
+				case 3: "しようする　ぶきのかずを　せっていします"; // 0xB1A84
+				case 4: "ちけいからの　ダメージを　うけるかどうかを　せっていします"; // 0xB1AB0
+				default: "そくしするちけいを　ゆうこうにするかどうかを　せっていします"; // 0xB1AEC
+			}
+			case 7: "さいしょから　はじめるのか　つづきから　はじめるのか　えらんでください"; // 0xB1B2C
+			case 8: "プレイにんずうを　えらんでください"; // 0xB1B74
+			default: "";
+		}
+		if( text == "" ) return;
+		descRoot = KFont.drawMulti(this, 16, 208, text);
+	}
+
+	// ---------- 相位窗口构建 ----------
+
+	/** 相位 1: 人数行 (sub_485510) */
+	function openNumWindow() {
+		numRoot = new h2d.Object(this);
+		UiKit.menuWindowTiles(numRoot, 10, 14, 19, 6, true);
+		KFont.drawText(numRoot, 96, 128, "にんずう　プレイヤー　　ＣＰＵ");
+		numTexts = [];
+		for( c in 0...3 )
+			numTexts.push(null);
+		numCursor = new h2d.Bitmap(cursorTile(), numRoot);
+		numCursor.y = 144;
+		refreshNumWindow();
+	}
+
+	function refreshNumWindow() {
+		var vals = [game.participants, game.players, game.cpus];
+		for( c in 0...3 ) {
+			if( numTexts[c] != null ) numTexts[c].remove();
+			numTexts[c] = KFont.drawText(numRoot, 104 + c * 48, 144, KFont.fw(vals[c]) + "人");
+		}
+		if( numCursor != null ) numCursor.x = 48 * numCol + 92;
+	}
+
+	/** 相位 2: サバイバル难度 (sub_4857A7) */
+	function openDiffWindow() {
+		diffRoot = new h2d.Object(this);
+		UiKit.menuWindowTiles(diffRoot, 23, 8, 15, 14, true);
+		KFont.drawText(diffRoot, 208, 74, "なんいど　　　きろく");
+		for( i in 0...DIFFS.length ) {
+			KFont.drawText(diffRoot, 208, 94 + i * 16, DIFFS[i]);
+			KFont.drawText(diffRoot, 256, 94 + i * 16, "　　" + KFont.fw(0));
+			KFont.drawText(diffRoot, 280, 94 + i * 16, "人");
+		}
+		diffCursor = new h2d.Bitmap(cursorTile(), diffRoot);
+		diffCursor.x = 196;
+		diffCursor.y = 94 + diffSel * 16;
+	}
+
+	/** 相位 3: バトル子菜单 */
+	function openSubWindow() {
+		subRoot = new h2d.Object(this);
+		UiKit.menuWindowTiles(subRoot, 11, 11, 17, 8, true);
+		for( i in 0...SUB_BATTLE.length )
+			KFont.drawText(subRoot, 120, 100 + i * 16, SUB_BATTLE[i]);
+		subCursor = new h2d.Bitmap(cursorTile(), subRoot);
+		subCursor.x = 108;
+		subCursor.y = 100 + subSel * 16;
+	}
+
+	/** 相位 4: チームせってい (sub_48F3C5) */
+	function openTeamWindow() {
+		teamRoot = new h2d.Object(this);
+		UiKit.menuWindowTiles(teamRoot, 5, 14, 28, 8, true);
+		teamDyn = new h2d.Object(teamRoot);
+		refreshTeamWindow();
+	}
+
+	function refreshTeamWindow() {
+		if( teamDyn != null ) teamDyn.removeChildren();
+		KFont.drawText(teamDyn, 56, 128, "チームすう");
+		KFont.drawText(teamDyn, 72, 152, KFont.fw(teamCount));
+		for( i in 0...teamCount ) {
+			if( i > 0 ) KFont.drawText(teamDyn, 104 + 20 * i - 12, 152, "VS");
+			KFont.drawText(teamDyn, 104 + 20 * i, 152, KFont.fw(teamSizes[i]));
+		}
+		teamCursor = new h2d.Bitmap(downArrowTile(), teamDyn);
+		teamCursor.x = teamCol == 0 ? 72 : 104 + 20 * (teamCol - 1);
+		teamCursor.y = 142;
+	}
+
+	/** 相位 5: 所属チーム (sub_48ECDE, 窗 tile(3,13,32,9)=px(24,104,256,72))
+	 *  队容量行 Y=120, X = 40 + (224/队数)*i + (224/队数)/2 - 4, 队间 VS;
+	 *  玩家行 "1P".."NP" Y=136+8*row, X = 24*(idx%cols) + (224/队数)*队 + (224/队数)/2 + 40 - 12*cols; 光标 ">>"。 */
+	function openAssignWindow() {
+		// 初始分配 (sub_48EC62): 按队容量依次塞入
+		teamAssign = [];
+		for( p in 0...game.players ) teamAssign.push(0);
+		var pi = 0;
+		for( t in 0...teamCount ) {
+			var filled = 0;
+			while( pi < game.players && filled < teamSizes[t] ) { teamAssign[pi] = t; pi++; filled++; }
+		}
+		assignSel = 0;
+		assignRoot = new h2d.Object(this);
+		UiKit.menuWindowTiles(assignRoot, 3, 13, 32, 9, true);
+		refreshAssignWindow();
+	}
+
+	function refreshAssignWindow() {
+		assignRoot.removeChildren();
+		var step = Std.int(224 / teamCount);
+		for( t in 0...teamCount ) {
+			if( t > 0 ) KFont.drawText(assignRoot, 40 + step * t - 12, 120, "VS");
+			KFont.drawText(assignRoot, 40 + step * t + Std.int(step / 2) - 4, 120, KFont.fw(teamSizes[t]));
+		}
+		var cols = Std.int(step / 24); if( cols < 1 ) cols = 1;
+		var perRow = cols * teamCount;
+		for( p in 0...game.players ) {
+			var t = teamAssign[p];
+			var px = 24 * (p % cols) + step * t + Std.int(step / 2) + 40 - 12 * cols;
+			var py = 136 + 8 * Std.int(p / perRow);
+			KFont.drawText(assignRoot, px, py, (p + 1) + "P");
+		}
+		var cx = 24 * (assignSel % cols) + step * teamAssign[assignSel] + Std.int(step / 2) + 40 - 12 * cols;
+		var cy = 136 + 8 * Std.int(assignSel / perRow);
+		assignCursor = new h2d.Bitmap(cursorTile(), assignRoot);
+		assignCursor.x = cx - 12;
+		assignCursor.y = cy;
+	}
+
+	/** 相位 6: そのほかのせってい (sub_401000, 首行 Y=84, 4 行可见需滚动, 光标 X=76, 滚动箭头 @156) */
+	function openOtherWindow() {
+		otherRoot = new h2d.Object(this);
+		UiKit.menuWindowTiles(otherRoot, 8, 9, 23, 10, true);
+		otherScroll = 0;
+		otherTexts = [];
+		for( i in 0...OTHER_ITEMS.length )
+			otherTexts.push(null);
+		otherCursor = new h2d.Bitmap(cursorTile(), otherRoot);
+		refreshOtherWindow();
+	}
+
+	/** そのほか 6 项当前显示串 (sub_401000 L9449-9455: ＯＦＦ/ＯＮ・なし/あり・%d) */
+	function otherValueText(i:Int):String {
+		if( i == 3 ) return KFont.fw(Config.weaponCount);
+		if( i == 4 ) return Config.terrainDamage ? "あり" : "なし";
+		if( i == 5 ) return Config.deathTerrain ? "あり" : "なし";
+		var on = switch( i ) {
+			case 0: Config.itemSpawn;
+			case 1: Config.friendlyFire;
+			default: Config.comboMove;
+		};
+		return on ? "ＯＮ" : "ＯＦＦ";
+	}
+
+	function refreshOtherWindow() {
+		for( i in 0...OTHER_ITEMS.length ) {
+			if( otherTexts[i] != null ) otherTexts[i].remove();
+			var row = i - otherScroll;
+			if( row < 0 || row > 3 ) continue;
+			otherTexts[i] = KFont.drawText(otherRoot, 88, 84 + row * 16, OTHER_ITEMS[i]);
+			KFont.drawText(otherRoot, 216, 84 + row * 16, otherValueText(i));
+		}
+		// 光标与滚动箭头 (sub_4805DF/sub_480737: X=76, ↑@(156,72) ↓@(156,141) 按 tick/5%2 闪烁)
+		if( otherCursor != null ) {
+			otherCursor.x = 76;
+			otherCursor.y = 84 + (otherSel - otherScroll) * 16;
+			otherCursor.visible = otherSel >= otherScroll && otherSel <= otherScroll + 3;
+		}
+		if( KFont.sheet != null ) {
+			var blink = (Std.int(tickCount / 5) % 2) == 1;
+			if( otherScroll > 0 ) KFont.drawText(otherRoot, 156, 72, "↑");
+			if( otherScroll < OTHER_ITEMS.length - 4 && blink ) KFont.drawText(otherRoot, 156, 141, "↓");
 		}
 	}
 
-	function openBranch1() {
-		activeBranchLevel = 1;
-		branch1Sel = 0;
-		if( branch1Root != null ) branch1Root.remove();
-		if( branch2Root != null ) { branch2Root.remove(); branch2Root = null; }
+	/** 相位 7: ストーリー [はじめから/つづきから] (L41607-41612, 窗 tile(20,8) w10 h6) */
+	function openStoryWindow() {
+		storyRoot = new h2d.Object(this);
+		UiKit.menuWindowTiles(storyRoot, 20, 8, 10, 6, true);
+		for( i in 0...SUB_STORY.length )
+			KFont.drawText(storyRoot, 184, 76 + i * 16, SUB_STORY[i]);
+		storyCursor = new h2d.Bitmap(cursorTile(), storyRoot);
+		storyCursor.x = 172;
+		storyCursor.y = 76 + storySel * 16;
+	}
 
-		branch1Root = new h2d.Object(this);
-		var items = (sel == 0) ? SUB_STORY_1 : ((sel == 1) ? SUB_PLAYERS : SUB_SURVIVAL);
-		var tx = 20;
-		var ty = (sel == 2) ? 7 : 8;
-		var tw = (sel == 2) ? 14 : 10;
-		var th = (sel == 2) ? 11 : 6;
+	/** 相位 8: [１Ｐ/２Ｐ] (L41912-41913, 窗 tile(26,8) w7 h6) */
+	function openPlayerWindow() {
+		playerRoot = new h2d.Object(this);
+		UiKit.menuWindowTiles(playerRoot, 26, 8, 7, 6, true);
+		for( i in 0...SUB_PLAYERS.length )
+			KFont.drawText(playerRoot, 232, 76 + i * 16, SUB_PLAYERS[i]);
+		playerCursor = new h2d.Bitmap(cursorTile(), playerRoot);
+		playerCursor.x = 220;
+		playerCursor.y = 76 + playerSel * 16;
+	}
 
-		UiKit.menuWindowTiles(branch1Root, tx, ty, tw, th, true);
-		var startY = ty * 8 + 12;
-		for( i in 0...items.length ) {
-			KFont.drawText(branch1Root, tx * 8 + 24, startY + i * 16, items[i]);
+	// ---------- 相位切换 ----------
+
+	function gotoPhase(p:Int) {
+		phase = p;
+		clearPhaseWindows();
+		switch( p ) {
+			case 1: openNumWindow();
+			case 2: openDiffWindow();
+			case 3: openSubWindow();
+			case 4:
+				// 进入时默认 2 队均分 (原版 byte_4B9990 + 均分 L65251-65270)
+				teamCount = 2;
+				teamSizes = [Std.int(game.participants / 2), game.participants - Std.int(game.participants / 2)];
+				teamCol = 0;
+				openTeamWindow();
+			case 5: openAssignWindow();
+			case 6: openOtherWindow();
+			case 7: openStoryWindow();
+			case 8: openPlayerWindow();
 		}
-
-		branch1Cursor = new h2d.Bitmap(KFont.sheet.sub(8 * (54 % 16), 8 * Std.int(54 / 16), 8, 8), branch1Root);
-		branch1Cursor.x = tx * 8 + 12;
-		branch1Cursor.y = startY;
-
+		cursorIcon.visible = p == 0;
 		updateDesc();
 	}
 
-	function openBranch2() {
-		activeBranchLevel = 2;
-		branch2Sel = 0;
-		if( branch2Root != null ) branch2Root.remove();
-		branch2Root = new h2d.Object(this);
-
-		// 原版截图 1: 二级子窗位于一级子窗右侧 (tx=26, ty=8, tw=7, th=6)
-		var tx = 26;
-		var ty = 8;
-		var tw = 7;
-		var th = 6;
-
-		UiKit.menuWindowTiles(branch2Root, tx, ty, tw, th, true);
-		var startY = ty * 8 + 12;
-		for( i in 0...SUB_PLAYERS.length ) {
-			KFont.drawText(branch2Root, tx * 8 + 24, startY + i * 16, SUB_PLAYERS[i]);
-		}
-
-		branch2Cursor = new h2d.Bitmap(KFont.sheet.sub(8 * (54 % 16), 8 * Std.int(54 / 16), 8, 8), branch2Root);
-		branch2Cursor.x = tx * 8 + 12;
-		branch2Cursor.y = startY;
-
+	function closeAll() {
+		phase = 0;
+		clearPhaseWindows();
+		cursorIcon.visible = true;
 		updateDesc();
 	}
 
-	function closeBranch2() {
-		activeBranchLevel = 1;
-		if( branch2Root != null ) { branch2Root.remove(); branch2Root = null; }
-		updateDesc();
-	}
-
-	function closeAllBranches() {
-		activeBranchLevel = 0;
-		if( branch2Root != null ) { branch2Root.remove(); branch2Root = null; }
-		if( branch1Root != null ) { branch1Root.remove(); branch1Root = null; }
-		updateDesc();
-	}
+	// ---------- 主循环 ----------
 
 	public function tick() {
 		tickCount++;
 		if( KFont.sheet == null || itemRoot == null || game.inTransition() ) return;
 
-		if( activeBranchLevel == 2 ) {
-			if( hxd.Key.isPressed(hxd.Key.UP) || hxd.Key.isPressed(hxd.Key.W) ) {
-				branch2Sel = (branch2Sel + SUB_PLAYERS.length - 1) % SUB_PLAYERS.length;
-				branch2Cursor.y = 8 * 8 + 12 + branch2Sel * 16;
-			}
-			if( hxd.Key.isPressed(hxd.Key.DOWN) || hxd.Key.isPressed(hxd.Key.S) ) {
-				branch2Sel = (branch2Sel + 1) % SUB_PLAYERS.length;
-				branch2Cursor.y = 8 * 8 + 12 + branch2Sel * 16;
-			}
-			if( hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.ENTER) ) {
-				game.mode = 1; // 故事模式
-				game.p2Cpu = (branch2Sel == 0);
-				closeAllBranches();
-				game.gotoStoryConfig();
-				return;
-			}
-			if( hxd.Key.isPressed(hxd.Key.K) || hxd.Key.isPressed(hxd.Key.ESCAPE) ) {
-				closeBranch2();
-				return;
-			}
-			return;
-		}
+		var up = hxd.Key.isPressed(hxd.Key.UP) || hxd.Key.isPressed(hxd.Key.W);
+		var down = hxd.Key.isPressed(hxd.Key.DOWN) || hxd.Key.isPressed(hxd.Key.S);
+		var left = hxd.Key.isPressed(hxd.Key.LEFT) || hxd.Key.isPressed(hxd.Key.A);
+		var right = hxd.Key.isPressed(hxd.Key.RIGHT) || hxd.Key.isPressed(hxd.Key.D);
+		var ok = hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.ENTER);
+		var cancel = hxd.Key.isPressed(hxd.Key.K) || hxd.Key.isPressed(hxd.Key.ESCAPE);
+		var se = kd.res.SoundBank;
 
-		if( activeBranchLevel == 1 ) {
-			var items = (sel == 0) ? SUB_STORY_1 : ((sel == 1) ? SUB_PLAYERS : SUB_SURVIVAL);
-			var ty = (sel == 2) ? 7 : 8;
-
-			if( hxd.Key.isPressed(hxd.Key.UP) || hxd.Key.isPressed(hxd.Key.W) ) {
-				branch1Sel = (branch1Sel + items.length - 1) % items.length;
-				branch1Cursor.y = ty * 8 + 12 + branch1Sel * 16;
-			}
-			if( hxd.Key.isPressed(hxd.Key.DOWN) || hxd.Key.isPressed(hxd.Key.S) ) {
-				branch1Sel = (branch1Sel + 1) % items.length;
-				branch1Cursor.y = ty * 8 + 12 + branch1Sel * 16;
-			}
-
-			if( hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.ENTER) ) {
-				if( sel == 0 ) {
-					// 故事模式
-					if( branch1Sel == 0 ) {
-						// はじめから -> 展开二级人数子窗 (图 1)
-						openBranch2();
-					} else {
-						// つづきから -> 读档界面 (图 2)
-						closeAllBranches();
-						game.gotoSaveSelect();
+		switch( phase ) {
+			case 0: // 主菜单
+				if( up || down ) {
+					sel = (sel + (down ? 1 : ITEMS.length - 1)) % ITEMS.length;
+					cursorIcon.y = 76 + sel * 16; // 光标随项目移动 (sub_4805DF)
+					se.playSe("Cursour");
+					updateDesc();
+				}
+				if( ok ) {
+					se.playSe("Click");
+					switch( sel ) {
+						case 0: gotoPhase(7);
+						case 1:
+							// L 按住 = 七面楚歌 (原版 C 按住确认, L41617-41619); 默认人数 4/1/3
+							game.mode = (hxd.Key.isDown(hxd.Key.L) || hxd.Key.isDown(hxd.Key.C)) ? 4 : 0;
+							game.participants = 4; game.players = 1; game.cpus = 3;
+							numCol = 0;
+							gotoPhase(1);
+						case 2:
+							diffSel = 0;
+							gotoPhase(2);
+						case 3:
+							// かちぬき (原版相位 10/11 → 状态 22; 复刻近似为单人选人)
+							game.mode = (hxd.Key.isDown(hxd.Key.L) || hxd.Key.isDown(hxd.Key.C)) ? 4 : 3;
+							game.p2Cpu = true;
+							closeAll();
+							game.gotoStoryCharSelect();
+						default:
+							closeAll();
+							game.gotoConfig();
 					}
-				} else if( sel == 1 ) {
-					// 对战模式人数
-					game.mode = 0;
-					game.p2Cpu = (branch1Sel == 0);
-					closeAllBranches();
-					game.gotoCharSelect();
-				} else if( sel == 2 ) {
-					// 生存模式难度
+				}
+
+			case 1: // 人数行 (sub_4851F7: 左右列循环, 上下改数, CPU=人数-玩家)
+				if( left || right ) {
+					numCol = (numCol + (right ? 1 : 2)) % 3;
+					se.playSe("Cursour");
+					refreshNumWindow();
+				}
+				var dir = (down ? 1 : 0) - (up ? 1 : 0);
+				if( dir != 0 ) {
+					// col0 同步规则 (L65608-65622): 优先改 CPU 数, CPU 触界才改玩家数
+					var minP = game.mode == 4 ? 1 : 0;   // 七面楚歌强制 ≥1 玩家
+					var cpuMin = game.mode == 4 ? 1 : 0; // 快速对战(七面) CPU 1..7, 普通 0..8
+					var cpuMax = game.mode == 4 ? 7 : 8;
+					if( numCol == 0 ) {
+						var v = game.participants + dir;
+						if( v >= 2 && v <= 8 ) {
+							game.participants = v;
+							if( (dir >= 0 || game.cpus <= cpuMin) && (dir <= 0 || game.cpus >= cpuMax) )
+								game.players += dir;
+							else
+								game.cpus += dir;
+							if( game.players > game.participants - cpuMin ) game.players = game.participants - cpuMin;
+							if( game.players < minP ) game.players = minP;
+							game.cpus = game.participants - game.players;
+						}
+					} else if( numCol == 1 ) {
+						var v = game.players + dir;
+						if( v >= minP && v <= game.participants ) {
+							game.players = v;
+							game.cpus = game.participants - v;
+						}
+					} else {
+						var v = game.cpus + dir;
+						if( v >= cpuMin && v <= game.participants - minP ) {
+							game.cpus = v;
+							game.players = game.participants - v;
+						}
+					}
+					se.playSe("Cursour");
+					refreshNumWindow();
+				}
+				if( ok ) { se.playSe("Click"); subSel = 0; gotoPhase(3); }
+				else if( cancel ) gotoPhase(0);
+
+			case 2: // サバイバル难度 (sub_485955)
+				if( up || down ) {
+					diffSel = (diffSel + (down ? 1 : DIFFS.length - 1)) % DIFFS.length;
+					diffCursor.y = 94 + diffSel * 16;
+					se.playSe("Cursour");
+				}
+				if( ok ) {
+					se.playSe("Click");
+					// L41708-41720: 难度确定, 人数 1/1/1 → 选人画面
 					game.mode = 2;
 					game.p2Cpu = true;
-					closeAllBranches();
-					game.gotoStoryCharSelect();
+					game.participants = 1; game.players = 1; game.cpus = 0;
+					closeAll();
+					game.gotoCharSelect();
+				} else if( cancel ) gotoPhase(0);
+
+			case 3: // バトル子菜单 (L41739-41777)
+				if( up || down ) {
+					subSel = (subSel + (down ? 1 : SUB_BATTLE.length - 1)) % SUB_BATTLE.length;
+					subCursor.y = 100 + subSel * 16;
+					se.playSe("Cursour");
+					updateDesc();
 				}
-				return;
-			}
+				if( ok ) {
+					se.playSe("Click");
+					if( subSel == 0 ) {
+						closeAll();
+						game.gotoCharSelect();
+					} else if( subSel == 1 ) gotoPhase(4);
+					else gotoPhase(6);
+				} else if( cancel ) { numCol = 0; gotoPhase(1); }
 
-			if( hxd.Key.isPressed(hxd.Key.K) || hxd.Key.isPressed(hxd.Key.ESCAPE) ) {
-				closeAllBranches();
-				return;
-			}
-			return;
-		}
+			case 4: // チームせってい (sub_48F0A7)
+				if( left || right ) {
+					teamCol = (teamCol + (right ? 1 : teamCount)) % (teamCount + 1);
+					se.playSe("Cursour");
+					refreshTeamWindow();
+				}
+				var dir = (down ? 1 : 0) - (up ? 1 : 0);
+				if( dir != 0 ) {
+					if( teamCol == 0 ) {
+						var v = teamCount + dir;
+						if( v >= 2 && v <= game.participants ) {
+							teamCount = v;
+							// 均分 (L65251-65270): base + 前余数队 +1
+							teamSizes = [];
+							var base = Std.int(game.participants / v), rem = game.participants % v;
+							for( i in 0...v ) teamSizes.push(base + (i < rem ? 1 : 0));
+						}
+					} else {
+						var i = teamCol - 1;
+						var v = teamSizes[i] + dir;
+						var total = 0;
+						for( k in 0...teamSizes.length ) if( k != i ) total += teamSizes[k];
+						if( v >= 1 && total + v <= game.participants ) teamSizes[i] = v;
+					}
+					se.playSe("Cursour");
+					refreshTeamWindow();
+				}
+				if( ok ) {
+					var sum = 0;
+					for( s in teamSizes ) sum += s;
+					if( sum != game.participants ) {
+						// L70291: 人数有余禁止确认
+						if( teamWarn != null ) teamWarn.remove();
+						teamWarn = KFont.drawText(this, 16, 224, "にんずうが　あまっています。");
+					} else {
+						se.playSe("Click");
+						// ≥2 玩家 → 相位 5 所属チーム, 否则回子菜单 (L41804-41813)
+						if( game.players >= 2 ) gotoPhase(5);
+						else { subSel = 1; gotoPhase(3); }
+					}
+				} else if( cancel ) { subSel = 1; gotoPhase(3); }
 
-		// 主菜单移动
-		if( hxd.Key.isPressed(hxd.Key.UP) || hxd.Key.isPressed(hxd.Key.W) ) {
-			sel = (sel + ITEMS.length - 1) % ITEMS.length;
-			updateDesc();
-		}
-		if( hxd.Key.isPressed(hxd.Key.DOWN) || hxd.Key.isPressed(hxd.Key.S) ) {
-			sel = (sel + 1) % ITEMS.length;
-			updateDesc();
-		}
-		if( hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.ENTER) ) {
-			switch( sel ) {
-				case 0, 1, 2:
-					openBranch1();
-				case 3: // かちぬきかくとう
-					game.mode = (hxd.Key.isDown(hxd.Key.L) || hxd.Key.isDown(hxd.Key.C)) ? 4 : 3;
-					game.p2Cpu = true;
-					game.gotoStoryCharSelect();
-				case 4: // コンフィグ
-					game.gotoConfig();
-			}
+			case 5: // 所属チーム (sub_48E9E7: 左右改所属, 上下换玩家; 确认检查各队人数 ≤ 容量)
+				if( left || right ) {
+					var dir2 = right ? 1 : teamCount - 1;
+					teamAssign[assignSel] = (teamAssign[assignSel] + dir2) % teamCount;
+					se.playSe("Cursour");
+					refreshAssignWindow();
+				}
+				if( up || down ) {
+					assignSel = (assignSel + (down ? 1 : game.players - 1)) % game.players;
+					se.playSe("Cursour");
+					refreshAssignWindow();
+				}
+				if( ok ) {
+					// sub_48EB7C: 各队实际人数 > 容量 → 不予确认
+					var counts = [for( t in 0...teamCount ) 0];
+					for( a in teamAssign ) counts[a]++;
+					var over = false;
+					for( t in 0...teamCount ) if( counts[t] > teamSizes[t] ) over = true;
+					if( over ) {
+						if( teamWarn != null ) teamWarn.remove();
+						teamWarn = KFont.drawText(this, 16, 224, "にんずうが　あまっています。");
+					} else {
+						se.playSe("Click");
+						subSel = 1;
+						gotoPhase(3);
+					}
+				} else if( cancel ) { subSel = 1; gotoPhase(3); }
+
+			case 6: // そのほかのせってい (sub_401135: 值即时写回 Config; 4 行可见需滚动)
+				if( up || down ) {
+					otherSel = (otherSel + (down ? 1 : OTHER_ITEMS.length - 1)) % OTHER_ITEMS.length;
+					if( otherSel < otherScroll ) otherScroll = otherSel;
+					else if( otherSel > otherScroll + 3 ) otherScroll = otherSel - 3;
+					se.playSe("Cursour");
+					refreshOtherWindow();
+					updateDesc();
+				}
+				if( left || right ) {
+					switch( otherSel ) {
+						case 0: Config.itemSpawn = !Config.itemSpawn;
+						case 1: Config.friendlyFire = !Config.friendlyFire;
+						case 2: Config.comboMove = !Config.comboMove;
+						case 3:
+							var v = Config.weaponCount + (right ? 1 : -1);
+							if( v >= 0 && v <= 8 ) Config.weaponCount = v;
+						case 4: Config.terrainDamage = !Config.terrainDamage;
+						default: Config.deathTerrain = !Config.deathTerrain;
+					}
+					se.playSe("Cursour");
+					refreshOtherWindow();
+				}
+				if( ok ) { se.playSe("Click"); subSel = 2; gotoPhase(3); }
+				else if( cancel ) { subSel = 2; gotoPhase(3); }
+
+			case 7: // ストーリー [はじめから/つづきから]
+				if( up || down ) {
+					sel = 0;
+					storySel = (storySel + (down ? 1 : SUB_STORY.length - 1)) % SUB_STORY.length;
+					if( storyCursor != null ) storyCursor.y = 76 + storySel * 16;
+					se.playSe("Cursour");
+				}
+				if( ok ) {
+					se.playSe("Click");
+					if( storySel == 0 ) gotoPhase(8);
+					else {
+						// つづきから → きろく读档 (状态 20, L41899-41901)
+						closeAll();
+						game.gotoSaveSelect();
+					}
+				} else if( cancel ) gotoPhase(0);
+
+			case 8: // １Ｐ/２Ｐ
+				if( up || down ) {
+					playerSel = (playerSel + (down ? 1 : SUB_PLAYERS.length - 1)) % SUB_PLAYERS.length;
+					if( playerCursor != null ) playerCursor.y = 76 + playerSel * 16;
+					se.playSe("Cursour");
+				}
+				if( ok ) {
+					se.playSe("Click");
+					// L41929-41933: +11968=人数 → 状态 4 ストーリーコンフィグ
+					game.storyPlayerCount = playerSel + 1;
+					game.mode = 1;
+					game.p2Cpu = playerSel == 0;
+					closeAll();
+					game.gotoStoryConfig();
+				} else if( cancel ) gotoPhase(7);
 		}
 	}
 }

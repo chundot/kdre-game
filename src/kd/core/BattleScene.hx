@@ -244,7 +244,9 @@ class BattleScene {
 			var sp = f.sprite;
 			var wantFlip = f.facing > 0; // 帧0原生朝左: 朝右时才镜像 (viewer 同源)
 			var frame = f.currentFrame();
-			if( frame != null && (sp.frameId != f.frameId || sp.flipped != wantFlip) ) {
+			var pats = f.currentPatterns();
+			if( frame != null && (sp.frameId != f.frameId || sp.flipped != wantFlip || sp.patterns != pats) ) {
+				sp.patterns = pats; // 切库必须连切片表一起换 (specTp/misuzuTp/ddTp)
 				sp.setFrame(frame, wantFlip);
 			}
 			sp.x = f.wx / 100.0;

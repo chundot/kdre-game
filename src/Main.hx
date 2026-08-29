@@ -14,6 +14,8 @@ class Main extends hxd.App {
 		#if js
 		js.Syntax.code("window.__cfg = {0}", kd.core.Config); // 调试句柄
 		js.Syntax.code("window.__kf = {0}", kd.ui.KFont);     // 调试句柄
+		js.Syntax.code("window.__sb = {0}", kd.res.SoundBank); // 调试句柄: 音频
+		js.Syntax.code("window.__snd = {0}", hxd.snd.Manager.get()); // 调试句柄: 混音器
 		#end
 		// 320x240 原生逻辑分辨率: canvas 像素缓冲区固定 320x240, 由 CSS/GPU 执行点对点整数倍缩放
 		s2d.scaleMode = Stretch(320, 240);

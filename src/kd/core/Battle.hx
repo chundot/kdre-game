@@ -23,6 +23,8 @@ class Battle {
 	public var onHurt:(Fighter)->Void = null;
 	public var onHit:(Fighter, Fighter)->Void = null;
 	public var onKo:(Fighter)->Void = null;
+	/** attacker/target 槽对最近结算过的攻击动作序号。 */
+	var lastHitSerial:Map<String, Int> = new Map();
 
 	/** Fighter.ko 通知入口: 生存模式入复活队列, 再广播 */
 	public function notifyKo(f:Fighter) {
@@ -145,6 +147,7 @@ class Battle {
 				if( dwy > 1200 ) continue;
 				var hb = tgt.hurtBox();
 				if( intersect(ab, hb) ) {
+					if( !claimHit(atk, tgt) ) continue;
 					applyHit(atk, tgt);
 				}
 			}
@@ -153,11 +156,27 @@ class Battle {
 
 	function applyHit(atk:Fighter, tgt:Fighter) {
 		kd.res.SoundBank.playSe("Hit0" + (1 + Std.int(Math.random() * 8)));
-		var dmg = atk.punch + Std.int(Math.random() * 6);
-		if( atk.actionId == 124 || atk.actionId == 134 || atk.actionId == 129 ) dmg = atk.kick + Std.int(Math.random() * 6);
+		var dmg = damageBase(atk) + Std.int(Math.random() * 6);
 		tgt.hurt(dmg, atk, hitType(atk));
 		atk.hitStop = Config.hitStop ? 4 : 0;
 		if( onHurt != null ) onHurt(tgt);
+	}
+
+	function claimHit(atk:Fighter, tgt:Fighter):Bool {
+		var key = fighters.indexOf(atk) + ":" + fighters.indexOf(tgt);
+		var seen = lastHitSerial.get(key);
+		if( seen != null && seen == atk.actionSerial ) return false;
+		lastHitSerial.set(key, atk.actionSerial);
+		return true;
+	}
+
+	static function damageBase(f:Fighter):Int {
+		return switch( f.actionId ) {
+			case 123, 125, 127, 129: f.kick;
+			case 124, 126, 128, 130: f.punch;
+			case 134: f.thw;
+			default: f.punch;
+		}
 	}
 
 	function hitType(atk:Fighter):Int {

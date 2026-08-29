@@ -100,23 +100,30 @@ class StageSelectState extends h2d.Object {
 
 	public function tick() {
 		if( !built || game.inTransition() ) return;
+		// 移动音 (原版 sub_47336A L56649 垂直 / L56656 水平均播 Cursour)
 		if( hxd.Key.isPressed(hxd.Key.LEFT) || hxd.Key.isPressed(hxd.Key.A) ) {
 			stageIdx = (stageIdx + 12) % 13;
+			kd.res.SoundBank.playSe("Cursour");
 			updateLabels();
 		}
 		if( hxd.Key.isPressed(hxd.Key.RIGHT) || hxd.Key.isPressed(hxd.Key.D) ) {
 			stageIdx = (stageIdx + 1) % 13;
+			kd.res.SoundBank.playSe("Cursour");
 			updateLabels();
 		}
 		if( hxd.Key.isPressed(hxd.Key.UP) || hxd.Key.isPressed(hxd.Key.W) ) {
 			stageIdx = (stageIdx + 13 - 5) % 13;
+			kd.res.SoundBank.playSe("Cursour");
 			updateLabels();
 		}
 		if( hxd.Key.isPressed(hxd.Key.DOWN) || hxd.Key.isPressed(hxd.Key.S) ) {
 			stageIdx = (stageIdx + 5) % 13;
+			kd.res.SoundBank.playSe("Cursour");
 			updateLabels();
 		}
 		if( hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.ENTER) ) {
+			// 确认音 (原版 L56666: 确认播 Click)
+			kd.res.SoundBank.playSe("Click");
 			game.stageId = stageIdx + 1;
 			game.gotoBattle();
 		}

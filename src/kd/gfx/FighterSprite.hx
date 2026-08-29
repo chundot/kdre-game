@@ -140,10 +140,10 @@ class FighterSprite extends h2d.Object {
 			// effFlipX = 部件翻转 XOR 整体翻转 (sub_478C4C L59617-59620)
 			var effFlipX = flipped ? !partFlipX : partFlipX;
 			var effFlipY = partFlipY;
-			// 原版 flip 语义 (sub_48FB00 L70461-70468): 锚点不动, 仍从 offsetX 起;
-			// flip 时 Blit 宽取负 → 逐列从 pw-1 列向左排 (即输出列 = pw-1-col), 不把整体挪到锚点左侧。
-			// 输出列: destCol = effFlipX ? pw-1-col : col; 所有块画在 [offsetX + destCol*8] 区间内。
-			var baseX = part.offsetX;
+			// flip 语义 (viewer characterRenderer.renderPart 同源): 整体翻转时部件包围盒绕锚点
+			// X=0 镜像 → baseX = -offsetX - pw*8, 落在 [-offsetX-pw*8, -offsetX); 盒内仍按
+			// effFlipX 反序排列 (destCol = pw-1-col)。
+			var baseX = flipped ? -part.offsetX - pw * 8 : part.offsetX;
 			var baseY = part.offsetY;
 			for( row in 0...ph ) {
 				for( col in 0...pw ) {
@@ -224,8 +224,8 @@ class FighterSprite extends h2d.Object {
 			var baseTileOffset = faceId * 16;
 			var rawHeadX = p0.offsetX + relOx + (frameHeadFlipX && pw == 1 ? 8 : 0);
 			var rawHeadY = p0.offsetY + relOy + (frameHeadFlipY && ph == 1 ? 8 : 0);
-			// flip 时头锚点不动 (sub_478C4C L59561-59566 同部件语义), 逐列反向即可
-			var headBaseX = rawHeadX;
+			// flip 时脸部包围盒同样绕锚点镜像 (viewer renderHeadOrFace 同源)
+			var headBaseX = flipped ? -rawHeadX - pw * 8 : rawHeadX;
 			var headBaseY = rawHeadY;
 			for( r in 0...ph ) {
 				for( c in 0...pw ) {
@@ -252,8 +252,8 @@ class FighterSprite extends h2d.Object {
 			var ph = 2;
 			var rawHeadX = p0.offsetX + relOx;
 			var rawHeadY = p0.offsetY + relOy;
-			// 受击头 flip 锚点同样不动 (L59559-59566: v31 = rawHeadX + 8*pw - headOffX - 8 由逐列反向覆盖)
-			var headBaseX = rawHeadX;
+			// 受击头 flip 时包围盒同样绕锚点镜像 (viewer 同源)
+			var headBaseX = flipped ? -rawHeadX - pw * 8 : rawHeadX;
 			var headBaseY = rawHeadY;
 			var headStyle = headId % 2;
 			var bmpRowY = (headStyle * 2) * 8;
@@ -265,7 +265,8 @@ class FighterSprite extends h2d.Object {
 					if( rawTile == 0 ) continue;
 					var tileColIdx = rawTile - 1;
 					var destCol = effHeadFlipX ? pw - 1 - c : c;
-					var t = headTile.sub(tileColIdx * 8, bmpRowY + r * 8, 8, 8);
+					// Head.bmp 单行布局: [tl tr bl br] 水平排列, 上/下半由列对区分 → 源 Y 恒为 bmpRowY
+					var t = headTile.sub(tileColIdx * 8, bmpRowY, 8, 8);
 					if( effHeadFlipX ) t.flipX();
 					if( effHeadFlipY ) t.flipY();
 					emit(t, headBaseX + destCol * 8, headBaseY + destRow * 8);

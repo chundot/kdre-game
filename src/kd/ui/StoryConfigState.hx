@@ -140,6 +140,8 @@ class StoryConfigState extends h2d.Object {
 			sel = (sel + ITEMS.length - 1) % ITEMS.length;
 			if( sel < scrollOffset ) scrollOffset = sel;
 			else if( sel >= scrollOffset + 7 ) scrollOffset = sel - 6;
+			// 光标音 (原版故事菜单态 L47648/L47748/L49492 同模式: 光标移动播 Cursour)
+			kd.res.SoundBank.playSe("Cursour");
 			refreshItems();
 			updateDesc();
 		}
@@ -147,6 +149,7 @@ class StoryConfigState extends h2d.Object {
 			sel = (sel + 1) % ITEMS.length;
 			if( sel >= scrollOffset + 7 ) scrollOffset = sel - 6;
 			else if( sel < scrollOffset ) scrollOffset = sel;
+			kd.res.SoundBank.playSe("Cursour");
 			refreshItems();
 			updateDesc();
 		}
@@ -171,6 +174,8 @@ class StoryConfigState extends h2d.Object {
 		}
 
 		if( hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.ENTER) ) {
+			// 确认音 (原版故事菜单态 L47666/L47754 同模式: 确认播 Click)
+			kd.res.SoundBank.playSe("Click");
 			if( sel < ITEMS.length - 1 ) {
 				sel++;
 				if( sel >= scrollOffset + 7 ) scrollOffset = sel - 6;
