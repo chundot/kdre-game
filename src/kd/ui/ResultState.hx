@@ -47,12 +47,12 @@ class ResultState extends h2d.Object {
 
 	public function tick() {
 		tickCount++;
-		if( hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.ENTER) ) {
+		if( kd.core.InputEdge.pressed(hxd.Key.J) || kd.core.InputEdge.pressed(hxd.Key.ENTER) ) {
 			game.winHistory.push(winTeam);
 			// 再来一局 (同一配置)
 			game.gotoBattle();
 		}
-		if( hxd.Key.isPressed(hxd.Key.K) || hxd.Key.isPressed(hxd.Key.ESCAPE) ) {
+		if( kd.core.InputEdge.pressed(hxd.Key.K) || kd.core.InputEdge.pressed(hxd.Key.ESCAPE) ) {
 			game.gotoMenu();
 		}
 	}

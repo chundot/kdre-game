@@ -176,7 +176,7 @@ class StoryCharSelectState extends h2d.Object {
 		if( !built || game.inTransition() ) return;
 
 		// 换角色音 (原版选人态 L39820/39845: 角色切换播 Cursour)
-		if( hxd.Key.isPressed(hxd.Key.LEFT) || hxd.Key.isPressed(hxd.Key.A) ) {
+		if( kd.core.InputEdge.pressed(hxd.Key.LEFT) || kd.core.InputEdge.pressed(hxd.Key.A) ) {
 			if( currentSelectingPlayer == 0 ) {
 				p1CharId = (p1CharId + Assets.chars.length - 1) % Assets.chars.length;
 			} else {
@@ -185,7 +185,7 @@ class StoryCharSelectState extends h2d.Object {
 			kd.res.SoundBank.playSe("Cursour");
 			refresh();
 		}
-		if( hxd.Key.isPressed(hxd.Key.RIGHT) || hxd.Key.isPressed(hxd.Key.D) ) {
+		if( kd.core.InputEdge.pressed(hxd.Key.RIGHT) || kd.core.InputEdge.pressed(hxd.Key.D) ) {
 			if( currentSelectingPlayer == 0 ) {
 				p1CharId = (p1CharId + 1) % Assets.chars.length;
 			} else {
@@ -196,7 +196,7 @@ class StoryCharSelectState extends h2d.Object {
 		}
 
 		// 确认键 J / ENTER
-		if( hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.ENTER) ) {
+		if( kd.core.InputEdge.pressed(hxd.Key.J) || kd.core.InputEdge.pressed(hxd.Key.ENTER) ) {
 			// 确认音 (原版 L39874: 锁定播 Click)
 			kd.res.SoundBank.playSe("Click");
 			if( currentSelectingPlayer == 0 && !game.p2Cpu ) {
@@ -213,7 +213,7 @@ class StoryCharSelectState extends h2d.Object {
 		}
 
 		// 返回键 K / ESC
-		if( hxd.Key.isPressed(hxd.Key.K) || hxd.Key.isPressed(hxd.Key.ESCAPE) ) {
+		if( kd.core.InputEdge.pressed(hxd.Key.K) || kd.core.InputEdge.pressed(hxd.Key.ESCAPE) ) {
 			if( currentSelectingPlayer == 1 ) {
 				currentSelectingPlayer = 0;
 				refresh();

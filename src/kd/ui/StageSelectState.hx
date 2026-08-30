@@ -101,33 +101,33 @@ class StageSelectState extends h2d.Object {
 	public function tick() {
 		if( !built || game.inTransition() ) return;
 		// 移动音 (原版 sub_47336A L56649 垂直 / L56656 水平均播 Cursour)
-		if( hxd.Key.isPressed(hxd.Key.LEFT) || hxd.Key.isPressed(hxd.Key.A) ) {
+		if( kd.core.InputEdge.pressed(hxd.Key.LEFT) || kd.core.InputEdge.pressed(hxd.Key.A) ) {
 			stageIdx = (stageIdx + 12) % 13;
 			kd.res.SoundBank.playSe("Cursour");
 			updateLabels();
 		}
-		if( hxd.Key.isPressed(hxd.Key.RIGHT) || hxd.Key.isPressed(hxd.Key.D) ) {
+		if( kd.core.InputEdge.pressed(hxd.Key.RIGHT) || kd.core.InputEdge.pressed(hxd.Key.D) ) {
 			stageIdx = (stageIdx + 1) % 13;
 			kd.res.SoundBank.playSe("Cursour");
 			updateLabels();
 		}
-		if( hxd.Key.isPressed(hxd.Key.UP) || hxd.Key.isPressed(hxd.Key.W) ) {
+		if( kd.core.InputEdge.pressed(hxd.Key.UP) || kd.core.InputEdge.pressed(hxd.Key.W) ) {
 			stageIdx = (stageIdx + 13 - 5) % 13;
 			kd.res.SoundBank.playSe("Cursour");
 			updateLabels();
 		}
-		if( hxd.Key.isPressed(hxd.Key.DOWN) || hxd.Key.isPressed(hxd.Key.S) ) {
+		if( kd.core.InputEdge.pressed(hxd.Key.DOWN) || kd.core.InputEdge.pressed(hxd.Key.S) ) {
 			stageIdx = (stageIdx + 5) % 13;
 			kd.res.SoundBank.playSe("Cursour");
 			updateLabels();
 		}
-		if( hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.ENTER) ) {
+		if( kd.core.InputEdge.pressed(hxd.Key.J) || kd.core.InputEdge.pressed(hxd.Key.ENTER) ) {
 			// 确认音 (原版 L56666: 确认播 Click)
 			kd.res.SoundBank.playSe("Click");
 			game.stageId = stageIdx + 1;
 			game.gotoBattle();
 		}
-		if( hxd.Key.isPressed(hxd.Key.K) || hxd.Key.isPressed(hxd.Key.ESCAPE) ) {
+		if( kd.core.InputEdge.pressed(hxd.Key.K) || kd.core.InputEdge.pressed(hxd.Key.ESCAPE) ) {
 			game.gotoCharSelect();
 		}
 	}

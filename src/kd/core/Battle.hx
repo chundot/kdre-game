@@ -180,13 +180,11 @@ class Battle {
 	}
 
 	function hitType(atk:Fighter):Int {
-		switch( atk.actionId ) {
-			case 129, 130, 134, 124:
-				return 1; // 重击击飞
-			case 123, 125, 127:
-				return 0; // 轻击
-			default:
-				return 0;
+		// 基础拳脚 (123/124) = 轻击硬直; 奔跑/跳跃/冲刺跳攻击 (125..130) 与武器 (134) = 击飞。
+		// 键位重映射后 A=124(拳)/B=123(踢), 旧的 "124=重击" 表会把普拳变击飞。
+		return switch( atk.actionId ) {
+			case 125, 126, 127, 128, 129, 130, 134: 1;
+			default: 0;
 		}
 	}
 

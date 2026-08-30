@@ -74,28 +74,28 @@ class SaveSelectState extends h2d.Object {
 		if( !built || game.inTransition() ) return;
 
 		// 光标音 (原版故事菜单态同模式: 光标移动播 Cursour)
-		if( hxd.Key.isPressed(hxd.Key.UP) || hxd.Key.isPressed(hxd.Key.W) ) {
+		if( kd.core.InputEdge.pressed(hxd.Key.UP) || kd.core.InputEdge.pressed(hxd.Key.W) ) {
 			var col = Std.int(sel / 3);
 			var row = (sel % 3 + 3 - 1) % 3;
 			sel = col * 3 + row;
 			kd.res.SoundBank.playSe("Cursour");
 			refreshCursor();
 		}
-		if( hxd.Key.isPressed(hxd.Key.DOWN) || hxd.Key.isPressed(hxd.Key.S) ) {
+		if( kd.core.InputEdge.pressed(hxd.Key.DOWN) || kd.core.InputEdge.pressed(hxd.Key.S) ) {
 			var col = Std.int(sel / 3);
 			var row = (sel % 3 + 1) % 3;
 			sel = col * 3 + row;
 			kd.res.SoundBank.playSe("Cursour");
 			refreshCursor();
 		}
-		if( hxd.Key.isPressed(hxd.Key.LEFT) || hxd.Key.isPressed(hxd.Key.A) ||
-			hxd.Key.isPressed(hxd.Key.RIGHT) || hxd.Key.isPressed(hxd.Key.D) ) {
+		if( kd.core.InputEdge.pressed(hxd.Key.LEFT) || kd.core.InputEdge.pressed(hxd.Key.A) ||
+			kd.core.InputEdge.pressed(hxd.Key.RIGHT) || kd.core.InputEdge.pressed(hxd.Key.D) ) {
 			sel = (sel + 3) % 6;
 			kd.res.SoundBank.playSe("Cursour");
 			refreshCursor();
 		}
 
-		if( hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.ENTER) ) {
+		if( kd.core.InputEdge.pressed(hxd.Key.J) || kd.core.InputEdge.pressed(hxd.Key.ENTER) ) {
 			// 确认音 (原版故事菜单态同模式: 确认播 Click)
 			kd.res.SoundBank.playSe("Click");
 			// 选定存档槽位后进入故事模式设置或选人
@@ -103,7 +103,7 @@ class SaveSelectState extends h2d.Object {
 			game.gotoStoryCharSelect();
 		}
 
-		if( hxd.Key.isPressed(hxd.Key.K) || hxd.Key.isPressed(hxd.Key.ESCAPE) ) {
+		if( kd.core.InputEdge.pressed(hxd.Key.K) || kd.core.InputEdge.pressed(hxd.Key.ESCAPE) ) {
 			game.gotoMenu();
 		}
 	}

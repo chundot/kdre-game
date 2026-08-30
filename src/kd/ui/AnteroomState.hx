@@ -207,10 +207,10 @@ class AnteroomState extends h2d.Object {
 
 		// 2x2 菜单导航 (sub_45E773 L48533-48549):
 		// 左右输入仅换列, 上下输入仅换行; 不可选项回跳
-		var left = hxd.Key.isPressed(hxd.Key.LEFT) || hxd.Key.isPressed(hxd.Key.A);
-		var right = hxd.Key.isPressed(hxd.Key.RIGHT) || hxd.Key.isPressed(hxd.Key.D);
-		var up = hxd.Key.isPressed(hxd.Key.UP) || hxd.Key.isPressed(hxd.Key.W);
-		var down = hxd.Key.isPressed(hxd.Key.DOWN) || hxd.Key.isPressed(hxd.Key.S);
+		var left = kd.core.InputEdge.pressed(hxd.Key.LEFT) || kd.core.InputEdge.pressed(hxd.Key.A);
+		var right = kd.core.InputEdge.pressed(hxd.Key.RIGHT) || kd.core.InputEdge.pressed(hxd.Key.D);
+		var up = kd.core.InputEdge.pressed(hxd.Key.UP) || kd.core.InputEdge.pressed(hxd.Key.W);
+		var down = kd.core.InputEdge.pressed(hxd.Key.DOWN) || kd.core.InputEdge.pressed(hxd.Key.S);
 		var hdir = (right ? 1 : 0) - (left ? 1 : 0);
 		var vdir = (down ? 1 : 0) - (up ? 1 : 0);
 		if( hdir != 0 ) {
@@ -225,7 +225,7 @@ class AnteroomState extends h2d.Object {
 		if( sel == 2 && rankAvail == 0 ) sel = 0;
 		if( sel == 0 && statusAvail == 0 ) sel = 1;
 
-		if( hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.ENTER) ) {
+		if( kd.core.InputEdge.pressed(hxd.Key.J) || kd.core.InputEdge.pressed(hxd.Key.ENTER) ) {
 			// 确认音 (sub_45E773 L48553: sub_476DC7(0,0) 即播 Click, 先于菜单分派)
 			kd.res.SoundBank.playSe("Click");
 			// 确认分派 (sub_45E773 L48569-587): 0 次战 / 1 ステータス / 2 ランキング / 3 きろく
@@ -236,7 +236,7 @@ class AnteroomState extends h2d.Object {
 				default: game.gotoTitle();          // きろく (复刻: 转标题)
 			}
 		}
-		if( hxd.Key.isPressed(hxd.Key.K) || hxd.Key.isPressed(hxd.Key.ESCAPE) ) {
+		if( kd.core.InputEdge.pressed(hxd.Key.K) || kd.core.InputEdge.pressed(hxd.Key.ESCAPE) ) {
 			game.gotoTitle();
 		}
 	}

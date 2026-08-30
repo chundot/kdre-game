@@ -91,7 +91,7 @@ class TestScene {
 		if( hxd.Key.isDown(hxd.Key.DOWN) ) {
 			if( tickCount % 4 == 0 ) showFrame(frameSelect - 1);
 		}
-		if( hxd.Key.isPressed(hxd.Key.LEFT) ) fighter.flipped = !fighter.flipped;
+		if( kd.core.InputEdge.pressed(hxd.Key.LEFT) ) fighter.flipped = !fighter.flipped;
 		fighter.x = 320;
 		fighter.y = 300;
 	}

@@ -162,22 +162,23 @@ class StageView {
 			var pat = objPatterns[activePat];
 			var sp = objSprites[i];
 			sp.tile = objTile.sub(pat.srcX, pat.srcY, pat.width, pat.height);
-			sp.x = inst.x - scrollX;
+			sp.x = Math.floor(inst.x - scrollX);
 			sp.y = inst.y + inst.z;
 			sp.visible = true;
 			used++;
 		}
 		for( i in used...total ) objSprites[i].visible = false;
-		objRoot.x = -scrollX;
+		objRoot.x = -Math.floor(scrollX);
 	}
 
-	/** 背景滚动 */
+	/** 背景滚动 (Pixel Perfect: 应用时取整, 相机内部仍平滑插值) */
 	public function updateScroll() {
+		var sx = Math.floor(scrollX);
 		if( bgBitmap != null ) {
-			bgBitmap.x = -scrollX;
+			bgBitmap.x = -sx;
 		}
-		if( objRoot != null ) objRoot.x = -scrollX;
-		if( charRoot != null ) charRoot.x = -scrollX;
+		if( objRoot != null ) objRoot.x = -sx;
+		if( charRoot != null ) charRoot.x = -sx;
 	}
 
 	public function charGfx(f:kd.fighter.Fighter):FighterSprite {

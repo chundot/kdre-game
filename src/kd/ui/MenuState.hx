@@ -370,21 +370,26 @@ class MenuState extends h2d.Object {
 
 	function gotoPhase(p:Int) {
 		phase = p;
-		clearPhaseWindows();
-		switch( p ) {
-			case 1: openNumWindow();
-			case 2: openDiffWindow();
-			case 3: openSubWindow();
-			case 4:
-				// 进入时默认 2 队均分 (原版 byte_4B9990 + 均分 L65251-65270)
-				teamCount = 2;
-				teamSizes = [Std.int(game.participants / 2), game.participants - Std.int(game.participants / 2)];
-				teamCol = 0;
-				openTeamWindow();
-			case 5: openAssignWindow();
-			case 6: openOtherWindow();
-			case 7: openStoryWindow();
-			case 8: openPlayerWindow();
+		if( p == 8 && storyRoot != null ) {
+			// 原版: はじめから确认后 [１Ｐ/２Ｐ] 窗叠加在 [はじめから] 窗上, 三窗同屏
+			openPlayerWindow();
+		} else {
+			clearPhaseWindows();
+			switch( p ) {
+				case 1: openNumWindow();
+				case 2: openDiffWindow();
+				case 3: openSubWindow();
+				case 4:
+					// 进入时默认 2 队均分 (原版 byte_4B9990 + 均分 L65251-65270)
+					teamCount = 2;
+					teamSizes = [Std.int(game.participants / 2), game.participants - Std.int(game.participants / 2)];
+					teamCol = 0;
+					openTeamWindow();
+				case 5: openAssignWindow();
+				case 6: openOtherWindow();
+				case 7: openStoryWindow();
+				case 8: openPlayerWindow();
+			}
 		}
 		cursorIcon.visible = p == 0;
 		updateDesc();
@@ -403,12 +408,12 @@ class MenuState extends h2d.Object {
 		tickCount++;
 		if( KFont.sheet == null || itemRoot == null || game.inTransition() ) return;
 
-		var up = hxd.Key.isPressed(hxd.Key.UP) || hxd.Key.isPressed(hxd.Key.W);
-		var down = hxd.Key.isPressed(hxd.Key.DOWN) || hxd.Key.isPressed(hxd.Key.S);
-		var left = hxd.Key.isPressed(hxd.Key.LEFT) || hxd.Key.isPressed(hxd.Key.A);
-		var right = hxd.Key.isPressed(hxd.Key.RIGHT) || hxd.Key.isPressed(hxd.Key.D);
-		var ok = hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.ENTER);
-		var cancel = hxd.Key.isPressed(hxd.Key.K) || hxd.Key.isPressed(hxd.Key.ESCAPE);
+		var up = kd.core.InputEdge.pressed(hxd.Key.UP) || kd.core.InputEdge.pressed(hxd.Key.W);
+		var down = kd.core.InputEdge.pressed(hxd.Key.DOWN) || kd.core.InputEdge.pressed(hxd.Key.S);
+		var left = kd.core.InputEdge.pressed(hxd.Key.LEFT) || kd.core.InputEdge.pressed(hxd.Key.A);
+		var right = kd.core.InputEdge.pressed(hxd.Key.RIGHT) || kd.core.InputEdge.pressed(hxd.Key.D);
+		var ok = kd.core.InputEdge.pressed(hxd.Key.J) || kd.core.InputEdge.pressed(hxd.Key.ENTER);
+		var cancel = kd.core.InputEdge.pressed(hxd.Key.K) || kd.core.InputEdge.pressed(hxd.Key.ESCAPE);
 		var se = kd.res.SoundBank;
 
 		switch( phase ) {

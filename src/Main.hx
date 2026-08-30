@@ -86,18 +86,27 @@ class Main extends hxd.App {
 
 	override function update(dt:Float) {
 		super.update(dt);
-		// ゲームスピード 设置: 按百分比节流逻辑帧 (100%=每帧推进)
+		kd.core.InputEdge.init(); // 渲染帧层捕获按键沿 (逻辑 tick 与渲染帧解耦后必须缓冲)
+		// 逻辑固定 60Hz 定步: 用真实时间戳累积 (hxd.Timer.dt 是 0.95 平滑 EMA, 不反映真实间隔),
+		// 与显示刷新率无关 (144Hz 屏不再整体加速)。
+		// ゲームスピード 百分比 = 逻辑帧执行率 (100% = 60 逻辑帧/秒)
+		var now = haxe.Timer.stamp();
+		var realDt = lastStamp <= 0 ? 1 / 60 : now - lastStamp;
+		lastStamp = now;
 		var pct = kd.core.Config.speedPercent();
-		speedAcc += pct;
-		if( speedAcc >= 100 ) {
-			speedAcc -= 100;
+		speedAcc += realDt * 60 * (pct / 100);
+		if( speedAcc > 2 ) speedAcc = 2; // 卡顿后不追帧, 避免一帧内多次 tick 重放输入
+		if( speedAcc >= 1 ) {
+			speedAcc -= 1;
 			if( game != null ) game.tick(dt);
+			kd.core.InputEdge.endTick();
 		}
 		updateFps(dt);
 	}
 
 	// ---- FPS 表示 (コンフィグ ＦＰＳのひょうじ) ----
 	var speedAcc:Float = 0;
+	var lastStamp:Float = 0;
 	var fpsAcc:Float = 0;
 	var fpsFrames:Int = 0;
 	var fpsObj:h2d.Object = null;

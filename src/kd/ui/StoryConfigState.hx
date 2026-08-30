@@ -136,7 +136,7 @@ class StoryConfigState extends h2d.Object {
 		tickCount++;
 		if( !built || game.inTransition() ) return;
 
-		if( hxd.Key.isPressed(hxd.Key.UP) || hxd.Key.isPressed(hxd.Key.W) ) {
+		if( kd.core.InputEdge.pressed(hxd.Key.UP) || kd.core.InputEdge.pressed(hxd.Key.W) ) {
 			sel = (sel + ITEMS.length - 1) % ITEMS.length;
 			if( sel < scrollOffset ) scrollOffset = sel;
 			else if( sel >= scrollOffset + 7 ) scrollOffset = sel - 6;
@@ -145,7 +145,7 @@ class StoryConfigState extends h2d.Object {
 			refreshItems();
 			updateDesc();
 		}
-		if( hxd.Key.isPressed(hxd.Key.DOWN) || hxd.Key.isPressed(hxd.Key.S) ) {
+		if( kd.core.InputEdge.pressed(hxd.Key.DOWN) || kd.core.InputEdge.pressed(hxd.Key.S) ) {
 			sel = (sel + 1) % ITEMS.length;
 			if( sel >= scrollOffset + 7 ) scrollOffset = sel - 6;
 			else if( sel < scrollOffset ) scrollOffset = sel;
@@ -155,8 +155,8 @@ class StoryConfigState extends h2d.Object {
 		}
 
 		var change = 0;
-		if( hxd.Key.isPressed(hxd.Key.LEFT) || hxd.Key.isPressed(hxd.Key.A) ) change = -1;
-		if( hxd.Key.isPressed(hxd.Key.RIGHT) || hxd.Key.isPressed(hxd.Key.D) ) change = 1;
+		if( kd.core.InputEdge.pressed(hxd.Key.LEFT) || kd.core.InputEdge.pressed(hxd.Key.A) ) change = -1;
+		if( kd.core.InputEdge.pressed(hxd.Key.RIGHT) || kd.core.InputEdge.pressed(hxd.Key.D) ) change = 1;
 
 		if( change != 0 ) {
 			switch( sel ) {
@@ -173,7 +173,7 @@ class StoryConfigState extends h2d.Object {
 			refreshItems();
 		}
 
-		if( hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.ENTER) ) {
+		if( kd.core.InputEdge.pressed(hxd.Key.J) || kd.core.InputEdge.pressed(hxd.Key.ENTER) ) {
 			// 确认音 (原版故事菜单态 L47666/L47754 同模式: 确认播 Click)
 			kd.res.SoundBank.playSe("Click");
 			if( sel < ITEMS.length - 1 ) {
@@ -186,7 +186,7 @@ class StoryConfigState extends h2d.Object {
 			}
 		}
 
-		if( hxd.Key.isPressed(hxd.Key.K) || hxd.Key.isPressed(hxd.Key.ESCAPE) ) {
+		if( kd.core.InputEdge.pressed(hxd.Key.K) || kd.core.InputEdge.pressed(hxd.Key.ESCAPE) ) {
 			game.gotoMenu();
 		}
 	}

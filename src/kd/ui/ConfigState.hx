@@ -382,7 +382,7 @@ class ConfigState extends h2d.Object {
 			upArrow.visible = (scrollOffset > 0) && blink;
 			downArrow.visible = (scrollOffset < (ITEMS.length - 7)) && blink;
 
-			if( hxd.Key.isPressed(hxd.Key.UP) || hxd.Key.isPressed(hxd.Key.W) ) {
+			if( kd.core.InputEdge.pressed(hxd.Key.UP) || kd.core.InputEdge.pressed(hxd.Key.W) ) {
 				sel = (sel + ITEMS.length - 1) % ITEMS.length;
 				if( sel < scrollOffset ) scrollOffset = sel;
 				else if( sel >= scrollOffset + 7 ) scrollOffset = sel - 6;
@@ -391,7 +391,7 @@ class ConfigState extends h2d.Object {
 				refreshMainItems();
 				updateDesc();
 			}
-			if( hxd.Key.isPressed(hxd.Key.DOWN) || hxd.Key.isPressed(hxd.Key.S) ) {
+			if( kd.core.InputEdge.pressed(hxd.Key.DOWN) || kd.core.InputEdge.pressed(hxd.Key.S) ) {
 				sel = (sel + 1) % ITEMS.length;
 				if( sel >= scrollOffset + 7 ) scrollOffset = sel - 6;
 				else if( sel < scrollOffset ) scrollOffset = sel;
@@ -401,8 +401,8 @@ class ConfigState extends h2d.Object {
 			}
 
 			var change = 0;
-			if( hxd.Key.isPressed(hxd.Key.LEFT) || hxd.Key.isPressed(hxd.Key.A) ) change = -1;
-			if( hxd.Key.isPressed(hxd.Key.RIGHT) || hxd.Key.isPressed(hxd.Key.D) ) change = 1;
+			if( kd.core.InputEdge.pressed(hxd.Key.LEFT) || kd.core.InputEdge.pressed(hxd.Key.A) ) change = -1;
+			if( kd.core.InputEdge.pressed(hxd.Key.RIGHT) || kd.core.InputEdge.pressed(hxd.Key.D) ) change = 1;
 			if( change != 0 ) {
 				switch( sel ) {
 					case 0: fpsDisplay = !fpsDisplay;
@@ -418,7 +418,7 @@ class ConfigState extends h2d.Object {
 				refreshMainItems();
 			}
 
-			if( hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.ENTER) ) {
+			if( kd.core.InputEdge.pressed(hxd.Key.J) || kd.core.InputEdge.pressed(hxd.Key.ENTER) ) {
 				switch( sel ) {
 					case 0: fpsDisplay = !fpsDisplay; refreshMainItems();
 					case 1: speedIndex = (speedIndex + 1) % SPEEDS.length; refreshMainItems();
@@ -446,7 +446,7 @@ class ConfigState extends h2d.Object {
 				}
 			}
 
-			if( hxd.Key.isPressed(hxd.Key.K) || hxd.Key.isPressed(hxd.Key.ESCAPE) ) {
+			if( kd.core.InputEdge.pressed(hxd.Key.K) || kd.core.InputEdge.pressed(hxd.Key.ESCAPE) ) {
 				game.gotoMenu();
 			}
 		} else if( mode == 1 ) {
@@ -454,37 +454,37 @@ class ConfigState extends h2d.Object {
 			weaponUpArrow.visible = (weaponScrollRow > 0) && blink;
 			weaponDownArrow.visible = (weaponScrollRow < 3) && blink;
 
-			if( hxd.Key.isPressed(hxd.Key.UP) || hxd.Key.isPressed(hxd.Key.W) ) {
+			if( kd.core.InputEdge.pressed(hxd.Key.UP) || kd.core.InputEdge.pressed(hxd.Key.W) ) {
 				if( weaponSel >= 2 ) weaponSel -= 2;
 				if( Std.int(weaponSel / 2) < weaponScrollRow ) weaponScrollRow = Std.int(weaponSel / 2);
 				refreshWeaponMenu();
 			}
-			if( hxd.Key.isPressed(hxd.Key.DOWN) || hxd.Key.isPressed(hxd.Key.S) ) {
+			if( kd.core.InputEdge.pressed(hxd.Key.DOWN) || kd.core.InputEdge.pressed(hxd.Key.S) ) {
 				if( weaponSel + 2 < 14 ) weaponSel += 2;
 				if( Std.int(weaponSel / 2) >= weaponScrollRow + 4 ) weaponScrollRow = Std.int(weaponSel / 2) - 3;
 				refreshWeaponMenu();
 			}
-			if( hxd.Key.isPressed(hxd.Key.LEFT) || hxd.Key.isPressed(hxd.Key.A) ) {
+			if( kd.core.InputEdge.pressed(hxd.Key.LEFT) || kd.core.InputEdge.pressed(hxd.Key.A) ) {
 				if( weaponSel % 2 == 1 ) weaponSel -= 1;
 				refreshWeaponMenu();
 			}
-			if( hxd.Key.isPressed(hxd.Key.RIGHT) || hxd.Key.isPressed(hxd.Key.D) ) {
+			if( kd.core.InputEdge.pressed(hxd.Key.RIGHT) || kd.core.InputEdge.pressed(hxd.Key.D) ) {
 				if( weaponSel % 2 == 0 && weaponSel + 1 < 14 ) weaponSel += 1;
 				refreshWeaponMenu();
 			}
 
 			// J / L 增减当前选中武器的点数
-			if( hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.L) ) {
+			if( kd.core.InputEdge.pressed(hxd.Key.J) || kd.core.InputEdge.pressed(hxd.Key.L) ) {
 				weaponPoints[weaponSel] = (weaponPoints[weaponSel] + 1) % 141;
 				refreshWeaponMenu();
 			}
 			// Select / Shift 清零所有武器点数
-			if( hxd.Key.isPressed(hxd.Key.SHIFT) ) {
+			if( kd.core.InputEdge.pressed(hxd.Key.SHIFT) ) {
 				for( i in 0...14 ) weaponPoints[i] = 0;
 				refreshWeaponMenu();
 			}
 
-			if( hxd.Key.isPressed(hxd.Key.K) || hxd.Key.isPressed(hxd.Key.ESCAPE) ) {
+			if( kd.core.InputEdge.pressed(hxd.Key.K) || kd.core.InputEdge.pressed(hxd.Key.ESCAPE) ) {
 				mode = 0;
 				weaponRoot.visible = false;
 				mainRoot.visible = true;
@@ -493,21 +493,21 @@ class ConfigState extends h2d.Object {
 			}
 		} else if( mode == 2 ) {
 			// 键位设置
-			if( hxd.Key.isPressed(hxd.Key.LEFT) || hxd.Key.isPressed(hxd.Key.A) ) {
+			if( kd.core.InputEdge.pressed(hxd.Key.LEFT) || kd.core.InputEdge.pressed(hxd.Key.A) ) {
 				keyPlayerSel = (keyPlayerSel + 4 - 1) % 4;
 				// 玩家列表切换音 (sub_44ED4D L42535: 列表滚动播 Cursour)
 				kd.res.SoundBank.playSe("Cursour");
 				refreshKeyMenu();
 			}
-			if( hxd.Key.isPressed(hxd.Key.RIGHT) || hxd.Key.isPressed(hxd.Key.D) ) {
+			if( kd.core.InputEdge.pressed(hxd.Key.RIGHT) || kd.core.InputEdge.pressed(hxd.Key.D) ) {
 				keyPlayerSel = (keyPlayerSel + 1) % 4;
 				kd.res.SoundBank.playSe("Cursour");
 				refreshKeyMenu();
 			}
 
-			if( hxd.Key.isPressed(hxd.Key.K) || hxd.Key.isPressed(hxd.Key.ESCAPE)
-				|| hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.ENTER) ) {
-				if( hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.ENTER) )
+			if( kd.core.InputEdge.pressed(hxd.Key.K) || kd.core.InputEdge.pressed(hxd.Key.ESCAPE)
+				|| kd.core.InputEdge.pressed(hxd.Key.J) || kd.core.InputEdge.pressed(hxd.Key.ENTER) ) {
+				if( kd.core.InputEdge.pressed(hxd.Key.J) || kd.core.InputEdge.pressed(hxd.Key.ENTER) )
 					kd.res.SoundBank.playSe("Click");
 				mode = 0;
 				keyRoot.visible = false;

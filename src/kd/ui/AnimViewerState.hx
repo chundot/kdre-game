@@ -135,43 +135,43 @@ class AnimViewerState extends h2d.Object {
 		var dirtyInfo = false;
 
 		// ←/→ 或 A/D: 切人物
-		if( hxd.Key.isPressed(hxd.Key.LEFT) || hxd.Key.isPressed(hxd.Key.A) ) {
+		if( kd.core.InputEdge.pressed(hxd.Key.LEFT) || kd.core.InputEdge.pressed(hxd.Key.A) ) {
 			charId = (charId + Assets.chars.length - 1) % Assets.chars.length;
 			applyGfx(); dirtyInfo = true;
 		}
-		if( hxd.Key.isPressed(hxd.Key.RIGHT) || hxd.Key.isPressed(hxd.Key.D) ) {
+		if( kd.core.InputEdge.pressed(hxd.Key.RIGHT) || kd.core.InputEdge.pressed(hxd.Key.D) ) {
 			charId = (charId + 1) % Assets.chars.length;
 			applyGfx(); dirtyInfo = true;
 		}
 		// ↑/↓ 或 W/S: 切状态码
-		if( hxd.Key.isPressed(hxd.Key.UP) || hxd.Key.isPressed(hxd.Key.W) ) {
+		if( kd.core.InputEdge.pressed(hxd.Key.UP) || kd.core.InputEdge.pressed(hxd.Key.W) ) {
 			seqIdx--; tickInSeq = 0; dirtyInfo = true;
 		}
-		if( hxd.Key.isPressed(hxd.Key.DOWN) || hxd.Key.isPressed(hxd.Key.S) ) {
+		if( kd.core.InputEdge.pressed(hxd.Key.DOWN) || kd.core.InputEdge.pressed(hxd.Key.S) ) {
 			seqIdx++; tickInSeq = 0; dirtyInfo = true;
 		}
 		// J/Enter: 播放暂停; K: 单帧步进
-		if( hxd.Key.isPressed(hxd.Key.J) || hxd.Key.isPressed(hxd.Key.ENTER) ) {
+		if( kd.core.InputEdge.pressed(hxd.Key.J) || kd.core.InputEdge.pressed(hxd.Key.ENTER) ) {
 			playing = !playing; dirtyInfo = true;
 		}
-		if( hxd.Key.isPressed(hxd.Key.K) ) {
+		if( kd.core.InputEdge.pressed(hxd.Key.K) ) {
 			tickInSeq++; dirtyInfo = true;
 		}
 		// 1..5 强制流派图库, 0 自动; </> 切调色板
 		for( n in 0...6 ) {
-			if( hxd.Key.isPressed(hxd.Key.NUMBER_0 + n) ) {
+			if( kd.core.InputEdge.pressed(hxd.Key.NUMBER_0 + n) ) {
 				specOverride = n == 0 ? -1 : n - 1;
 				applyGfx(); dirtyInfo = true;
 			}
 		}
-		if( hxd.Key.isPressed(hxd.Key.QWERTY_PERIOD) ) {
+		if( kd.core.InputEdge.pressed(hxd.Key.QWERTY_PERIOD) ) {
 			palId = (palId + 13 - 1) % 13; applyGfx(); dirtyInfo = true;
 		}
-		if( hxd.Key.isPressed(hxd.Key.QWERTY_SLASH) ) {
+		if( kd.core.InputEdge.pressed(hxd.Key.QWERTY_SLASH) ) {
 			palId = (palId + 1) % 13; applyGfx(); dirtyInfo = true;
 		}
 		// Q: 回菜单
-		if( hxd.Key.isPressed(hxd.Key.Q) || hxd.Key.isPressed(hxd.Key.ESCAPE) ) {
+		if( kd.core.InputEdge.pressed(hxd.Key.Q) || kd.core.InputEdge.pressed(hxd.Key.ESCAPE) ) {
 			game.gotoMenu();
 			return;
 		}

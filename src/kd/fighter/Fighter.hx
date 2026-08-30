@@ -178,26 +178,30 @@ class Fighter {
 				if( airborne ) {
 					airControl();
 				} else {
-					// 维持奔跑: 持续按住同向方向键保持冲刺 (sub_402C05)
+					// 原版 11421-11437: 维持分支不要求按住方向 —— 松开方向继续奔跑,
+					// 只有 反向输入/攻击/跳跃/撞墙 能结束奔跑
 					var d = runV();
 					if( input != null ) {
-						var holdDir = (facing > 0 && input.right) || (facing < 0 && input.left);
-						if( holdDir ) {
+						var back = (facing > 0 && input.left) || (facing < 0 && input.right);
+						if( back ) {
+							// 按反向 → 急停 AID11 (原版 11415-11420): 不清任何速度字段, 保留滑行
+							setState(Aids.LAND);
+						} else {
 							var dy = (input.down ? 1 : 0) - (input.up ? 1 : 0);
 							velX = d * facing;
 							velY = Std.int(d * dy / 3);
-						} else {
-							// 松开方向或反向: 退出奔跑
-							setState(Aids.IDLE);
-						}
-						// 冲刺中的起跳与攻击分支
-						var both = (input.pressedA && input.bDown) || (input.pressedB && input.aDown);
-						if( both ) {
-							tryJump(facing, 0);
-						} else if( input.pressedA ) {
-							attack(126); // 奔跑拳
-						} else if( input.pressedB ) {
-							attack(125); // 奔跑踢
+							// 原版 +352 = +340/-30 每 tick 重写 (随速度方向取反, 只作为急停继承字段)
+							decX = -Std.int(velX / 30);
+							decY = velY > 0 ? -Std.int(velY / 30) : (velY < 0 ? Std.int(-velY / 30) : 0);
+							// 冲刺中的起跳与攻击分支
+							var both = (input.pressedA && input.bDown) || (input.pressedB && input.aDown);
+							if( both ) {
+								tryJump(facing, 0);
+							} else if( input.pressedA ) {
+								attack(126); // 奔跑拳
+							} else if( input.pressedB ) {
+								attack(125); // 奔跑踢
+							}
 						}
 					} else {
 						velX = d * facing;
@@ -211,13 +215,8 @@ class Fighter {
 				momentumJumpDecay();
 				airControlLite();
 				if( animTick == 24 ) setState(Aids.RUN);
-			case Aids.LAND:
-				bufX = Std.int(bufX * 0.8);
-				if( input != null && animTick >= 6 && (input.left || input.right || input.up || input.down) ) {
-					handleGroundInput(true);
-				} else if( animTick >= 30 ) { // 11 奔跑急停: tick>=30 → SA=3/4
-					setState(Aids.IDLE);
-				}
+			case Aids.LAND: // 11 奔跑急停: 滑行衰减由 physics 的 decX 完成, tick>=30 → SA=3/4 (原版 13509-13516)
+				if( animTick >= 30 ) setState(Aids.IDLE);
 			case Aids.GUARD:
 				var holdGuard = input != null && (input.cDown
 					|| ((input.aDown || input.bDown) && kd.core.Config.attackButtonGuard));
@@ -289,10 +288,8 @@ class Fighter {
 			velX = w * dx;
 			velY = Std.int(7 * w * dy / 10);
 		} else {
-			if( actionId == Aids.WALK || actionId == Aids.RUN ) setState(Aids.IDLE);
-			else if( actionId != Aids.GUARD ) setState(Aids.IDLE);
-			velX = 0;
-			velY = 0;
+			// 原版 10930-10934: 松开方向提交待机, 不清残余速度 —— 由地面摩擦自然滑停
+			if( actionId != Aids.IDLE ) setState(Aids.IDLE);
 		}
 
 		// 防御/攻击/抓投
@@ -317,7 +314,7 @@ class Fighter {
 		facing = dx;
 		var d = runV();
 		velX = d * dx;
-		decX = Std.int(-d / 30); // 原版维持衰减 -vx/30
+		decX = -Std.int(velX / 30); // 原版 +352 = +340/-30 (随方向取反; 急停继承)
 		kd.res.SoundBank.playSe("Dash");
 	}
 
@@ -402,12 +399,26 @@ class Fighter {
 	public function physics(st:kd.stage.StageMap, fell:Fighter->Void) {
 		if( heldBy != null ) return; // 抓投锁定: 位置由 syncHeld 强制 (16823)
 
-		// --- 简易速度合成 ---
-		if( decX != 0 ) {
-			if( (bufX < 0 && decX > 0) || (bufX > 0 && decX < 0) ) { bufX = 0; decX = 0; }
-			else bufX += decX;
+		// --- 速度合成: 减速场作用于持久速度, 越零即硬停 (原版 17879-17889: sign(ax+buf)==sign(ax) → 清零) ---
+		// 仅在无每 tick 速度写入的状态消费 (RUN/WALK 每 tick 重写 velX, decX 只作为急停继承字段;
+		// 否则向左跑 velX 与 decX 同号会被误判越零 → 原地跑步)
+		if( actionId != Aids.RUN && actionId != Aids.WALK ) {
+			if( decX != 0 ) {
+				var nv = velX + decX;
+				if( nv == 0 || (nv < 0) == (decX < 0) ) { velX = 0; decX = 0; }
+				else velX = nv;
+			}
+			if( decY != 0 ) {
+				var nv = velY + decY;
+				if( nv == 0 || (nv < 0) == (decY < 0) ) { velY = 0; decY = 0; }
+				else velY = nv;
+			}
 		}
-		if( decY != 0 ) bufY += decY;
+		// --- 地面摩擦 (原版 LABEL_565 17865-17871): 无本帧加速度时持久速度按格字节衰减 (普通 ×50/100) ---
+		if( st != null && !airborne && decX == 0 && actionId != Aids.WALK && actionId != Aids.RUN ) {
+			if( velX != 0 ) velX = Std.int(velX * 50 / 100);
+			if( velY != 0 ) velY = Std.int(velY * 50 / 100);
+		}
 
 		// 传送带推力: 站立时叠加到缓冲 (物件驱动语义)
 		if( st != null && !airborne ) {
@@ -550,15 +561,17 @@ class Fighter {
 			// 无地形 fallback (AutoTest): 平面 z=0
 			if( airborne ) {
 				var prevWz = wz;
-				velZ += gravity;
-				wz += velZ;
-				if( velZ >= 0 && -prevWz >= 0 && -wz < 0 ) {
+				var usedVz = velZ;
+				wz += usedVz;
+				if( usedVz >= 0 && -prevWz >= 0 && -wz < 0 ) {
 					wz = 0;
 					velZ = 0;
 					gravity = 0;
 					airborne = false;
 					onLanded(null);
+					return;
 				}
+				velZ = usedVz + gravity;
 			} else {
 				wz = 0;
 			}
@@ -583,10 +596,10 @@ class Fighter {
 			return;
 		}
 
-		// 空中: 积分；落地必须是从地面上方向下穿面，不能从平台下方上升吸附。
+		// 空中: 积分 (原版顺序: 先按当前 vz 位移, tick 末 +348 += +360 @17980; 无下落末速上限)
 		var prevWz = wz;
-		velZ += gravity;
-		wz += velZ;
+		var usedVz = velZ;
+		wz += usedVz;
 
 		xPx = Std.int(wx / 100);
 		yPx = Std.int(wy / 100);
@@ -599,10 +612,11 @@ class Fighter {
 				if( battle != null ) battle.notifyKo(this);
 				if( fell != null ) fell(this);
 			}
+			velZ = usedVz + gravity;
 			return;
 		}
 		var groundZ = g2 * 100;
-		var crossedDown = velZ >= 0 && -prevWz >= groundZ && -wz < groundZ;
+		var crossedDown = usedVz >= 0 && -prevWz >= groundZ && -wz < groundZ;
 		if( g2 != kd.stage.StageMap.WALL && crossedDown ) {
 			// 已越过地面: 着地吸附三连 (Z=-g, VZ=0, G=0)
 			wz = -g2 * 100;
@@ -611,7 +625,9 @@ class Fighter {
 			airborne = false;
 			groundRefPx = g2;
 			onLanded(st);
+			return;
 		}
+		velZ = usedVz + gravity;
 	}
 
 	/** 落地状态分派 (17398 区段大 switch 的初步子集) */
@@ -627,7 +643,8 @@ class Fighter {
 				var rolls = [Aids.ROLL1, Aids.ROLL2, Aids.ROLL6];
 				setState(rolls[Std.int(Math.min(2, vAbs / 150))]);
 			default:
-				setState(Aids.LAND);
+				// 原版默认落地 (17811-17828): SA=13 (帧=站立 F6, tick>6 → 待机), 水平速度保留由摩擦吸收
+				setState(Aids.HIT2);
 		}
 	}
 

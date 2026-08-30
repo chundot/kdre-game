@@ -239,7 +239,13 @@ class BattleScene {
 		stage.updateScroll();
 
 		// 渲染同步: 投影公式 sub_48977D (ScreenX=X-scroll, ScreenY=base+Y+Z)
-		for( f in battle.fighters ) {
+		// 纵深遮挡: 原版 sub_44325C 按 wy 升序统一排序绘制 (wy 大 = 靠近镜头 = 后画在上)
+		var sorted = battle.fighters.copy();
+		sorted.sort(function(a, b) {
+			if( a.wy != b.wy ) return a.wy < b.wy ? -1 : 1;
+			return a.playerIdx < b.playerIdx ? -1 : 1;
+		});
+		for( f in sorted ) {
 			f.resolveFrame();
 			var sp = f.sprite;
 			var wantFlip = f.facing > 0; // 帧0原生朝左: 朝右时才镜像 (viewer 同源)
@@ -249,19 +255,25 @@ class BattleScene {
 				sp.patterns = pats; // 切库必须连切片表一起换 (specTp/misuzuTp/ddTp)
 				sp.setFrame(frame, wantFlip);
 			}
-			sp.x = f.wx / 100.0;
-			sp.y = footY(f);
+			// Pixel Perfect: 锚点取整, 避免 8x8 切片落在半像素上产生细线缝隙
+			sp.x = Math.floor(f.wx / 100);
+			sp.y = Math.floor(footY(f));
 			// 影子钉在该纵深行的地面高度上 (与身体腾空无关, sub_40230C)
 			if( sp.shadowGfx != null ) {
 				var gy:Null<Int> = null;
 				if( battle.map != null && battle.map.data != null )
 					gy = battle.map.groundPx(Std.int(f.wx / 100), Std.int(f.wy / 100));
 				if( gy == null || gy == kd.stage.StageMap.PIT || gy == kd.stage.StageMap.WALL ) gy = f.groundRefPx;
-				sp.shadowGfx.x = f.wx / 100.0;
-				sp.shadowGfx.y = (battle.map != null ? battle.map.anchorY() : 32) + f.wy / 100.0 - gy;
+				sp.shadowGfx.x = Math.floor(f.wx / 100);
+				sp.shadowGfx.y = Math.floor((battle.map != null ? battle.map.anchorY() : 32) + f.wy / 100.0 - gy);
 				var lift = f.airborne ? Math.max(0, f.liftPx()) : 0;
 				sp.shadowGfx.alpha = Math.max(0.25, 1 - lift / 160);
 			}
+		}
+		// 绘制顺序按纵深重排 (addChild 移到顶层: wy 最小者最先画 = 最远)
+		if( stage != null && stage.charRoot != null ) {
+			for( f in sorted )
+				if( f.sprite != null && f.sprite.parent == stage.charRoot ) stage.charRoot.addChild(f.sprite);
 		}
 		hud.refresh(battle.fighters, null);
 
