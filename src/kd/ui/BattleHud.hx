@@ -155,7 +155,7 @@ class BattleHud extends h2d.Object {
 
 			// 4. 头像五官 (Face.bmp 16x8): 普通 @(xLeft+1, v28+9) 行=faceId;
 			//    DD @ (xLeft, v28+9) 行 = 23+(槽位&1); 美铃无五官
-			var fid = f.charId < Assets.chars.length ? Assets.chars[f.charId].faceId : 0;
+			var fid = f.faceId; // Fighter.setChar 注入 (自创角色带 profile 脸)
 			if( isDD ) fid = 23 + (i & 1);
 			if( Assets.faceBmp != null && !isMisuzu ) {
 				var faceT = Bmp2Tile.get('face_hud_', Assets.faceBmp, Assets.faceBmp.palette, 0);

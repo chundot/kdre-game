@@ -25,6 +25,15 @@ class Battle {
 	public var onKo:(Fighter)->Void = null;
 	/** attacker/target 槽对最近结算过的攻击动作序号。 */
 	var lastHitSerial:Map<String, Int> = new Map();
+	/** 本场队伍全灭顺序 (先灭在前; 故事模式积分用, 原版 +13044 名次) */
+	public var elimOrder:Array<Int> = [];
+	/** みかたどうしのあたりはんてい (故事配置 +11664): ON 时攻击可命中同队 */
+	public var friendlyFire:Bool = false;
+	var alivePrev:Map<Int, Bool> = new Map();
+	var aliveInit = false;
+
+	/** 开战准备期输入封锁 (原版状态 10 sub_44E5BA 不轮询输入设备; READY/FIGHT 120 tick)。 */
+	public static var inputLock:Bool = false;
 
 	/** Fighter.ko 通知入口: 生存模式入复活队列, 再广播 */
 	public function notifyKo(f:Fighter) {
@@ -60,12 +69,23 @@ class Battle {
 
 	/** 在指定 X 的可行走地面放置角色 (取最靠前的非坑行) */
 	public function placeFighter(f:Fighter, xPx:Int) {
+		placeFighterRow(f, xPx, 0);
+	}
+
+	/**
+	 * 在指定 X、指定纵深行 (1=倒数第三行, 2=倒数第二行, 0=默认搜索) 放置角色;
+	 * 目标行不可站立时回退到 placeFighter 的全行搜索 (sub_452E9A 出生行 + sub_48655E 落位)。
+	 */
+	public function placeFighterRow(f:Fighter, xPx:Int, depthRow:Int) {
 		f.wx = xPx * 100;
 		if( map != null && map.data != null ) {
 			var rows = map.data.heightInTiles;
+			var order:Array<Int> = [];
+			if( depthRow > 0 ) order.push(rows - 4 + depthRow);
 			// 优先从正数第 2 排到前排寻找可站立地面 (避免被塞进最上方顶墙)
-			var checkOrder = [for( r in 0...rows ) (rows - 2 - r + rows) % rows];
-			for( row in checkOrder ) {
+			for( r in 0...rows ) order.push((rows - 2 - r + rows) % rows);
+			for( row in order ) {
+				if( row < 0 || row >= rows ) continue;
 				var wyPx = row * 8 + 4;
 				var g = map.groundPx(xPx, wyPx);
 				if( g != kd.stage.StageMap.PIT && g != kd.stage.StageMap.WALL ) {
@@ -90,7 +110,7 @@ class Battle {
 
 		// 1. 输入采样 + 状态机 (CPU 的 input 由 CpuBrain 填充)
 		for( f in fighters ) {
-			if( f.playerIdx >= 0 && f.input != null && f.brain == null ) f.input.sample();
+			if( !inputLock && f.playerIdx >= 0 && f.input != null && f.brain == null ) f.input.sample();
 			f.tick();
 		}
 
@@ -123,7 +143,8 @@ class Battle {
 		// 6. 相机
 		updateCamera();
 
-		// 7. KO 结算 (生存模式: 车轮复活)
+		// 7. 队伍全灭顺序 (先灭先记) + KO 结算 (生存模式: 车轮复活)
+		trackElim();
 		if( respawnMode && respawnQueue.length > 0 ) {
 			var f = respawnQueue.shift();
 			f.revive(f.maxHp);
@@ -140,7 +161,7 @@ class Battle {
 			if( ab == null ) continue;
 			for( tgt in fighters ) {
 				if( tgt == atk || tgt.dead ) continue;
-				if( tgt.team == atk.team ) continue; // 同队不伤
+				if( tgt.team == atk.team && !friendlyFire ) continue; // 同队不伤 (みかたどうし OFF)
 				if( tgt.invuln > 0 ) continue;
 				// 2.5D 纵深容差判定: 深度差必须在 12px (1200 单位) 之内 (sub_448929 lines 408..415)
 				var dwy = Math.abs(atk.wy - tgt.wy);
@@ -156,10 +177,71 @@ class Battle {
 
 	function applyHit(atk:Fighter, tgt:Fighter) {
 		kd.res.SoundBank.playSe("Hit0" + (1 + Std.int(Math.random() * 8)));
-		var dmg = damageBase(atk) + Std.int(Math.random() * 6);
+		var dmg = computeDamage(atk, tgt, attackPower(atk));
 		tgt.hurt(dmg, atk, hitType(atk));
 		atk.hitStop = Config.hitStop ? 4 : 0;
 		if( onHurt != null ) onHurt(tgt);
+	}
+
+	/**
+	 * 最终伤害 (sub_448929 L40595-40614):
+	 *   dmg = 4×攻方攻击力(+240) / 守方防御值(sub_417924), 背袭(同朝向)防御×85/100, 下限 1。
+	 */
+	function computeDamage(atk:Fighter, tgt:Fighter, atkP:Int):Int {
+		var d = defenseStat(tgt);
+		if( atk.facing == tgt.facing ) d = Std.int(d * 85 / 100); // 背袭
+		if( d <= 0 ) d = 1;
+		var dmg = Std.int(4 * atkP / d);
+		return dmg <= 0 ? 1 : dmg;
+	}
+
+	/**
+	 * 招式攻击力 = 动作 tick1 写入 +240 的值 (sub_426990 各招式系数, 无随机数):
+	 *   站立踢123/拳124 = 属性; 走り系129/130 = 属性+敏捷×属性×跳力/10000 (L26891/L26949);
+	 *   跳び系127/128 = 1.5×属性 (L26480); 武器134 = +508 (耐久未实现按满计)。
+	 */
+	function attackPower(f:Fighter):Int {
+		return switch( f.actionId ) {
+			case 123: f.kick;
+			case 124: f.punch;
+			case 125, 129: f.kick + Std.int(f.agl * f.kick * f.jmp / 10000);
+			case 126, 130: f.punch + Std.int(f.agl * f.punch * f.jmp / 10000);
+			case 127: Std.int(f.kick * 3 / 2);
+			case 128: Std.int(f.punch * 3 / 2);
+			case 134: f.weapon > 0 ? f.weapon : f.thw;
+			default: f.punch;
+		};
+	}
+
+	/**
+	 * 守方防御值 (sub_417924 L18286-18362): 基础 +512, 按受击状态加成:
+	 *   44..47 (被抓/抱持) ×175%; 31..43 (受击硬直) ×150%; 135/89 ×75%。
+	 */
+	function defenseStat(t:Fighter):Int {
+		var d = t.defense;
+		var a = t.actionId;
+		if( a >= 44 && a <= 47 ) d = Std.int(d * 175 / 100);
+		else if( a >= 31 && a <= 43 ) d = Std.int(d * 150 / 100);
+		else if( a == 135 || a == 89 ) d = Std.int(d * 75 / 100);
+		return d;
+	}
+
+	/** 队伍全灭顺序 (原版 +13044 名次判定 sub_448929 L40763-40863) */
+	function trackElim() {
+		var alive = new Map<Int, Bool>();
+		for( f in fighters )
+			if( !f.dead ) alive.set(f.team, true);
+		if( !aliveInit ) {
+			aliveInit = true;
+			for( k in alive.keys() ) alivePrev.set(k, true);
+			return;
+		}
+		for( k in alivePrev.keys() ) {
+			if( !alive.exists(k) ) {
+				elimOrder.push(k);
+				alivePrev.remove(k);
+			}
+		}
 	}
 
 	function claimHit(atk:Fighter, tgt:Fighter):Bool {
@@ -168,15 +250,6 @@ class Battle {
 		if( seen != null && seen == atk.actionSerial ) return false;
 		lastHitSerial.set(key, atk.actionSerial);
 		return true;
-	}
-
-	static function damageBase(f:Fighter):Int {
-		return switch( f.actionId ) {
-			case 123, 125, 127, 129: f.kick;
-			case 124, 126, 128, 130: f.punch;
-			case 134: f.thw;
-			default: f.punch;
-		}
 	}
 
 	function hitType(atk:Fighter):Int {
@@ -219,8 +292,9 @@ class Battle {
 				f.holding = null;
 				t.heldBy = null;
 				var dir = (t.wx >= f.wx ? 1 : -1);
-				// 投掷伤害 (投力 + 随机), 弧线甩飞
-				t.hurtFull(f.thw + Std.int(Math.random() * 8), f, 2);
+				// 投掷伤害 = 4×投力/+506 ÷ 守方防御 (与 computeDamage 同管线, +506 getter sub_4175B4)
+				var dmg = Std.int(4 * f.thw / Math.max(1, defenseStat(t)));
+				t.hurtFull(dmg <= 0 ? 1 : dmg, f, 2);
 				t.setState(f.facing > 0 ? Aids.THROWN_F : Aids.THROWN_B);
 				t.bufX = 340 * dir;
 				t.velZ = -600;

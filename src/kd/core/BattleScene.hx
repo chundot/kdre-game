@@ -36,6 +36,9 @@ class BattleScene {
 	public var onDone:(Int)->Void = null;
 	public var pauseLogic:Bool = false;
 
+	/** 故事编成的出生队列 (地图载入后按 sub_452E9A 落位) */
+	var pendingSpawn:Array<{ f:Fighter, slot:Int }> = [];
+
 	public var seekTicks = 0;   // ?seek=N: 载入后同步推进的 tick 数 (调试)
 	public var mode:Int = 0;    // 0=对战 1=故事 2=生存 3=胜抜き 4=七面楚歌
 	public var extraCpus = 0;   // 七面楚歌: 追加 CPU 数
@@ -61,29 +64,40 @@ class BattleScene {
 		// 场景 (先建: makeFighter 需要挂载角色精灵)
 		stage = new kd.stage.StageView(stageId);
 
-		// 角色
-		var f1 = makeFighter(p1CharId, p1Pal, 0, input1);
-		var f2 = makeFighter(p2CharId, p2Pal, 1, cpu2 ? input2 : input2);
-		if( cpu2 ) {
-			f2.brain = new kd.fighter.CpuBrain(f2, 2);
-		}
-		f1.facing = 1;
-		f2.facing = -1;
+		// 故事模式: 该场 = いちどにたたかうチームすう×2 人同屏 (原版 byte_4B9985 = 2×队伍数, sub_45C064 L47414)
+		var storyMulti = mode == 1 && kd.core.StoryData.battles.length > 0;
+		battle.friendlyFire = storyMulti && kd.core.StoryData.friendlyFire;
 
-		battle.addFighter(f1, 0);
-		battle.addFighter(f2, 1);
-		battle.stage = stage;
-		battle.placeFighter(f1, 120);
-		battle.placeFighter(f2, stage.stageW > 0 ? stage.stageW - 120 : 340);
+		var f1:Fighter = null;
+		var f2:Fighter = null;
+		pendingSpawn = [];
+		if( storyMulti ) {
+			buildStoryFighters();
+		} else {
+			// 角色
+			f1 = makeFighter(p1CharId, p1Pal, 0, input1);
+			f2 = makeFighter(p2CharId, p2Pal, 1, cpu2 ? input2 : input2);
+			if( cpu2 ) {
+				f2.brain = new kd.fighter.CpuBrain(f2, 2);
+			}
+			f1.facing = 1;
+			f2.facing = -1;
 
-		// 七面楚歌: 追加 CPU 同队 (team 1)
-		for( i in 0...extraCpus ) {
-			var ci = Std.int(Math.random() * Assets.chars.length);
-			var pi = Std.int(Math.random() * 13);
-			var fc = makeFighter(ci, pi, 10 + i, null);
-			fc.brain = new kd.fighter.CpuBrain(fc, 2);
-			fc.facing = fc.x < f1.x ? 1 : -1;
-			battle.addFighter(fc, 1);
+			battle.addFighter(f1, 0);
+			battle.addFighter(f2, 1);
+			battle.stage = stage;
+			battle.placeFighter(f1, 120);
+			battle.placeFighter(f2, stage.stageW > 0 ? stage.stageW - 120 : 340);
+
+			// 七面楚歌: 追加 CPU 同队 (team 1)
+			for( i in 0...extraCpus ) {
+				var ci = Std.int(Math.random() * Assets.chars.length);
+				var pi = Std.int(Math.random() * 13);
+				var fc = makeFighter(ci, pi, 10 + i, null);
+				fc.brain = new kd.fighter.CpuBrain(fc, 2);
+				fc.facing = fc.x < f1.x ? 1 : -1;
+				battle.addFighter(fc, 1);
+			}
 		}
 
 		// 生存模式: KO 后车轮续战
@@ -95,11 +109,19 @@ class BattleScene {
 			battle.viewW = stage.stageW < 320 ? stage.stageW : 320;
 			battle.map = stage.map;
 			// 地图就绪后设置初始站位 (落到所在纵深的真实地面高度)
-			battle.placeFighter(f1, 100);
-			battle.placeFighter(f2, stage.stageW > 0 ? stage.stageW - 100 : 340);
-			for( i in 0...extraCpus ) {
-				var fc = battle.fighters[2 + i];
-				battle.placeFighter(fc, Std.int(140 + (i * 35) % ((stage.stageW > 240 ? stage.stageW : 400) - 180)));
+			if( storyMulti ) {
+				for( ps in pendingSpawn ) {
+					var pos = storySpawnPos(ps.slot, battle.fighters.length);
+					battle.placeFighterRow(ps.f, pos.x, pos.row);
+					ps.f.facing = pos.facing;
+				}
+			} else {
+				battle.placeFighter(f1, 100);
+				battle.placeFighter(f2, stage.stageW > 0 ? stage.stageW - 100 : 340);
+				for( i in 0...extraCpus ) {
+					var fc = battle.fighters[2 + i];
+					battle.placeFighter(fc, Std.int(140 + (i * 35) % ((stage.stageW > 240 ? stage.stageW : 400) - 180)));
+				}
 			}
 			// 赋予脚底真实地面阴影
 			if( stage.shadowTile != null ) {
@@ -140,7 +162,12 @@ class BattleScene {
 		var f = new Fighter();
 		f.playerIdx = idx;
 		f.input = input;
-		f.setChar(def, charId);
+		// 故事模式自创角色: profile 数值直灌 (原版 sub_41D84A 经 +168 从 +11816 profile 装配)
+		if( mode == 1 && idx == 0 && kd.core.StoryData.playerDef != null ) {
+			f.setChar(kd.core.StoryData.playerDef, charId);
+		} else {
+			f.setChar(def, charId);
+		}
 		f.facing = idx == 0 ? 1 : -1;
 
 		// 渲染
@@ -150,6 +177,66 @@ class BattleScene {
 		// 挂到 stage world 容器 (由 StageView 提供世界坐标空间)
 		stage.addCharSprite(sp);
 		return f;
+	}
+
+	/**
+	 * 故事编成 (原版 sub_44508E L38897-39050): 每队恒 2 人, 队伍号 = 场内槽位;
+	 * 槽 < 玩家数(byte_4B9986) 为人类: 1P 模式槽 0=玩家、槽 1=CPU 同伴; 2P 模式槽 1 由 P2 操作;
+	 * 玩家队用 profile 数值 (sub_41D84A 档案直灌), CPU 队 = 档案值 + 章节等级成长。
+	 */
+	function buildStoryFighters() {
+		var S = kd.core.StoryData;
+		var bl = S.battles[S.battleIdx];
+		for( s in 0...bl.length ) {
+			var teamIdx = bl[s];
+			for( m in 0...2 ) {
+				var slot = s * 2 + m;
+				var f = new Fighter();
+				var def:kd.parsers.Types.CharacterDef;
+				var cid:Int;
+				if( teamIdx == 0 ) {
+					var p = S.profiles[m];
+					def = S.lvGrow(p.toDef(), p.level);
+					cid = p.baseCharId > 0 ? p.baseCharId - 1 : 0;
+				} else {
+					cid = S.teams[teamIdx][m];
+					def = S.cpuDef(cid);
+				}
+				f.setChar(def, cid);
+				if( s == 0 && m == 0 ) {
+					f.playerIdx = 0;
+					f.input = input1;
+				} else if( s == 0 && m == 1 && S.editMode == 2 ) {
+					f.playerIdx = 1;
+					f.input = input2;
+				} else {
+					f.playerIdx = -1;
+					f.brain = new kd.fighter.CpuBrain(f, S.difficulty + 1);
+				}
+				f.team = s;
+				var sp = new FighterSprite(root);
+				f.sprite = sp;
+				spObject(f, sp, s); // 调色板按场内队伍槽
+				stage.addCharSprite(sp);
+				battle.addFighter(f, s);
+				pendingSpawn.push({ f: f, slot: slot });
+			}
+		}
+		battle.stage = stage;
+	}
+
+	/**
+	 * 出生点 (sub_452E9A L43776-43882): 同队相邻 (2i/2i+1), 偶槽/奇槽各占一个纵深行,
+	 * 偶槽 x=160×(i/2)+80 等, 前半槽面向右、后半槽面向左。
+	 */
+	static function storySpawnPos(slot:Int, n:Int):{ x:Int, row:Int, facing:Int } {
+		if( n <= 2 ) return { x: slot == 0 ? 80 : 240, row: 0, facing: slot == 0 ? 1 : -1 };
+		var even = slot % 2 == 0;
+		var i2 = Std.int(slot / 2);
+		var x = n <= 4 ? (even ? 160 * i2 + 80 : 128 * i2 + 96)
+			: n <= 6 ? (even ? 112 * i2 + 48 : 96 * i2 + 64)
+			: (even ? 80 * i2 + 32 : 72 * i2 + 44);
+		return { x: x, row: even ? 1 : 2, facing: slot < (n <= 4 ? 2 : 4) ? 1 : -1 };
 	}
 
 	// ---- 渲染细节: 根据角色流派选择图库与资源 ----
@@ -165,8 +252,8 @@ class BattleScene {
 		sp.faceTile = Bmp2Tile.get('face', A.faceBmp, A.faceBmp.palette, 0);
 		sp.headTile = Bmp2Tile.get('head_p$palIdx', A.headBmp, pal, 0);
 		sp.patterns = A.baseTp;
-		sp.faceId = A.chars[f.charId].faceId;
-		sp.headId = A.chars[f.charId].headId;
+		sp.faceId = f.faceId;   // 自创角色带 profile 脸 (sub_459E91 脸条同源)
+		sp.headId = f.headId;
 	}
 
 	// ---- 打击表现: 伤害数字 (DamageFont) + 火花 (Effect01) ----
@@ -258,14 +345,18 @@ class BattleScene {
 			// Pixel Perfect: 锚点取整, 避免 8x8 切片落在半像素上产生细线缝隙
 			sp.x = Math.floor(f.wx / 100);
 			sp.y = Math.floor(footY(f));
-			// 影子钉在该纵深行的地面高度上 (与身体腾空无关, sub_40230C)
+			// 影子钉在该纵深行的地面高度上 (与身体腾空无关, sub_40230C)。
+			// shadowGfx 是精灵子节点: 世界坐标必须换算成相对精灵的局部坐标,
+			// 否则腾空时影子跟着身体一起上移 (精灵 y 抬升 lift)。
 			if( sp.shadowGfx != null ) {
 				var gy:Null<Int> = null;
 				if( battle.map != null && battle.map.data != null )
 					gy = battle.map.groundPx(Std.int(f.wx / 100), Std.int(f.wy / 100));
 				if( gy == null || gy == kd.stage.StageMap.PIT || gy == kd.stage.StageMap.WALL ) gy = f.groundRefPx;
-				sp.shadowGfx.x = Math.floor(f.wx / 100);
-				sp.shadowGfx.y = Math.floor((battle.map != null ? battle.map.anchorY() : 32) + f.wy / 100.0 - gy);
+				var worldX = Math.floor(f.wx / 100);
+				var worldY = Math.floor((battle.map != null ? battle.map.anchorY() : 32) + f.wy / 100.0 - gy);
+				sp.shadowGfx.x = worldX - sp.x;
+				sp.shadowGfx.y = worldY - sp.y;
 				var lift = f.airborne ? Math.max(0, f.liftPx()) : 0;
 				sp.shadowGfx.alpha = Math.max(0.25, 1 - lift / 160);
 			}

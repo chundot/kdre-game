@@ -54,8 +54,8 @@ class PlayerInput {
 		pressedB = b && !bDown;
 		pressedC = c && !cDown;
 		pressedStart = st && !startDown;
-		// Select = Shift / Ctrl
-		var sel = idx == 0 ? hxd.Key.isDown(hxd.Key.SHIFT) : hxd.Key.isDown(hxd.Key.CTRL);
+		// Select = 键位槽 9
+		var sel = hxd.Key.isDown(Config.keyBindings[idx][9]);
 		pressedSelect = sel && !selDown;
 		selDown = sel;
 
@@ -102,13 +102,14 @@ class PlayerInput {
 		return hxd.Key.isDown(k);
 	}
 
-	// ---- 键位表 (可在 CONFIG 态重绑) ----
-	public function leftKey():Int return idx == 0 ? hxd.Key.LEFT : hxd.Key.A;
-	public function rightKey():Int return idx == 0 ? hxd.Key.RIGHT : hxd.Key.D;
-	public function upKey():Int return idx == 0 ? hxd.Key.UP : hxd.Key.W;
-	public function downKey():Int return idx == 0 ? hxd.Key.DOWN : hxd.Key.S;
-	public function aKey():Int return idx == 0 ? hxd.Key.J : hxd.Key.F;
-	public function bKey():Int return idx == 0 ? hxd.Key.K : hxd.Key.G;
-	public function cKey():Int return idx == 0 ? hxd.Key.L : hxd.Key.H;
-	public function startKey():Int return idx == 0 ? hxd.Key.ENTER : hxd.Key.SHIFT;
+	// ---- 键位表 (Config.keyBindings, コンフィグ→キーコンフィグ 改键即时生效; 原版 byte_4B9410) ----
+	// 槽序: 0=上 1=下 2=左 3=右 4=拳 5=踢 6=防 7=T4 8=T5 9=Select 10=Start
+	public function upKey():Int return Config.keyBindings[idx][0];
+	public function downKey():Int return Config.keyBindings[idx][1];
+	public function leftKey():Int return Config.keyBindings[idx][2];
+	public function rightKey():Int return Config.keyBindings[idx][3];
+	public function aKey():Int return Config.keyBindings[idx][4];
+	public function bKey():Int return Config.keyBindings[idx][5];
+	public function cKey():Int return Config.keyBindings[idx][6];
+	public function startKey():Int return Config.keyBindings[idx][10];
 }

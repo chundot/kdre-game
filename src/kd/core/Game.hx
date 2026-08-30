@@ -48,6 +48,9 @@ class Game {
 	public var p1Cpu:Bool = false;
 	public var p2Cpu:Bool = false;
 	public var winHistory:Array<Int> = []; // 每轮获胜队伍
+	// ストーリーモード 流程 (原版状态 13/14/15): 编辑玩家序号 / 状态 14 相位 (-1=legacy)
+	public var storyEditIdx:Int = 0;
+	public var storySelectPhase:Int = -1;
 
 	public function new(app:hxd.App) {
 		this.app = app;
@@ -196,10 +199,29 @@ class Game {
 		});
 	}
 
+	/** 状态 13 オリジナルキャラエディット (sub_457930/sub_457F11) */
+	public function gotoStoryEdit(editIdx:Int) {
+		this.storyEditIdx = editIdx;
+		transitionTo(() -> {
+			kd.res.SoundBank.playBgm("Menu");
+			var s = new kd.ui.CharCreateState(this, editIdx);
+			switchTo(s, () -> s.tick());
+		});
+	}
+
+	/** 状态 15 くみあわせひょう (sub_45B8F5/sub_45BDE8) */
+	public function gotoMatchup() {
+		transitionTo(() -> {
+			kd.res.SoundBank.playBgm("Menu");
+			var s = new kd.ui.MatchupState(this);
+			switchTo(s, () -> s.tick());
+		});
+	}
+
 	public function gotoCharCreate() {
 		transitionTo(() -> {
 			kd.res.SoundBank.playBgm("Menu");
-			var s = new kd.ui.CharCreateState(this);
+			var s = new kd.ui.CharCreateState(this, 0);
 			switchTo(s, () -> s.tick());
 		});
 	}

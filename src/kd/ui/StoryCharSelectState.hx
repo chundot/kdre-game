@@ -3,70 +3,76 @@ package kd.ui;
 import kd.gfx.Bmp2Tile;
 import kd.gfx.FighterSprite;
 import kd.parsers.Palette;
+import kd.parsers.Types;
 import kd.res.Assets;
 
 /**
- * StoryCharSelectState — 故事模式专属人物选择界面 (复刻原版状态 14, sub_459DE1/sub_45AB5E/渲染 sub_459E91)。
- * 按原版 C 源码复刻:
- * 1. 左上头像框 (sub_452045 3,1,7,7 = px(24,8) 56x56; 内填 (28,12) 48x48 #C57100, L46601-46608):
- *    两层 1:1 合成 (L46687-46699) — CharSelBody 整格 24x24 (列=24*タイプ) @ (40,28) +
- *    Face.bmp 脸上半条 16x8 @ (44,20) (sub_47900E mode1);
- * 2. 右上信息框 (13,1,24x7 = px(104,8)): LV / 流派名;
- * 3. 左下数值框 (1,9,21x14 = px(8,72)): 10 项能力双列 (20/100, 84+20i);
- * 4. 右下必杀技框 (23,9,15x11 = px(184,72)): ひっさつ　わざ + 3 技;
- * 5. 底部说明 (16,208)。
+ * StoryCharSelectState — 状态 14 (init sub_459DE1 / 帧 sub_45AB5E / 渲染 sub_459E91) 相位机:
+ *   相位 0 ステータス確認 (自创数值确认, いいです/いやです; いやです → 13 重编);
+ *   相位 1 パートナー選択 (1P 模式选 CPU 同伴, L46917-46952);
+ *   相位 3 しようするキャラ選択 (しません 路径: 从 roster 选基础角色, 跳过 16..21 号 L46884-46897);
+ *   相位 -1 = 复刻旧路径 (かちぬき等直入选人 → 战斗)。
+ * 完了 → 状态 15 くみあわせひょう。
+ * 布局 (sub_459E91): 左上 CharSelBody+Face 合成立像 / 右上 %dP+名字+LV%2d @(136/168/224,20) + 流派 @(144,44) /
+ * 左下 10 项数值 (标签 x=20/100, 值 "%4d" x=52/132, y=84+20i) / 右下必杀技 3 行 (192, 96+24i)。
+ * roster 浏览显示 sub_45B346 档案值 (HP×825/1000 + 流派补正 + りばーす=8×列/10)。
  */
 class StoryCharSelectState extends h2d.Object {
 
 	static final FIGHT_TYPES = ["かくとうか", "マーシャルアーツ", "カンフー", "じゅうどうか", "タイガーマスク"];
 
-	static final SPECIAL_NAMES:Map<Int, String> = [
-		0 => "",
-		1 => "マッハキック",
-		2 => "マッハパンチ",
-		3 => "ばくれつきゃく",
-		4 => "スピンアタック",
-		5 => "マッハふみふみ",
-		6 => "トルネードアタック",
-		7 => "ハイスピンキック",
-		8 => "ジャイアントスイング",
-		9 => "ハリケーンクラッシュ",
-		10 => "ローリングクラッシュ",
-		16 => "パイルドライバー",
-		23 => "マッハチョップ",
-		27 => "ひのたまスパイク",
-		45 => "ばくだんパンチ",
-		46 => "マッハキックⅡ",
-		47 => "マッハパンチⅡ",
-		130 => ""
-	];
-
 	var game:kd.core.Game;
-	var currentSelectingPlayer:Int = 0; // 0=1P, 1=2P
+	var currentSelectingPlayer:Int = 0; // legacy 相位用
 	var p1CharId:Int = 0;
-	var p2CharId:Int = 4; // 默认搭档りき
+	var p2CharId:Int = 4;
+	var browseId:Int = 0;               // 相位 1/3 的 roster 浏览
+	var confirmSel:Int = 0;             // 相位 0: いいです/いやです
 
 	var mainRoot:h2d.Object;
 	var previewRoot:h2d.Object;
 	var descRoot:h2d.Object;
+	var selCursor:h2d.Bitmap;
 	var tickCount = 0;
 	var built = false;
 
 	public function new(game:kd.core.Game) {
 		super();
 		this.game = game;
+		browseId = 0;
+		confirmSel = 0;
 		KFont.ensure(() -> build());
+	}
+
+	/** 当前显示的角色定义: 相位 0 = 自创 profile, 相位 1/3 = roster 档案值预览, legacy = 双选 */
+	function sourceDef():{ def:CharacterDef, palId:Int } {
+		var phase = game.storySelectPhase;
+		if( phase == 0 ) {
+			return { def: kd.core.StoryData.profiles[kd.core.StoryData.editIdx].toDef(), palId: game.p1Pal };
+		}
+		if( phase == 1 || phase == 3 ) {
+			return { def: kd.core.StoryData.previewDef(browseId % Assets.chars.length), palId: game.p1Pal };
+		}
+		var id = (currentSelectingPlayer == 0) ? p1CharId : p2CharId;
+		return { def: Assets.chars[id % Assets.chars.length], palId: (currentSelectingPlayer == 0) ? game.p1Pal : game.p2Pal };
+	}
+
+	/** roster 浏览跳过 16..21 号 (原版 L46884-46897) */
+	function stepBrowse(dir:Int) {
+		var n = Assets.chars.length;
+		browseId = (browseId + n + dir) % n;
+		while( browseId >= 16 && browseId <= 21 ) browseId = (browseId + n + dir) % n;
 	}
 
 	function build() {
 		if( built ) return;
 		built = true;
 
-		// 1. 菜单背景 (System04.bmp)
 		UiKit.menuBackground(this);
 
 		mainRoot = new h2d.Object(this);
 		previewRoot = new h2d.Object(this);
+		// roster 浏览光标 (相位 1/3 与 legacy 选人): 名字标签左侧闪烁 ">"
+		selCursor = new h2d.Bitmap(KFont.sheet.sub(8 * (54 % 16), 8 * Std.int(54 / 16), 8, 8), this);
 
 		refresh();
 	}
@@ -76,31 +82,34 @@ class StoryCharSelectState extends h2d.Object {
 		mainRoot.removeChildren();
 		if( previewRoot != null ) previewRoot.removeChildren();
 
-		var curCharId = (currentSelectingPlayer == 0) ? p1CharId : p2CharId;
-		var c = Assets.chars[curCharId % Assets.chars.length];
-		var palId = (currentSelectingPlayer == 0) ? game.p1Pal : game.p2Pal;
+		var src = sourceDef();
+		var c = src.def;
+		var palId = src.palId;
+		var phase = game.storySelectPhase;
 
-		// 1. 窗口 1: 左上框 (sub_452045: 3, 1, 7, 7 -> X=24, Y=8, W=56, H=56)
+		// 1. 窗口 1: 左上框 (sub_452045: 3, 1, 7, 7)
 		UiKit.menuWindowTiles(mainRoot, 3, 1, 7, 7, true);
 		var bgTile = h2d.Tile.fromColor(0xffc57100, 48, 48);
 		var bgBm = new h2d.Bitmap(bgTile, mainRoot);
 		bgBm.x = 28; bgBm.y = 12;
 
-		// 角色立像: 两层合成 (sub_459E91 L46687-46699) —
-		// 下层身体: CharSelBody 整格 24x24 (源 (24*タイプ,0)) @ (40,28); 上层脸: Face.bmp 16x8 上半条 @ (44,20)
-		refreshPreview(previewRoot, curCharId, c.typeId, palId);
+		refreshPreview(previewRoot, c, palId);
 
-		// 2. 窗口 2: 右上框 (sub_452045: 13, 1, 24, 7 -> X=104, Y=8, W=192, H=56)
+		// 2. 窗口 2: 右上框 (13, 1, 24, 7): %dP/CPU @(136,20) 名字 @(168,20) LV%2d @(224,20) 流派 @(144,44)
 		UiKit.menuWindowTiles(mainRoot, 13, 1, 24, 7, true);
-		var pLabel = (currentSelectingPlayer == 0) ? "1P" : "2P";
-		KFont.drawText(mainRoot, 136, 20, '　　　LV  1');
-		var fType = (c.typeId < FIGHT_TYPES.length) ? FIGHT_TYPES[c.typeId] : "かくとうか";
-		KFont.drawText(mainRoot, 136, 44, fType);
+		var profileLv = (phase == 0) ? kd.core.StoryData.profiles[kd.core.StoryData.editIdx].level : 1;
+		var tag = (phase == 1) ? "CPU" : (kd.core.StoryData.editIdx + 1) + "P";
+		KFont.drawText(mainRoot, 136, 20, tag);
+		KFont.drawText(mainRoot, 168, 20, c.name);
+		KFont.drawText(mainRoot, 224, 20, "LV" + KFont.fw(profileLv));
+		var typeId = c.typeId;
+		var fType = (typeId < FIGHT_TYPES.length) ? FIGHT_TYPES[typeId] : "かくとうか";
+		KFont.drawText(mainRoot, 144, 44, fType);
 
-		// 3. 窗口 3: 左下数值框 (sub_452045: 1, 9, 21, 14 -> X=8, Y=72, W=168, H=112)
+		// 3. 窗口 3: 左下数值框 (1, 9, 21, 14): 标签 x=20/100, 值 "%4d" 右缘 x=84/164, y=84+20i (L46600-46790)
 		UiKit.menuWindowTiles(mainRoot, 1, 9, 21, 14, true);
 		var statRows = [
-			{ l1: "HP", v1: c.hp, l2: "ぶき", v2: c.weapon },
+			{ l1: "ＨＰ", v1: c.hp, l2: "ぶき", v2: c.weapon },
 			{ l1: "てわざ", v1: c.punch, l2: "ぶきなげ", v2: c.wt },
 			{ l1: "あしわざ", v1: c.kick, l2: "ぼうぎょ", v2: c.def },
 			{ l1: "なげわざ", v1: c.thw, l2: "すばやさ", v2: c.agl },
@@ -109,39 +118,44 @@ class StoryCharSelectState extends h2d.Object {
 		for( ri in 0...statRows.length ) {
 			var r = statRows[ri];
 			var y = 84 + ri * 20;
-			// 左列 (sub_459E91: X=20, 数值右对齐至 X=76)
 			KFont.drawText(mainRoot, 20, y, r.l1);
-			KFont.drawRight(mainRoot, 76, y, Std.string(r.v1));
-			// 右列 (sub_459E91: X=100, 数值右对齐至 X=156)
+			KFont.drawRight(mainRoot, 84, y, Std.string(r.v1));
 			KFont.drawText(mainRoot, 100, y, r.l2);
-			KFont.drawRight(mainRoot, 156, y, Std.string(r.v2));
+			KFont.drawRight(mainRoot, 164, y, Std.string(r.v2));
 		}
 
-		// 4. 窗口 4: 右下必杀技框 (sub_452045: 23, 9, 15, 11 -> X=184, Y=72, W=120, H=88)
+		// 4. 窗口 4: 右下必杀技框 (23, 9, 15, 11): 3 行 @(192, 96+24i) (L46766-46783);
+		//    id0=なし, 特殊技 (128..) 名称带 ♥ 前缀 (原 "$1" 字形)
 		UiKit.menuWindowTiles(mainRoot, 23, 9, 15, 11, true);
 		KFont.drawText(mainRoot, 200, 78, "ひっさつ　わざ");
 
 		var sps = c.specials;
 		for( si in 0...3 ) {
 			var spId = (si < sps.length) ? sps[si] : 0;
-			var name = SPECIAL_NAMES.exists(spId) ? SPECIAL_NAMES[spId] : "";
-			if( name != "" ) {
-				KFont.drawText(mainRoot, 192, 96 + si * 24, name);
+			var y = 96 + si * 24;
+			if( kd.res.SpecialNames.isPassive(spId) ) {
+				drawHeart(mainRoot, 192, y);
+				KFont.drawText(mainRoot, 200, y, kd.res.SpecialNames.nameOf(spId));
+			} else {
+				KFont.drawText(mainRoot, 192, y, kd.res.SpecialNames.nameOf(spId));
 			}
 		}
 
-		// 5. 底部说明 (16, 208)
+		// 5. 底部说明/选择行 (16, 208)
 		if( descRoot != null ) descRoot.remove();
-		var prompt = (currentSelectingPlayer == 0) ? "しようする　キャラを　えらんでください" : "パートナーを　えらんでください";
+		var prompt = switch( phase ) {
+			case 0:
+				var nm = kd.core.StoryData.profiles[kd.core.StoryData.editIdx].name;
+				(nm != "" ? nm + "さんの　ステータスです" : "ステータスです") + "\nいいです　　　いやです";
+			case 1: "パートナーを　えらんでください";
+			case 3: "しようする　キャラを　えらんでください";
+			default: (currentSelectingPlayer == 0) ? "しようする　キャラを　えらんでください" : "パートナーを　えらんでください";
+		};
 		descRoot = KFont.drawMulti(this, 16, 208, prompt);
 	}
 
-	/** 左上框内立像两层合成 (sub_459E91 L46687-46699):
-	 *  身体 = CharSelBody 24x24 整格 (24*タイプ 列) @ (40,28), 调色板 = 角色肤色重映射;
-	 *  脸 = Face.bmp 脸 CG 上半条 16x8 (2x1 瓦片) @ (44,20)。 */
-	function refreshPreview(parent:h2d.Object, charId:Int, typeId:Int, palId:Int) {
-		var c = Assets.chars[charId % Assets.chars.length];
-
+	/** 左上框内立像两层合成 (sub_459E91 L46687-46699) */
+	function refreshPreview(parent:h2d.Object, c:CharacterDef, palId:Int) {
 		// 下层: 身体整格 24x24 (列 = 24*type; 原版 CharSelBody 120x24 = 5 列 24x24)
 		var body = Assets.charSelBody;
 		if( body != null ) {
@@ -149,7 +163,7 @@ class StoryCharSelectState extends h2d.Object {
 			var skin = Assets.skinColors.get(c.skinId);
 			if( skin != null ) pal = Palette.applySkin(pal, skin);
 			var t = Bmp2Tile.get('charselbody_p${palId % Assets.palettes.length}', body, pal, 0);
-			var col = typeId % 5;
+			var col = c.typeId % 5;
 			var bm = new h2d.Bitmap(t.sub(col * 24, 0, 24, 24), parent);
 			bm.x = 40;
 			bm.y = 28;
@@ -171,18 +185,115 @@ class StoryCharSelectState extends h2d.Object {
 		}
 	}
 
+	/** ♥ 前缀 (原 "$1" 字形 = 8x8 心形; KFont 字表无对应格, 按原版形状逐像素绘制) */
+	function drawHeart(parent:h2d.Object, x:Float, y:Float) {
+		var g = new h2d.Graphics(parent);
+		g.beginFill(0xF8B8C8);
+		var rows = [
+			[0, 1, 1, 0, 1, 1, 0],
+			[1, 1, 1, 1, 1, 1, 1],
+			[1, 1, 1, 1, 1, 1, 1],
+			[0, 1, 1, 1, 1, 1, 0],
+			[0, 0, 1, 1, 1, 0, 0],
+			[0, 0, 0, 1, 0, 0, 0],
+		];
+		for( r in 0...rows.length )
+			for( cx in 0...7 )
+				if( rows[r][cx] == 1 ) g.drawRect(x + cx, y + 1 + r, 1, 1);
+		g.endFill();
+	}
+
+	/** 相位 0 いいです 后的流程: 下一玩家编辑 / 1P 同伴选择 / くみあわせひょう */
+	function nextFlow() {
+		if( kd.core.StoryData.editIdx + 1 < kd.core.StoryData.editMode ) {
+			kd.core.StoryData.editIdx++;
+			game.gotoStoryEdit(kd.core.StoryData.editIdx);
+		} else if( kd.core.StoryData.editMode == 1 ) {
+			game.storySelectPhase = 1;
+			browseId = 0;
+			confirmSel = 0;
+			refresh();
+		} else {
+			game.gotoMatchup();
+		}
+	}
+
 	public function tick() {
 		tickCount++;
+		// roster 浏览光标 (同伴选择/しようするキャラ/legacy 选人): tick/5%2 闪烁
+		if( selCursor != null ) {
+			var phase = game.storySelectPhase;
+			var show = phase == 1 || phase == 3 || phase == -1;
+			selCursor.visible = show && (Std.int(tickCount / 5) % 2 == 0);
+			selCursor.x = 124;
+			selCursor.y = 20;
+		}
 		if( !built || game.inTransition() ) return;
+		var phase = game.storySelectPhase;
+		var se = kd.res.SoundBank;
 
-		// 换角色音 (原版选人态 L39820/39845: 角色切换播 Cursour)
+		if( phase == 0 ) {
+			// ステータス確認: いいです/いやです
+			if( kd.core.InputEdge.pressed(hxd.Key.LEFT) || kd.core.InputEdge.pressed(hxd.Key.RIGHT)
+				|| kd.core.InputEdge.pressed(hxd.Key.A) || kd.core.InputEdge.pressed(hxd.Key.D) ) {
+				confirmSel = (confirmSel + 1) % 2;
+				se.playSe("Cursour");
+				refresh();
+			}
+			if( kd.core.InputEdge.pressed(hxd.Key.J) || kd.core.InputEdge.pressed(hxd.Key.ENTER) ) {
+				se.playSe("Click");
+				if( confirmSel == 0 ) {
+					nextFlow();
+				} else {
+					// いやです → 状态 13 重编 (L47024-47058)
+					game.gotoStoryEdit(kd.core.StoryData.editIdx);
+				}
+			}
+			if( kd.core.InputEdge.pressed(hxd.Key.K) || kd.core.InputEdge.pressed(hxd.Key.ESCAPE) ) {
+				game.gotoStoryEdit(kd.core.StoryData.editIdx);
+			}
+			return;
+		}
+
+		if( phase == 1 || phase == 3 ) {
+			// roster 浏览
+			if( kd.core.InputEdge.pressed(hxd.Key.LEFT) || kd.core.InputEdge.pressed(hxd.Key.A) ) {
+				stepBrowse(-1);
+				se.playSe("Cursour");
+				refresh();
+			}
+			if( kd.core.InputEdge.pressed(hxd.Key.RIGHT) || kd.core.InputEdge.pressed(hxd.Key.D) ) {
+				stepBrowse(1);
+				se.playSe("Cursour");
+				refresh();
+			}
+			if( kd.core.InputEdge.pressed(hxd.Key.J) || kd.core.InputEdge.pressed(hxd.Key.ENTER) ) {
+				se.playSe("Click");
+				if( phase == 1 ) {
+					// パートナー → profile1 (sub_475730 记 id+1) → 状态 15
+					kd.core.StoryData.fromBase(kd.core.StoryData.profiles[1], browseId);
+					game.gotoMatchup();
+				} else {
+					// しようするキャラ → profile[editIdx] → 下一人 / 同伴 / くみあわせ
+					kd.core.StoryData.fromBase(kd.core.StoryData.profiles[kd.core.StoryData.editIdx], browseId);
+					nextFlow();
+					if( game.storySelectPhase == 3 ) browseId = 0;
+				}
+			}
+			if( kd.core.InputEdge.pressed(hxd.Key.K) || kd.core.InputEdge.pressed(hxd.Key.ESCAPE) ) {
+				game.gotoStoryEdit(kd.core.StoryData.editIdx);
+			}
+			return;
+		}
+
+		// ---------- legacy 相位 (-1): かちぬき等直入 ----------
 		if( kd.core.InputEdge.pressed(hxd.Key.LEFT) || kd.core.InputEdge.pressed(hxd.Key.A) ) {
 			if( currentSelectingPlayer == 0 ) {
 				p1CharId = (p1CharId + Assets.chars.length - 1) % Assets.chars.length;
 			} else {
 				p2CharId = (p2CharId + Assets.chars.length - 1) % Assets.chars.length;
 			}
-			kd.res.SoundBank.playSe("Cursour");
+			se.playSe("Cursour");
 			refresh();
 		}
 		if( kd.core.InputEdge.pressed(hxd.Key.RIGHT) || kd.core.InputEdge.pressed(hxd.Key.D) ) {
@@ -191,20 +302,16 @@ class StoryCharSelectState extends h2d.Object {
 			} else {
 				p2CharId = (p2CharId + 1) % Assets.chars.length;
 			}
-			kd.res.SoundBank.playSe("Cursour");
+			se.playSe("Cursour");
 			refresh();
 		}
 
-		// 确认键 J / ENTER
 		if( kd.core.InputEdge.pressed(hxd.Key.J) || kd.core.InputEdge.pressed(hxd.Key.ENTER) ) {
-			// 确认音 (原版 L39874: 锁定播 Click)
-			kd.res.SoundBank.playSe("Click");
+			se.playSe("Click");
 			if( currentSelectingPlayer == 0 && !game.p2Cpu ) {
-				// 双人故事模式: 继续选择 2P 搭档
 				currentSelectingPlayer = 1;
 				refresh();
 			} else {
-				// 选人完成 -> 启动关卡战斗
 				game.p1Char = p1CharId;
 				game.p2Char = p2CharId;
 				game.stageId = 1;
@@ -212,7 +319,6 @@ class StoryCharSelectState extends h2d.Object {
 			}
 		}
 
-		// 返回键 K / ESC
 		if( kd.core.InputEdge.pressed(hxd.Key.K) || kd.core.InputEdge.pressed(hxd.Key.ESCAPE) ) {
 			if( currentSelectingPlayer == 1 ) {
 				currentSelectingPlayer = 0;

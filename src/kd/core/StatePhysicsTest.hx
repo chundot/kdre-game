@@ -84,18 +84,45 @@ class StatePhysicsTest {
 		f.punch = 11;
 		f.kick = 22;
 		f.thw = 33;
+		f.weapon = 44;
+		f.agl = 0;
+		f.jmp = 0;
+		var b = new Battle();
 		var ok = true;
-		for( aid in [123, 125, 127, 129] ) {
+		// 招式攻击力 (sub_426990 系数): 站立/走り = 属性, 跳び = 1.5×, 武器 = +508
+		for( aid in [123, 125, 129] ) {
 			f.actionId = aid;
-			ok = ok && Battle.damageBase(f) == 22;
+			ok = ok && b.attackPower(f) == 22;
 		}
-		for( aid in [124, 126, 128, 130] ) {
+		for( aid in [124, 126, 130] ) {
 			f.actionId = aid;
-			ok = ok && Battle.damageBase(f) == 11;
+			ok = ok && b.attackPower(f) == 11;
 		}
+		f.actionId = 127;
+		ok = ok && b.attackPower(f) == 33;
+		f.actionId = 128;
+		ok = ok && b.attackPower(f) == 16;
 		f.actionId = 134;
-		ok = ok && Battle.damageBase(f) == 33;
-		return report('damageBase 踢/拳/投技属性', ok);
+		ok = ok && b.attackPower(f) == 44;
+		// 防御值状态加成 (sub_417924)
+		var t = new Fighter();
+		t.defense = 40;
+		t.actionId = 0;
+		ok = ok && b.defenseStat(t) == 40;
+		t.actionId = 33;
+		ok = ok && b.defenseStat(t) == 60;   // 受击硬直 ×150%
+		t.actionId = 45;
+		ok = ok && b.defenseStat(t) == 70;   // 被抓 ×175%
+		// 最终伤害 dmg = 4×atk/def, 下限 1 (异朝向 = 正面)
+		t.actionId = 0;
+		t.facing = -1;
+		f.facing = 1;
+		ok = ok && b.computeDamage(f, t, 44) == 4;
+		ok = ok && b.computeDamage(f, t, 5) == 1;
+		// 同朝向 = 背袭 → 防御 ×85/100 → 伤害升高
+		t.facing = 1;
+		ok = ok && b.computeDamage(f, t, 44) == Std.int(4 * 44 / Std.int(40 * 85 / 100));
+		return report('attackPower/defenseStat/computeDamage 招式系数与防御管线', ok);
 	}
 
 	static function testClaimHit():Bool {

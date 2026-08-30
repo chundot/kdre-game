@@ -12,6 +12,11 @@ class InputEdge {
 	static var downState:Map<Int, Bool> = new Map();
 	static var registered = false;
 
+	/** 本逻辑 tick 内新按下的键码 (改键顺序捕获用, endTick 清空) */
+	public static var pressedCodes:Array<Int> = [];
+	/** 本逻辑 tick 内新松开的键码 (改键按下→松开写表用, endTick 清空) */
+	public static var releasedCodes:Array<Int> = [];
+
 	public static function init() {
 		if( registered ) return;
 		registered = true;
@@ -25,8 +30,10 @@ class InputEdge {
 				if( downState.get(e.keyCode) == true ) return;
 				downState.set(e.keyCode, true);
 				pending.set(e.keyCode, true);
+				pressedCodes.push(e.keyCode);
 			case EKeyUp:
 				downState.set(e.keyCode, false);
+				releasedCodes.push(e.keyCode);
 			default:
 		}
 	}
@@ -39,5 +46,7 @@ class InputEdge {
 	/** 每个逻辑 tick 结束后调用: 清空已消费/未消费的沿 */
 	public static function endTick() {
 		for( k in pending.keys() ) pending.set(k, false);
+		if( pressedCodes.length > 0 ) pressedCodes = [];
+		if( releasedCodes.length > 0 ) releasedCodes = [];
 	}
 }

@@ -30,7 +30,9 @@ class CharData {
 						faceId: p(parts[1]), headId: p(parts[2]), skinId: p(parts[3]), typeId: p(parts[4]),
 						hp: p(parts[5]), punch: p(parts[6]), kick: p(parts[7]), thw: p(parts[8]),
 						weapon: p(parts[9]), wt: p(parts[10]), agl: p(parts[11]), jmp: p(parts[12]),
-						rev: p(parts[13]), def: p(parts[14]),
+						// 列位订正 (sub_45B346 L47106-47107): 表头写作 Rev 的列13 实际是ぼうぎょ(+512 防御),
+						// 写作 Def 的列14 实际是りばーす(+518, 档案值 = 8×列/10)
+						rev: p(parts[14]), def: p(parts[13]),
 						specials: specials
 					});
 				}

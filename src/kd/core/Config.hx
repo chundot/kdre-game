@@ -25,6 +25,14 @@ class Config {
 	/** 14 种武器出现率点数 (合计 ≤140) */
 	public static var weaponPoints:Array<Int> = [10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10];
 
+	/** 键位绑定表 (原版 byte_4B9410 槽+92..+102 的 11 键/人): [玩家][槽] → VK 码。
+	 *  槽序: 0=上 1=下 2=左 3=右 4=拳(T1) 5=踢(T2) 6=防(T3) 7=T4 8=T5 9=Select 10=Start。
+	 *  コンフィグ→キーコンフィグ 改键写这里, 战斗 PlayerInput 每 tick 读取 (原版 :42721 即时生效)。 */
+	public static var keyBindings:Array<Array<Int>> = [
+		[38, 40, 37, 39, 74, 75, 76, 90, 88, 16, 13], // 1P: ↑↓←→ + J/K/L + Z/X + Shift/Enter
+		[87, 83, 65, 68, 70, 71, 72, 75, 76, 17, 16], // 2P: WASD + F/G/H + K/L + Ctrl/Shift
+	];
+
 	// バトルモード「そのほかのせってい」6 项中的战斗规则项 (原版 manager+79/80/76/99/100, 即时生效)
 	public static var itemSpawn:Bool = true;      // アイテムのしゅつげん
 	public static var friendlyFire:Bool = false;  // みかたどうしのあたりはんてい
@@ -57,6 +65,14 @@ class Config {
 					var arr:Array<Dynamic> = o.get("wp");
 					for( i in 0...14 ) weaponPoints[i] = arr != null && i < arr.length ? arr[i] : 10;
 				}
+				if( o.exists("kb") ) {
+					var arr:Array<Dynamic> = o.get("kb");
+					for( p in 0...2 ) {
+						if( arr == null || p >= arr.length ) continue;
+						var row:Array<Dynamic> = arr[p];
+						for( k in 0...11 ) if( row != null && k < row.length ) keyBindings[p][k] = row[k];
+					}
+				}
 			}
 		} catch( e:Dynamic ) { trace('[CFG] load fail: $e'); }
 		#end
@@ -67,10 +83,12 @@ class Config {
 		try {
 			var wp = [];
 			for( p in weaponPoints ) wp.push(p);
+			var kb = [];
+			for( row in keyBindings ) kb.push(row.copy());
 			var s = haxe.Json.stringify({
 				fps: fpsDisplay, spd: speedIndex, hs: hitStop, sc: sameChar,
 				dd: damageDisplay, wc: weaponCount, abg: attackButtonGuard,
-				rmt: randomMartialType, wp: wp
+				rmt: randomMartialType, wp: wp, kb: kb
 			});
 			js.Browser.window.localStorage.setItem("kd.cfg", s);
 		} catch( e:Dynamic ) { trace('[CFG] save fail: $e'); }

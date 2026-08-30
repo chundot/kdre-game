@@ -65,7 +65,7 @@ class StageView {
 		parent.addChild(root);
 		var n = StringTools.lpad(Std.string(stageId), "0", 2);
 
-		var remain = 3;
+		var remain = 4;
 		var done = function() {
 			remain--;
 			if( remain <= 0 ) {
@@ -99,9 +99,10 @@ class StageView {
 			done();
 		});
 
-		// 影子
+		// 影子 (计入完成计数: 否则 onDone 先于影子到达, BattleScene 的 setShadow 永远不执行)
 		Kd.load("Graphic/Shadow.bmp", b -> Bmp.parse(b), bmp -> {
-			shadowTile = Bmp2Tile.get("shadow", bmp, bmp.palette, 0);
+			if( bmp != null ) shadowTile = Bmp2Tile.get("shadow", bmp, bmp.palette, 0);
+			done();
 		});
 	}
 

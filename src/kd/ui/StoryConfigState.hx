@@ -1,24 +1,27 @@
 package kd.ui;
 
 /**
- * StoryConfigState — 故事模式专属设置 (复刻 KD.exe 状态 4: sub_47482E / sub_47494F / sub_474BC1)。
- * 完美对齐原版截图 3:
- * - 标题窗口 "ストーリーモードコンフィグ" (12,1 / 17x3);
- * - 主窗口 (8,5 / 24x18): 包含难度、队友碰撞、CPU组合、武器数、参赛队伍数、同时对战队伍数、合体技等;
- * - 底部原版多行说明联动。
+ * StoryConfigState — ストーリーモードコンフィグ (复刻 KD.exe 状态 4: init sub_47482E / 帧 sub_474BC1)。
+ * 按 C 实测 9 项表 (字符串地址 0x4B6FF8..0x4B7124):
+ *   なんいど(ちょやさ/やさしい/ふつう/むずかしい/ちょむず) みかたどうしのあたりはんてい(OFF/ON)
+ *   ＣＰＵチームのくみあわせ(ファイル/ランダム) ぶきのかず(0..8) さんかするチームすう(2..16)
+ *   いちどにたたかうチームすう(2..4, 总队伍数强制为其倍数) がったいわざのしよう(OFF/ON)
+ *   ちけいダメージ(なし/あり) そくしちけい(あり/なし)
+ * - 光标 `>>` 实心 (sub_4805DF); 滚动箭头 ▲▼ 按 tick/5%2 闪烁 (L63301-63319, 10 帧周期);
+ * - 任意项上确认 → 自创编辑流程 (+112==3 → +108=13, L57271-57289); 取消 → 模式菜单。
  */
 class StoryConfigState extends h2d.Object {
 
 	static final ITEMS = [
 		"なんいど",
 		"みかたどうしのあたりはんてい",
-		"CPUチームのくみあわせ",
+		"ＣＰＵチームのくみあわせ",
 		"ぶきのかず",
 		"さんかするチームすう",
 		"いちどにたたかうチームすう",
 		"がったいわざのしよう",
-		"ちけいからのダメージ",
-		"そくしするちけい",
+		"ちけいダメージ",
+		"そくしちけい",
 	];
 
 	static final DESCS = [
@@ -33,27 +36,15 @@ class StoryConfigState extends h2d.Object {
 		"そくしするちけいを　ゆうこうにするかどうかを　せっていします",
 	];
 
-	static final DIFFICULTIES = ["やさしい", "ふつう", "むずかしい"];
+	static final DIFFICULTIES = ["ちょやさ", "やさしい", "ふつう", "むずかしい", "ちょむず"];
 	static final CPU_COMBOS = ["ファイル", "ランダム"];
-
-	public static var difficulty:Int = 1; // 0=やさしい, 1=ふつう, 2=むずかしい
-	public static var friendlyFire:Bool = false;
-	public static var cpuCombo:Int = 0;
-	// 武器数与其他设置界面共享同一持久化来源 (kd.core.Config)
-	public static var weaponCount(get, set):Int;
-	static function get_weaponCount() return kd.core.Config.weaponCount;
-	static function set_weaponCount(v:Int) { kd.core.Config.weaponCount = v; kd.core.Config.save(); return v; }
-	public static var totalTeams:Int = 8;
-	public static var battleTeams:Int = 4;
-	public static var combineMove:Bool = true;
-	public static var groundDamage:Bool = true;
-	public static var instantKillGround:Bool = true;
 
 	var game:kd.core.Game;
 	var sel:Int = 0;
 	var scrollOffset:Int = 0;
 	var itemRoot:h2d.Object;
 	var cursorIcon:h2d.Bitmap;
+	var upArrow:h2d.Bitmap;
 	var downArrow:h2d.Bitmap;
 	var descRoot:h2d.Object;
 	var tickCount = 0;
@@ -69,25 +60,20 @@ class StoryConfigState extends h2d.Object {
 		if( built ) return;
 		built = true;
 
-		// 1. 背景 (System04.bmp)
 		UiKit.menuBackground(this);
 
-		// 2. 标题窗口 (12,1 / 17x3)
+		// 标题窗 (sub_47482E: 0x4B3E50 ストーリーモードコンフィグ)
 		UiKit.menuWindowTiles(this, 12, 1, 17, 3, true);
 		KFont.drawText(this, 160, 14, "ストーリーモードコンフィグ", 4);
 
-		// 3. 主窗口 (8,5 / 24x18)
-		UiKit.menuWindowTiles(this, 8, 5, 24, 18, true);
+		// 主窗 (25x16 → 可见 7 行 + 滚动)
+		UiKit.menuWindowTiles(this, 8, 5, 25, 16, true);
 
-		// 光标
 		cursorIcon = new h2d.Bitmap(KFont.sheet.sub(8 * (54 % 16), 8 * Std.int(54 / 16), 8, 8), this);
-		cursorIcon.x = 76;
-		cursorIcon.y = 58;
-
-		// 下翻页箭头
+		upArrow = new h2d.Bitmap(KFont.sheet.sub(8 * (198 % 16), 8 * Std.int(198 / 16), 8, 8), this);
 		downArrow = new h2d.Bitmap(KFont.sheet.sub(8 * (200 % 16), 8 * Std.int(200 / 16), 8, 8), this);
-		downArrow.x = 160;
-		downArrow.y = 170;
+		upArrow.x = 156;
+		downArrow.x = 156;
 
 		itemRoot = new h2d.Object(this);
 		refreshItems();
@@ -104,25 +90,29 @@ class StoryConfigState extends h2d.Object {
 			var y = 58 + i * 16;
 			KFont.drawText(itemRoot, 88, y, ITEMS[idx]);
 			var valStr = getValueString(idx);
-			if( valStr != "" ) {
-				KFont.drawRight(itemRoot, 240, y, valStr);
-			}
+			if( valStr != "" ) KFont.drawRight(itemRoot, 240, y, valStr);
 		}
+		cursorIcon.x = 76;   // 项目文本 x=88 左侧 (原版 `>>` 实心光标 sub_4805DF)
 		cursorIcon.y = 58 + (sel - scrollOffset) * 16;
-		downArrow.visible = (scrollOffset < ITEMS.length - 7);
+		upArrow.y = 40;
+		downArrow.y = 170;
+		// ▲▼ 闪烁 (原版 L63301-63319: tick/5%2==0 才画); 滚动箭头仅在可滚动方向显示
+		var blink = (Std.int(tickCount / 5) % 2) == 0;
+		upArrow.visible = (scrollOffset > 0) && blink;
+		downArrow.visible = (scrollOffset < ITEMS.length - 7) && blink;
 	}
 
 	function getValueString(idx:Int):String {
 		return switch( idx ) {
-			case 0: DIFFICULTIES[difficulty % DIFFICULTIES.length];
-			case 1: friendlyFire ? "ON" : "OFF";
-			case 2: CPU_COMBOS[cpuCombo % CPU_COMBOS.length];
-			case 3: Std.string(weaponCount);
-			case 4: Std.string(totalTeams);
-			case 5: Std.string(battleTeams);
-			case 6: combineMove ? "ON" : "OFF";
-			case 7: groundDamage ? "ON" : "OFF";
-			case 8: instantKillGround ? "ON" : "OFF";
+			case 0: DIFFICULTIES[kd.core.StoryData.difficulty % DIFFICULTIES.length];
+			case 1: kd.core.StoryData.friendlyFire ? "ＯＮ" : "ＯＦＦ";
+			case 2: CPU_COMBOS[kd.core.StoryData.cpuCombo % CPU_COMBOS.length];
+			case 3: KFont.fw(kd.core.StoryData.weaponCount);
+			case 4: KFont.fw(kd.core.StoryData.totalTeams);
+			case 5: KFont.fw(kd.core.StoryData.battleTeams);
+			case 6: kd.core.StoryData.combineMove ? "ＯＮ" : "ＯＦＦ";
+			case 7: kd.core.StoryData.groundDamage ? "あり" : "なし";
+			case 8: kd.core.StoryData.instantKillGround ? "あり" : "なし";
 			default: "";
 		};
 	}
@@ -140,7 +130,6 @@ class StoryConfigState extends h2d.Object {
 			sel = (sel + ITEMS.length - 1) % ITEMS.length;
 			if( sel < scrollOffset ) scrollOffset = sel;
 			else if( sel >= scrollOffset + 7 ) scrollOffset = sel - 6;
-			// 光标音 (原版故事菜单态 L47648/L47748/L49492 同模式: 光标移动播 Cursour)
 			kd.res.SoundBank.playSe("Cursour");
 			refreshItems();
 			updateDesc();
@@ -159,31 +148,38 @@ class StoryConfigState extends h2d.Object {
 		if( kd.core.InputEdge.pressed(hxd.Key.RIGHT) || kd.core.InputEdge.pressed(hxd.Key.D) ) change = 1;
 
 		if( change != 0 ) {
+			var S = kd.core.StoryData;
 			switch( sel ) {
-				case 0: difficulty = (difficulty + DIFFICULTIES.length + change) % DIFFICULTIES.length;
-				case 1: friendlyFire = !friendlyFire;
-				case 2: cpuCombo = (cpuCombo + CPU_COMBOS.length + change) % CPU_COMBOS.length;
-				case 3: weaponCount = (weaponCount + 9 + change) % 9;
-				case 4: totalTeams = Math.round(Math.max(2, Math.min(8, totalTeams + change)));
-				case 5: battleTeams = Math.round(Math.max(2, Math.min(4, battleTeams + change)));
-				case 6: combineMove = !combineMove;
-				case 7: groundDamage = !groundDamage;
-				case 8: instantKillGround = !instantKillGround;
+				case 0: S.difficulty = (S.difficulty + DIFFICULTIES.length + change) % DIFFICULTIES.length;
+				case 1: S.friendlyFire = !S.friendlyFire;
+				case 2: S.cpuCombo = (S.cpuCombo + CPU_COMBOS.length + change) % CPU_COMBOS.length;
+				case 3: S.weaponCount = (S.weaponCount + 9 + change) % 9;
+				case 4:
+					// さんかするチームすう 2..16, 且强制为 いちどにたたかうチームすう 的倍数 (L69876-69880)
+					var v = S.totalTeams + change;
+					v = Std.int(Math.max(2, Math.min(16, v)));
+					var b = Std.int(Math.max(2, S.battleTeams));
+					v = Std.int(v / b) * b;
+					if( v < b ) v = b;
+					S.totalTeams = v;
+				case 5:
+					// いちどにたたかうチームすう 2..4 (L69862-69874); 调整后总队伍数取倍数
+					S.battleTeams = Std.int(Math.max(2, Math.min(4, S.battleTeams + change)));
+					var b = S.battleTeams;
+					S.totalTeams = Std.int(Math.max(b, Std.int(S.totalTeams / b) * b));
 			}
+			kd.res.SoundBank.playSe("Cursour");
 			refreshItems();
 		}
 
 		if( kd.core.InputEdge.pressed(hxd.Key.J) || kd.core.InputEdge.pressed(hxd.Key.ENTER) ) {
-			// 确认音 (原版故事菜单态 L47666/L47754 同模式: 确认播 Click)
+			// 任意项确认 → 自创编辑流程 (原版 L57271-57289: +112==3 → +108=13)
 			kd.res.SoundBank.playSe("Click");
-			if( sel < ITEMS.length - 1 ) {
-				sel++;
-				if( sel >= scrollOffset + 7 ) scrollOffset = sel - 6;
-				refreshItems();
-				updateDesc();
-			} else {
-				game.gotoStoryCharSelect();
-			}
+			var players = game.storyPlayerCount;
+			kd.core.StoryData.reset();
+			kd.core.StoryData.editMode = players;
+			kd.core.StoryData.editIdx = 0;
+			game.gotoStoryEdit(0);
 		}
 
 		if( kd.core.InputEdge.pressed(hxd.Key.K) || kd.core.InputEdge.pressed(hxd.Key.ESCAPE) ) {

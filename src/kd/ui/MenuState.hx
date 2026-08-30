@@ -441,6 +441,8 @@ class MenuState extends h2d.Object {
 							// かちぬき (原版相位 10/11 → 状态 22; 复刻近似为单人选人)
 							game.mode = (hxd.Key.isDown(hxd.Key.L) || hxd.Key.isDown(hxd.Key.C)) ? 4 : 3;
 							game.p2Cpu = true;
+							game.storySelectPhase = -1; // legacy 选人直入战斗
+							kd.core.StoryData.editMode = 0;
 							closeAll();
 							game.gotoStoryCharSelect();
 						default:

@@ -78,6 +78,8 @@ class BattleState extends h2d.Object {
 	}
 
 	public function tick() {
+		// 原版状态 10: 全量模拟但**不轮询输入设备** (人类输入封锁, 角色待机姿态); 120 tick 后开战
+		kd.core.Battle.inputLock = (phase == 0);
 		if( phase == 0 ) {
 			readyTick++;
 			if( holdReady ) readyTick = 20; // 定在 READY? 亮相位 (20/10=2 偶数亮)
@@ -106,6 +108,10 @@ class BattleState extends h2d.Object {
 			winTick = 0;
 			winTeam = battle.battle.winnerTeam;
 			showWinText(winTeam);
+			// 故事模式: 玩家场实战名次 → 积分, CPU 场按槽序自动结算, 章推进 (状态 16 sub_45C809)
+			if( game.mode == 1 && kd.core.StoryData.battles.length > 0 ) {
+				kd.core.StoryData.applyBattleResult(winTeam, battle.battle.elimOrder);
+			}
 		}
 	}
 

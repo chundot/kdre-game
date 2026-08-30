@@ -230,7 +230,9 @@ class AnteroomState extends h2d.Object {
 			kd.res.SoundBank.playSe("Click");
 			// 确认分派 (sub_45E773 L48569-587): 0 次战 / 1 ステータス / 2 ランキング / 3 きろく
 			switch( sel ) {
-				case 0: game.gotoBattle();          // つぎのしあい
+				case 0:
+					// つぎのしあい: 故事模式 → くみあわせひょう 重抽签 (状态 15); 其余模式再战
+					if( game.mode == 1 ) game.gotoMatchup(); else game.gotoBattle();
 				case 1: game.gotoCharSelect();      // ステータス (复刻: 转选人)
 				case 2: game.gotoStageSelect();     // ランキング (复刻: 转选关)
 				default: game.gotoTitle();          // きろく (复刻: 转标题)

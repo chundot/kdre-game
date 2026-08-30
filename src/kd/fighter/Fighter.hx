@@ -63,10 +63,14 @@ class Fighter {
 	public var punch:Int = 0;
 	public var kick:Int = 0;
 	public var thw:Int = 0;
+	public var weapon:Int = 0;                 // +508 武器攻击基数 (sub_41F380)
+	public var wt:Int = 0;                     // +510 武器投基数 (sub_41F52F)
 	public var agl:Int = 0;
 	public var jmp:Int = 0;
-	public var rev:Int = 0;
+	public var rev:Int = 0;                    // +518 りばーす
 	public var def:Int = 0;
+	public var faceId:Int = 0;                 // 自创角色也能带正确脸 (HUD/预览用)
+	public var headId:Int = 0;
 	public var name:String;
 	public var charId:Int;                     // CharData 索引
 	public var team:Int = 0;                   // 队伍
@@ -116,10 +120,14 @@ class Fighter {
 		punch = def.punch;
 		kick = def.kick;
 		thw = def.thw;
+		weapon = def.weapon;
+		wt = def.wt;
 		agl = def.agl;
 		jmp = def.jmp;
 		rev = def.rev;
 		defense = def.def;
+		faceId = def.faceId;
+		headId = def.headId;
 	}
 
 	public var defense:Int = 0;
@@ -158,7 +166,7 @@ class Fighter {
 		if( dead ) return;
 		if( hitStop > 0 ) { hitStop--; return; }
 		animTick++;
-		if( brain != null ) {
+		if( brain != null && !kd.core.Battle.inputLock ) {
 			if( input == null ) input = new kd.core.PlayerInput(-1);
 			brain.tick();
 		}
@@ -582,7 +590,8 @@ class Fighter {
 		var yPx = Std.int(wy / 100);
 
 		if( !airborne ) {
-			// 站立: 硬吸附到当前格地面 (sub_4126CE 采样前吸附)
+			// 站立: 吸附到当前格地面 (sub_4126CE 采样前吸附)。
+			// 台阶落差 >3px (超过坡道每像素 ±2px 的连续变化) → 转入下坠, 不瞬移到低处地面。
 			var g = st.groundPx(xPx, yPx);
 			if( g == kd.stage.StageMap.PIT ) {
 				// 站立点消失 (坑): 转入下坠
@@ -590,8 +599,14 @@ class Fighter {
 				velZ = 0;
 				gravity = 30;
 			} else if( g != kd.stage.StageMap.WALL ) {
-				wz = -g * 100;
-				groundRefPx = g;
+				if( g - groundRefPx > 3 ) {
+					airborne = true;
+					velZ = 0;
+					gravity = 30;
+				} else {
+					wz = -g * 100;
+					groundRefPx = g;
+				}
 			}
 			return;
 		}
@@ -685,6 +700,15 @@ class Fighter {
 			if( chip < 1 ) chip = 1;
 			hp -= chip;
 			lastDamage = chip;
+			// 防御击退 (§3.6: 地面 +340=100×方向, ax=-+340/5; 空中 vx/=2, +340=50×方向, +348=-60)
+			var gdir = wx >= from.wx ? 1 : -1;
+			if( airborne ) {
+				velX = Std.int(velX / 2) + 50 * gdir;
+				velZ = -60;
+			} else {
+				velX = 100 * gdir;
+				decX = -20 * gdir;
+			}
 			if( guardHits >= 8 ) {
 				guardHits = 0;
 				hitStop = 6;
@@ -709,32 +733,36 @@ class Fighter {
 		// 击退方向: 背离攻击者
 		var dir = wx >= from.wx ? 1 : -1;
 		switch( type ) {
-			case 0: // 轻攻击: 硬直小击退 (贴地滑动)
+			case 0: // 轻攻击: 硬直小击退 (地面 +340=100×方向, ax=-+340/5, §3.6)
 				setState(Aids.HIT1);
-				bufX = 80 * dir;
+				velX = 80 * dir;
+				decX = -16 * dir;
 				invuln = 12;
-			case 1: // 重攻击 → 击飞腾空 (vz<0 向上, 原版 -300..-500 档)
+			case 1: // 重攻击 → 击飞腾空 (vz<0 向上, 原版 -300..-500 档; 水平速度持久至落地)
 				setState(Aids.LAUNCH);
-				bufX = 260 * dir;
+				velX = 260 * dir;
+				decX = -Std.int(260 / 30) * dir;
 				velZ = -650;
 				gravity = 30;
 				airborne = true;
 				invuln = 12;
 			case 2: // 投掷 → 弧线甩飞
 				setState(Aids.LAUNCH_ARC);
-				bufX = 340 * dir;
+				velX = 340 * dir;
+				decX = -11 * dir;
 				velZ = -850;
 				gravity = 30;
 				airborne = true;
 				invuln = 12;
 			case 3: // 触电
 				setState(Aids.SHOCK1);
-				bufX = 0;
 				velX = 0;
+				velZ = 0;
 				invuln = 20;
 			case 4: // 高空抛物线重击
 				setState(Aids.LAUNCH_HEAVY);
-				bufX = 300 * dir;
+				velX = 300 * dir;
+				decX = -10 * dir;
 				velZ = -900;
 				gravity = 30;
 				airborne = true;
