@@ -23,6 +23,7 @@ class Battle {
 	public var onHurt:(Fighter)->Void = null;
 	public var onHit:(Fighter, Fighter)->Void = null;
 	public var onKo:(Fighter)->Void = null;
+	public var onFall:(Fighter)->Void = null;
 	/** attacker/target 槽对最近结算过的攻击动作序号。 */
 	var lastHitSerial:Map<String, Int> = new Map();
 	/** 本场队伍全灭顺序 (先灭在前; 故事模式积分用, 原版 +13044 名次) */
@@ -35,17 +36,33 @@ class Battle {
 	/** 开战准备期输入封锁 (原版状态 10 sub_44E5BA 不轮询输入设备; READY/FIGHT 120 tick)。 */
 	public static var inputLock:Bool = false;
 
-	/** Fighter.ko 通知入口: 生存模式入复活队列, 再广播 */
+	/** Fighter.ko 通知入口：生存模式只为 CPU 槽安排延迟换人。 */
 	public function notifyKo(f:Fighter) {
-		if( respawnMode ) respawnQueue.push(f);
+		if( survivalMode && f.team != 0 ) {
+			survivalStreak++;
+			var base = 3.0 * (survivalStreak + 10);
+			var factor = switch( survivalDifficulty ) {
+				case 0: 2.0;
+				case 1: 1.5;
+				case 3: 0.75;
+				case 4: 0.5;
+				default: 1.0;
+			};
+			respawnQueue.push({ f: f, ticks: Std.int(base * factor) });
+			if( onSurvivalWin != null ) onSurvivalWin(survivalStreak);
+		}
 		if( onKo != null ) onKo(f);
 	}
 	public var onLand:(Fighter)->Void = null;
 
 	public var cameraX:Float = 0;
 	public var viewW = 320;
-	public var respawnMode:Bool = false; // 生存模式: KO 后复活续战
-	var respawnQueue:Array<Fighter> = [];
+	public var survivalMode:Bool = false;
+	public var survivalDifficulty:Int = 0;
+	public var survivalStreak:Int = 0;
+	public var onSurvivalWin:(Int)->Void = null;
+	public var onSurvivalRespawn:(Fighter)->Void = null;
+	var respawnQueue:Array<{ f:Fighter, ticks:Int }> = [];
 
 	/** 命中窗口表: [aid, tickStart, tickEnd] */
 	static final HIT_WINDOWS:Array<Array<Int>> = [
@@ -58,6 +75,7 @@ class Battle {
 		onLand = f -> {};
 		onHurt = f -> {};
 		onKo = f -> {};
+		onFall = f -> {};
 		onHit = (a, t) -> {};
 	}
 
@@ -118,7 +136,7 @@ class Battle {
 		for( f in fighters ) {
 			if( f.heldBy != null ) continue;   // 抓投锁定位由 syncHeld 处理
 			f.syncHeld();
-			f.physics(map, _ -> {});
+			f.physics(map, onFall);
 		}
 		for( f in fighters ) {
 			if( f.heldBy == null ) continue;
@@ -143,13 +161,20 @@ class Battle {
 		// 6. 相机
 		updateCamera();
 
-		// 7. 队伍全灭顺序 (先灭先记) + KO 结算 (生存模式: 车轮复活)
+		// 7. 队伍全灭顺序 (先灭先记) + 生存模式 CPU 延迟换人
 		trackElim();
-		if( respawnMode && respawnQueue.length > 0 ) {
-			var f = respawnQueue.shift();
-			f.revive(f.maxHp);
-			placeFighter(f, Std.int(60 + Math.random() * ((stage != null ? stage.stageW : 496) - 120)));
-			f.hitStop = 40;
+		for( i in 0...respawnQueue.length ) respawnQueue[i].ticks--;
+		var i = respawnQueue.length - 1;
+		while( i >= 0 ) {
+			var entry = respawnQueue[i];
+			if( entry.ticks <= 0 ) {
+				respawnQueue.splice(i, 1);
+				if( onSurvivalRespawn != null ) onSurvivalRespawn(entry.f);
+				entry.f.revive(entry.f.maxHp);
+				placeFighter(entry.f, Std.int(60 + Math.random() * ((stage != null ? stage.stageW : 496) - 120)));
+				entry.f.hitStop = 40;
+			}
+			i--;
 		}
 		checkFinish();
 	}
@@ -330,6 +355,16 @@ class Battle {
 	}
 
 	function checkFinish() {
+		if( survivalMode ) {
+			var playerAlive = false;
+			for( f in fighters ) if( f.team == 0 && !f.dead ) playerAlive = true;
+			if( !playerAlive ) {
+				finished = true;
+				winnerTeam = 1;
+				if( onFinish != null ) onFinish(winnerTeam);
+			}
+			return;
+		}
 		var teams = new Map<Int, Bool>();
 		var aliveTeams = new Map<Int, Bool>();
 		for( f in fighters ) {

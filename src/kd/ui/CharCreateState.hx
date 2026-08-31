@@ -48,6 +48,7 @@ class CharCreateState extends h2d.Object {
 	var infoRoot:h2d.Object;
 	var gridRoot:h2d.Object;
 	var cursorIcon:h2d.Bitmap;
+	var playerCursor:h2d.Bitmap;
 	var descRoot:h2d.Object;
 	var choiceRoot:h2d.Object;
 	var dateSel:Int = 0;          // 誕生日副光标 +2528: 0=月 1=日 (最后调整的方向)
@@ -80,7 +81,8 @@ class CharCreateState extends h2d.Object {
 		UiKit.menuWindowTiles(this, 6, 7, 28, 17, true);
 		gridRoot = new h2d.Object(this);
 
-		cursorIcon = new h2d.Bitmap(KFont.sheet.sub(8 * (54 % 16), 8 * Std.int(54 / 16), 8, 8), this);
+		cursorIcon = new h2d.Bitmap(KFont.pairGlyphTile(">>"), this);
+		playerCursor = new h2d.Bitmap(KFont.playerCursorTile(editIdx), this);
 
 		refreshInfo();
 		refreshGrid();
@@ -149,17 +151,20 @@ class CharCreateState extends h2d.Object {
 			KFont.drawText(choiceRoot, 16, 208, (editIdx + 1) + "Ｐさん　オリジナルの　キャラを　エディットしますか？");
 			KFont.drawText(choiceRoot, 124, 224, "します");
 			KFont.drawText(choiceRoot, 172, 224, "しません");
-			cursorIcon.x = (promptSel == 0 ? 112 : 160);
-			cursorIcon.y = 224;
-			cursorIcon.visible = true;
+			cursorIcon.visible = false;
+			playerCursor.x = (promptSel == 0 ? 112 : 160);
+			playerCursor.y = 224;
+			playerCursor.visible = true;
 		} else if( row == 3 ) {
 			KFont.drawText(choiceRoot, 96, 208, "これで　いいですか？");
 			KFont.drawText(choiceRoot, 124, 224, "いいよ！");
 			KFont.drawText(choiceRoot, 172, 224, "だめだ！");
-			cursorIcon.x = (confirmSel == 0 ? 112 : 160);
-			cursorIcon.y = 224;
-			cursorIcon.visible = true;
+			cursorIcon.visible = false;
+			playerCursor.x = (confirmSel == 0 ? 112 : 160);
+			playerCursor.y = 224;
+			playerCursor.visible = true;
 		} else {
+			playerCursor.visible = false;
 			cursorIcon.visible = row == 0;
 			var msg = row == 0 ? "なまえを　にゅうりょく　してください"
 				: row == 1 ? "せいたんびを　せってい　してください"

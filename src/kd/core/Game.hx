@@ -43,6 +43,20 @@ class Game {
 	public var participants:Int = 4;
 	public var players:Int = 1;
 	public var cpus:Int = 3;
+	/** バトル向导跨状态数据：队容量/人类所属队，以及选人页写入的全部场内槽。 */
+	public var battleTeamSizes:Array<Int> = [2, 2];
+	public var battlePlayerTeams:Array<Int> = [0];
+	public var battleChars:Array<Int> = [];
+	public var battlePals:Array<Int> = [];
+	public var battleTypes:Array<Int> = [];
+	public var battleTeams:Array<Int> = [];
+	/** 每个 Battle 槽的控制者：0..3=PlayerInput，-1=CPU。 */
+	public var battleControllers:Array<Int> = [];
+	public var battleHps:Array<Int> = [];
+	public var knockout:KnockoutData = new KnockoutData();
+	public var survivalDifficulty:Int = 0;
+	public var survivalStreak:Int = 0;
+	public var survivalNewRecord:Bool = false;
 	// ストーリーモード プレイにんずう (原版 +11968, 相位 8 写入)
 	public var storyPlayerCount:Int = 1;
 	public var p1Cpu:Bool = false;
@@ -51,6 +65,62 @@ class Game {
 	// ストーリーモード 流程 (原版状态 13/14/15): 编辑玩家序号 / 状态 14 相位 (-1=legacy)
 	public var storyEditIdx:Int = 0;
 	public var storySelectPhase:Int = -1;
+
+	/** 人数向导开始时恢复原版的两队顺序均分。 */
+	public function resetBattleTeams() {
+		var left = Std.int(participants / 2);
+		battleTeamSizes = [left, participants - left];
+		battlePlayerTeams = [];
+		var p = 0;
+		for( t in 0...battleTeamSizes.length ) {
+			for( _ in 0...battleTeamSizes[t] ) {
+				if( p >= players ) break;
+				battlePlayerTeams.push(t);
+				p++;
+			}
+		}
+	}
+
+	public function setBattleTeams(sizes:Array<Int>, humanTeams:Array<Int>) {
+		battleTeamSizes = sizes.copy();
+		battlePlayerTeams = humanTeams.copy();
+	}
+
+	/** 将人类所属队与队容量展开为全部 2..8 个场内槽的队伍号。 */
+	public function resolveBattleTeams():Array<Int> {
+		var sizes = battleTeamSizes.copy();
+		var total = 0;
+		for( size in sizes ) total += size;
+		if( sizes.length < 2 || total != participants ) {
+			var left = Std.int(participants / 2);
+			sizes = [left, participants - left];
+		}
+		var remaining = sizes.copy();
+		var out:Array<Int> = [];
+		for( p in 0...players ) {
+			var requested = p < battlePlayerTeams.length ? battlePlayerTeams[p] : -1;
+			var team = requested >= 0 && requested < remaining.length && remaining[requested] > 0 ? requested : -1;
+			if( team < 0 ) {
+				for( t in 0...remaining.length ) if( team < 0 && remaining[t] > 0 ) team = t;
+			}
+			if( team < 0 ) team = 0;
+			out.push(team);
+			remaining[team]--;
+		}
+		while( out.length < participants ) {
+			var team = -1;
+			for( t in 0...remaining.length ) if( team < 0 && remaining[t] > 0 ) team = t;
+			if( team < 0 ) team = out.length % sizes.length;
+			out.push(team);
+			remaining[team]--;
+		}
+		return out;
+	}
+
+	public function battleTeamHasPlayer(team:Int):Bool {
+		for( p in 0...players ) if( p < battleTeams.length && battleTeams[p] == team ) return true;
+		return false;
+	}
 
 	public function new(app:hxd.App) {
 		this.app = app;
@@ -178,7 +248,15 @@ class Game {
 	public function gotoSaveSelect() {
 		transitionTo(() -> {
 			kd.res.SoundBank.playBgm("Menu");
-			var s = new kd.ui.SaveSelectState(this);
+			var s = new kd.ui.SaveSelectState(this, 0, false);
+			switchTo(s, () -> s.tick());
+		});
+	}
+
+	public function gotoStorySave(endingEntry:Bool) {
+		transitionTo(() -> {
+			kd.res.SoundBank.playBgm("Menu");
+			var s = new kd.ui.SaveSelectState(this, 1, endingEntry);
 			switchTo(s, () -> s.tick());
 		});
 	}
@@ -218,6 +296,97 @@ class Game {
 		});
 	}
 
+	public function gotoStoryResult(winTeam:Int) {
+		lastRoundWinTeam = winTeam;
+		transitionTo(() -> {
+			kd.res.SoundBank.playBgm(winTeam == 0 ? "Winner" : "Loser");
+			var s = new kd.ui.StoryResultState(this);
+			switchTo(s, () -> s.tick());
+		});
+	}
+
+	public function gotoStoryRanking(viewOnly:Bool) {
+		transitionTo(() -> {
+			kd.res.SoundBank.playBgm("Menu");
+			var s = new kd.ui.StoryRankingState(this, viewOnly);
+			switchTo(s, () -> s.tick());
+		});
+	}
+
+	public function gotoStoryLevelUp() {
+		transitionTo(() -> {
+			kd.res.SoundBank.playBgm("Menu");
+			var s = new kd.ui.StoryLevelUpState(this);
+			switchTo(s, () -> s.tick());
+		});
+	}
+
+	static function demoBaseName(name:String):String {
+		var n = StringTools.replace(name, "\\", "/");
+		var slash = n.lastIndexOf("/");
+		if( slash >= 0 ) n = n.substr(slash + 1);
+		if( StringTools.endsWith(n.toLowerCase(), ".txt") ) n = n.substr(0, n.length - 4);
+		return n;
+	}
+
+	/** 播放故事演示，并自动追随 NextDemoFileName 直到脚本链结束。 */
+	public function playStoryDemo(name:String, onDone:Void->Void) {
+		var base = demoBaseName(name);
+		transitionTo(() -> {
+			var p = new DemoPlayer(base, kd.core.StoryData.demoVars);
+			p.onDone = onDone;
+			p.onNextDemo = next -> playStoryDemo(demoBaseName(next), onDone);
+			switchTo(p, () -> p.tick());
+			p.loadAndStart();
+		});
+	}
+
+	/** 18..20 回合直接进入 C 侧 setup1..4 特殊战，不再生成普通联赛抽签。 */
+	public function startStoryFinalBattle(setup:Int) {
+		kd.core.StoryData.prepareFinalBattle(setup);
+		mode = 1;
+		stageId = 8;
+		p2Cpu = kd.core.StoryData.editMode != 2;
+		gotoBattle();
+	}
+
+	function finishStoryEnding(demo:String) {
+		playStoryDemo(demo, () -> {
+			kd.core.StoryData.completeEnding();
+			gotoStorySave(true);
+		});
+	}
+
+	/** 状态12后的故事专用路由：联赛进16，最终章按胜负进入升级/演示/结局。 */
+	public function resolveStoryBattle(winTeam:Int) {
+		var S = kd.core.StoryData;
+		if( S.round <= 17 ) {
+			gotoStoryResult(winTeam);
+			return;
+		}
+		if( winTeam != 0 ) {
+			if( S.calculateExperience() ) gotoStoryLevelUp(); else gotoAnteroom(winTeam);
+			return;
+		}
+		switch( S.round ) {
+			case 18:
+				var cBoss = S.finalBossTypes.length > 0 ? S.finalBossTypes[0] : 0;
+				if( S.finalSetup == 3 && cBoss == 1 ) {
+					playStoryDemo("Misuzu_End", () -> finishStoryEnding("Ending01"));
+				} else {
+					S.seedTigerDemoVars();
+					playStoryDemo("TigerDemo03", () -> {
+						if( S.demoVars[7] == 1 ) { S.round = 20; startStoryFinalBattle(4); }
+						else if( S.demoVars[3] < 0 ) finishStoryEnding("Ending01");
+						else { S.round = 19; startStoryFinalBattle(2); }
+					});
+				}
+			case 19: finishStoryEnding("Ending01");
+			case 20: finishStoryEnding("DD_EndDemo");
+			default: gotoMenu();
+		}
+	}
+
 	public function gotoCharCreate() {
 		transitionTo(() -> {
 			kd.res.SoundBank.playBgm("Menu");
@@ -240,6 +409,50 @@ class Game {
 			var s = new StageSelectState(this);
 			switchTo(s, () -> s.tick());
 		});
+	}
+
+	public function gotoKnockoutTeamSelect() {
+		transitionTo(() -> {
+			kd.res.SoundBank.playBgm("Menu");
+			var s = new kd.ui.KnockoutTeamSelectState(this);
+			switchTo(s, () -> s.tick());
+		});
+	}
+
+	public function gotoKnockoutStagePlan() {
+		transitionTo(() -> {
+			kd.res.SoundBank.playBgm("Menu");
+			var s = new kd.ui.KnockoutStagePlanState(this);
+			switchTo(s, () -> s.tick());
+		});
+	}
+
+	public function gotoKnockoutLineup() {
+		transitionTo(() -> {
+			kd.res.SoundBank.playBgm("CharSel");
+			var s = new kd.ui.KnockoutLineupState(this);
+			switchTo(s, () -> s.tick());
+		});
+	}
+
+	public function gotoKnockoutRoundResult() {
+		transitionTo(() -> {
+			kd.res.SoundBank.playBgm("Winner");
+			var s = new kd.ui.KnockoutRoundResultState(this);
+			switchTo(s, () -> s.tick());
+		});
+	}
+
+	public function gotoKnockoutFinal() {
+		transitionTo(() -> {
+			kd.res.SoundBank.playBgm("Winner");
+			var s = new kd.ui.KnockoutFinalState(this);
+			switchTo(s, () -> s.tick());
+		});
+	}
+
+	public function playKnockoutEnd() {
+		playStoryDemo("KK_End", () -> gotoTitle());
 	}
 
 	public function gotoBattle() {
@@ -267,9 +480,9 @@ class Game {
 		switchTo(s, () -> (cast s : kd.ui.AnimViewerState).tick());
 	}
 
-	public function gotoAnteroom(winTeam:Int) {
+	public function gotoAnteroom(winTeam:Int, recordWin:Bool = true) {
 		lastRoundWinTeam = winTeam;
-		if( winTeam >= 0 ) winHistory.push(winTeam);
+		if( recordWin && winTeam >= 0 ) winHistory.push(winTeam);
 		transitionTo(() -> {
 			// 原版状态 19 init sub_45DC7E L48287-48290: +13044>=3 → Loser.wav 否则 Winner.wav,
 			// sub_456D33 传 (1,0) = 循环 BGM (复刻无 +13044 败北计数, 按回合胜队近似)

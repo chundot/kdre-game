@@ -172,7 +172,7 @@ class CharSelectState extends h2d.Object {
 			var s = playerCursorSlot(p);
 			if( s >= 100 ) continue; // 泊位: 无处可去时隐藏 (L40051)
 			var cell = slotCell(s);
-			var bm = new h2d.Bitmap(glyphPairTile((p + 1) + ">"), slotsRoot);
+			var bm = new h2d.Bitmap(KFont.playerCursorTile(p), slotsRoot);
 			bm.x = cell.x;
 			bm.y = cell.y + 24;
 			cursors.push(bm);
@@ -185,23 +185,10 @@ class CharSelectState extends h2d.Object {
 		return 100;
 	}
 
-	/** ASCII 二字对字形 tile (KFont GLYPH_PAIRS: "1>".."8>" 等) */
-	static var pairCache = new Map<String, h2d.Tile>();
-	function glyphPairTile(s:String):h2d.Tile {
-		if( pairCache.exists(s) ) return pairCache.get(s);
-		var t = glyphTileOf(KFont.pairGlyph(s));
-		pairCache.set(s, t);
-		return t;
-	}
-
 	/** %3d 全角空位填充 (sub_47BC5A 数字绘制) */
 	static function pad3(v:Int):String {
 		var s = KFont.fw(v);
 		return s.length >= 3 ? s : StringTools.lpad(s, "　", 3);
-	}
-
-	static function glyphTileOf(g:Int):h2d.Tile {
-		return KFont.sheet.sub(8 * (g % 16), 8 * Std.int(g / 16), 8, 8);
 	}
 
 	/** 流派剪影: CharSelBody 120x24 列 24*type, 调色板 = 槽位队伍色 8*slot (L44477-44485) */
@@ -336,8 +323,17 @@ class CharSelectState extends h2d.Object {
 		}
 	}
 
-	/** 结果写回 Game: 1P=槽0, 2P/CPU=槽1 (バトル); サバイバル仅槽0 */
+	/** 将选人结果写回全部场内槽；生存模式只写玩家槽，CPU 由战斗装配。 */
 	function applyToGame() {
+		game.battleChars = [];
+		game.battlePals = [];
+		game.battleTypes = [];
+		game.battleTeams = game.resolveBattleTeams();
+		for( s in 0...charIds.length ) {
+			game.battleChars.push(charIds[s] % Assets.chars.length);
+			game.battlePals.push(s % Assets.palettes.length);
+			game.battleTypes.push(types[s]);
+		}
 		game.p1Char = charIds[0] % Assets.chars.length;
 		game.p1Pal = 0;
 		game.p1Type = types[0];

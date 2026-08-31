@@ -17,10 +17,15 @@ class SaveSelectState extends h2d.Object {
 	var descRoot:h2d.Object;
 	var tickCount = 0;
 	var built = false;
+	var mode:Int; // 0=读档, 1=保存选槽, 2=覆盖确认, 3=保存完成
+	var endingEntry:Bool;
+	var confirmYes = true;
 
-	public function new(game:kd.core.Game) {
+	public function new(game:kd.core.Game, mode:Int = 0, endingEntry:Bool = false) {
 		super();
 		this.game = game;
+		this.mode = mode;
+		this.endingEntry = endingEntry;
 		KFont.ensure(() -> build());
 	}
 
@@ -46,9 +51,23 @@ class SaveSelectState extends h2d.Object {
 			var x = tx * 8;
 			var y = ty * 8;
 
-			var noStr = 'NO';
-			KFont.drawText(slotsRoot, x + 24, y + 16, noStr);
-			KFont.drawText(slotsRoot, x + 56, y + 16, "ファイルがありません");
+			var data = kd.core.StoryData.saveSummary(i);
+			KFont.drawText(slotsRoot, x + 24, y + 8, "NO" + KFont.fw(i + 1));
+			if( data == null ) {
+				KFont.drawText(slotsRoot, x + 40, y + 24, "ファイルがありません");
+			} else {
+				var pp:Array<Dynamic> = cast Reflect.field(data, "profiles");
+				for( p in 0...2 ) {
+					var prof = pp != null && p < pp.length ? pp[p] : null;
+					var name = prof == null ? "-----" : Std.string(Reflect.field(prof, "name"));
+					var lv = prof == null ? 1 : Std.int(Reflect.field(prof, "level"));
+					KFont.drawText(slotsRoot, x + 16 + p * 72, y + 24, name);
+					KFont.drawText(slotsRoot, x + 16 + p * 72, y + 36, "LV" + KFont.fw(lv));
+				}
+				var round = Std.int(Reflect.field(data, "round"));
+				var chapter = round == 0 ? "はじめから" : (round >= 17 ? "さいしゅうけっせん" : "だい" + KFont.fw(round + 1) + "かいせん");
+				KFont.drawText(slotsRoot, x + 72, y + 8, chapter);
+			}
 		}
 
 		// 3. 光标
@@ -56,7 +75,18 @@ class SaveSelectState extends h2d.Object {
 		refreshCursor();
 
 		// 4. 底部说明
-		descRoot = KFont.drawMulti(this, 16, 208, "よみこむ　ファイルを　えらんでください");
+		refreshDescription();
+	}
+
+	function refreshDescription() {
+		if( descRoot != null ) descRoot.remove();
+		var msg = switch( mode ) {
+			case 0: "よみこむ　ファイルを　えらんでください";
+			case 1: "きろくする　ファイルを　えらんでください";
+			case 2: "うわがきしても　いいですか？\n　" + (confirmYes ? "1>" : "　") + "いいよ！　" + (!confirmYes ? "1>" : "　") + "だめだ！";
+			default: "ばっちり　きろく　しました\nＡボタンで　つぎへ";
+		};
+		descRoot = KFont.drawMulti(this, 16, 208, msg);
 	}
 
 	function refreshCursor() {
@@ -72,6 +102,30 @@ class SaveSelectState extends h2d.Object {
 	public function tick() {
 		tickCount++;
 		if( !built || game.inTransition() ) return;
+		var ok = kd.core.InputEdge.pressed(hxd.Key.J) || kd.core.InputEdge.pressed(hxd.Key.ENTER);
+		var cancel = kd.core.InputEdge.pressed(hxd.Key.K) || kd.core.InputEdge.pressed(hxd.Key.ESCAPE);
+
+		if( mode == 3 ) {
+			if( ok ) finishSave();
+			return;
+		}
+		if( mode == 2 ) {
+			if( kd.core.InputEdge.pressed(hxd.Key.LEFT) || kd.core.InputEdge.pressed(hxd.Key.A)
+				|| kd.core.InputEdge.pressed(hxd.Key.RIGHT) || kd.core.InputEdge.pressed(hxd.Key.D) ) {
+				confirmYes = !confirmYes;
+				kd.res.SoundBank.playSe("Cursour");
+				refreshDescription();
+			}
+			if( ok ) {
+				kd.res.SoundBank.playSe("Click");
+				if( confirmYes ) {
+					kd.core.StoryData.saveSlot(sel);
+					mode = 3;
+				} else mode = 1;
+				refreshDescription();
+			} else if( cancel ) { mode = 1; refreshDescription(); }
+			return;
+		}
 
 		// 光标音 (原版故事菜单态同模式: 光标移动播 Cursour)
 		if( kd.core.InputEdge.pressed(hxd.Key.UP) || kd.core.InputEdge.pressed(hxd.Key.W) ) {
@@ -95,16 +149,34 @@ class SaveSelectState extends h2d.Object {
 			refreshCursor();
 		}
 
-		if( kd.core.InputEdge.pressed(hxd.Key.J) || kd.core.InputEdge.pressed(hxd.Key.ENTER) ) {
+		if( ok ) {
 			// 确认音 (原版故事菜单态同模式: 确认播 Click)
 			kd.res.SoundBank.playSe("Click");
-			// 选定存档槽位后进入故事模式设置或选人
-			game.mode = 1;
-			game.gotoStoryCharSelect();
+			if( mode == 0 ) {
+				if( kd.core.StoryData.loadSlot(sel) ) {
+					game.mode = 1;
+					game.storyPlayerCount = kd.core.StoryData.editMode <= 0 ? 1 : kd.core.StoryData.editMode;
+					game.p2Cpu = game.storyPlayerCount == 1;
+					if( kd.core.StoryData.round == 0 ) game.gotoStoryConfig();
+					else game.gotoAnteroom(-1, false);
+				}
+			} else {
+				mode = 2;
+				confirmYes = true;
+				refreshDescription();
+			}
 		}
 
-		if( kd.core.InputEdge.pressed(hxd.Key.K) || kd.core.InputEdge.pressed(hxd.Key.ESCAPE) ) {
-			game.gotoMenu();
+		if( cancel ) {
+			if( mode == 0 ) game.gotoMenu();
+			else if( endingEntry ) game.gotoTitle();
+			else game.gotoAnteroom(game.lastRoundWinTeam, false);
 		}
+	}
+
+	function finishSave() {
+		kd.res.SoundBank.playSe("Click");
+		if( endingEntry ) game.gotoTitle();
+		else game.gotoAnteroom(game.lastRoundWinTeam, false);
 	}
 }

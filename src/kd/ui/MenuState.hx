@@ -98,6 +98,14 @@ class MenuState extends h2d.Object {
 	var playerRoot:h2d.Object;
 	var playerCursor:h2d.Bitmap;
 
+	// 相位 10/11/12: 勝抜き基本/追加设置与 tag 玩家队伍分配
+	var knockoutRoot:h2d.Object;
+	var knockoutCursor:h2d.Bitmap;
+	var knockoutSel = 0;
+	var knockoutAdvancedSel = 0;
+	var knockoutAssignSel = 0;
+	var knockoutPlayerTeams:Array<Int> = [0, 1, 2, 3];
+
 	var tickCount = 0;
 
 	public function new(game:kd.core.Game) {
@@ -152,9 +160,9 @@ class MenuState extends h2d.Object {
 
 	function clearPhaseWindows() {
 		UiKit.restoreBg(); // 先恢复遮蔽标记, 重开的窗口投影才能完整重画
-		for( r in [numRoot, diffRoot, subRoot, teamRoot, assignRoot, otherRoot, storyRoot, playerRoot] )
+		for( r in [numRoot, diffRoot, subRoot, teamRoot, assignRoot, otherRoot, storyRoot, playerRoot, knockoutRoot] )
 			if( r != null ) r.remove();
-		numRoot = diffRoot = subRoot = teamRoot = assignRoot = otherRoot = storyRoot = playerRoot = null;
+		numRoot = diffRoot = subRoot = teamRoot = assignRoot = otherRoot = storyRoot = playerRoot = knockoutRoot = null;
 		if( teamWarn != null ) { teamWarn.remove(); teamWarn = null; }
 	}
 
@@ -181,6 +189,9 @@ class MenuState extends h2d.Object {
 			}
 			case 7: "さいしょから　はじめるのか　つづきから　はじめるのか　えらんでください"; // 0xB1B2C
 			case 8: "プレイにんずうを　えらんでください"; // 0xB1B74
+			case 10: "かちぬきの　しあいすうと　きほんルールを　せっていします";
+			case 11: "かちぬきの　ついかルールを　せっていします";
+			case 12: "プレイヤーが　たんとうする　チームを　えらんでください";
 			default: "";
 		}
 		if( text == "" ) return;
@@ -218,7 +229,7 @@ class MenuState extends h2d.Object {
 		KFont.drawText(diffRoot, 208, 74, "なんいど　　　きろく");
 		for( i in 0...DIFFS.length ) {
 			KFont.drawText(diffRoot, 208, 94 + i * 16, DIFFS[i]);
-			KFont.drawText(diffRoot, 256, 94 + i * 16, "　　" + KFont.fw(0));
+			KFont.drawText(diffRoot, 256, 94 + i * 16, "　　" + KFont.fw(Config.survivalRecords[i]));
 			KFont.drawText(diffRoot, 280, 94 + i * 16, "人");
 		}
 		diffCursor = new h2d.Bitmap(cursorTile(), diffRoot);
@@ -366,6 +377,74 @@ class MenuState extends h2d.Object {
 		playerCursor.y = 76 + playerSel * 16;
 	}
 
+	function onOff(v:Bool):String return v ? "ＯＮ" : "ＯＦＦ";
+
+	function openKnockoutBasic() {
+		knockoutRoot = new h2d.Object(this);
+		UiKit.menuWindowTiles(knockoutRoot, 7, 3, 27, 19, true);
+		refreshKnockoutBasic();
+	}
+
+	function refreshKnockoutBasic() {
+		knockoutRoot.removeChildren();
+		UiKit.menuWindowTiles(knockoutRoot, 7, 3, 27, 19, true);
+		var d = game.knockout;
+		KFont.drawText(knockoutRoot, 160, 30, "かちぬき　せってい", 4);
+		var labels = [
+			"しあいすう　　　　" + KFont.fw(d.gameCount),
+			"しあいけいしき　　" + (d.isTag ? "タッグ" : "シングル"),
+			"プレイヤー　　　　" + KFont.fw(d.playerCount) + "Ｐ",
+			"アイテム　　　　　" + onOff(d.item),
+			"ぶきのかず　　　　" + KFont.fw(d.weaponCount),
+			"ポイントひょうじ　" + onOff(d.showPoint),
+			"おなじキャラ　　　" + onOff(d.sameChar),
+			"せってい　けってい"
+		];
+		for( i in 0...labels.length ) KFont.drawText(knockoutRoot, 76, 48 + i * 16, labels[i]);
+		knockoutCursor = new h2d.Bitmap(cursorTile(), knockoutRoot);
+		knockoutCursor.x = 64;
+		knockoutCursor.y = 48 + knockoutSel * 16;
+	}
+
+	function openKnockoutAdvanced() {
+		knockoutRoot = new h2d.Object(this);
+		UiKit.menuWindowTiles(knockoutRoot, 7, 6, 27, 12, true);
+		refreshKnockoutAdvanced();
+	}
+
+	function refreshKnockoutAdvanced() {
+		knockoutRoot.removeChildren();
+		UiKit.menuWindowTiles(knockoutRoot, 7, 6, 27, 12, true);
+		var d = game.knockout;
+		var labels = [
+			"ちけいダメージ　　" + onOff(d.groundDamage),
+			"そくしちけい　　　" + onOff(d.deathTerrain),
+			"がったいわざ　　　" + onOff(d.combine),
+			"みかたあたり　　　" + onOff(d.friendlyFire)
+		];
+		for( i in 0...labels.length ) KFont.drawText(knockoutRoot, 76, 72 + i * 16, labels[i]);
+		knockoutCursor = new h2d.Bitmap(cursorTile(), knockoutRoot);
+		knockoutCursor.x = 64;
+		knockoutCursor.y = 72 + knockoutAdvancedSel * 16;
+	}
+
+	function openKnockoutAssign() {
+		knockoutRoot = new h2d.Object(this);
+		UiKit.menuWindowTiles(knockoutRoot, 9, 7, 23, 11, true);
+		refreshKnockoutAssign();
+	}
+
+	function refreshKnockoutAssign() {
+		knockoutRoot.removeChildren();
+		UiKit.menuWindowTiles(knockoutRoot, 9, 7, 23, 11, true);
+		KFont.drawText(knockoutRoot, 160, 68, "プレイヤー　チーム", 4);
+		for( p in 0...game.knockout.playerCount )
+			KFont.drawText(knockoutRoot, 104, 88 + p * 16, KFont.fw(p + 1) + "Ｐ　　　　" + KFont.fw(knockoutPlayerTeams[p] + 1));
+		knockoutCursor = new h2d.Bitmap(cursorTile(), knockoutRoot);
+		knockoutCursor.x = 92;
+		knockoutCursor.y = 88 + knockoutAssignSel * 16;
+	}
+
 	// ---------- 相位切换 ----------
 
 	function gotoPhase(p:Int) {
@@ -389,6 +468,9 @@ class MenuState extends h2d.Object {
 				case 6: openOtherWindow();
 				case 7: openStoryWindow();
 				case 8: openPlayerWindow();
+				case 10: openKnockoutBasic();
+				case 11: openKnockoutAdvanced();
+				case 12: openKnockoutAssign();
 			}
 		}
 		cursorIcon.visible = p == 0;
@@ -400,6 +482,18 @@ class MenuState extends h2d.Object {
 		clearPhaseWindows();
 		cursorIcon.visible = true;
 		updateDesc();
+	}
+
+	function beginKnockout() {
+		var d = game.knockout;
+		d.resetSession();
+		d.configureControllers(knockoutPlayerTeams);
+		game.mode = 3;
+		game.participants = d.isTag ? 8 : 4;
+		game.players = d.playerCount;
+		game.cpus = game.participants - game.players;
+		closeAll();
+		game.gotoKnockoutTeamSelect();
 	}
 
 	// ---------- 主循环 ----------
@@ -432,19 +526,18 @@ class MenuState extends h2d.Object {
 							// L 按住 = 七面楚歌 (原版 C 按住确认, L41617-41619); 默认人数 4/1/3
 							game.mode = (hxd.Key.isDown(hxd.Key.L) || hxd.Key.isDown(hxd.Key.C)) ? 4 : 0;
 							game.participants = 4; game.players = 1; game.cpus = 3;
+							game.resetBattleTeams();
 							numCol = 0;
 							gotoPhase(1);
 						case 2:
 							diffSel = 0;
 							gotoPhase(2);
 						case 3:
-							// かちぬき (原版相位 10/11 → 状态 22; 复刻近似为单人选人)
-							game.mode = (hxd.Key.isDown(hxd.Key.L) || hxd.Key.isDown(hxd.Key.C)) ? 4 : 3;
-							game.p2Cpu = true;
-							game.storySelectPhase = -1; // legacy 选人直入战斗
-							kd.core.StoryData.editMode = 0;
-							closeAll();
-							game.gotoStoryCharSelect();
+							// 原版相位 10/11/12 → 状态 22，不再借用故事选人。
+							game.knockout.resetDefaults();
+							knockoutSel = knockoutAdvancedSel = knockoutAssignSel = 0;
+							knockoutPlayerTeams = [0, 1, 2, 3];
+							gotoPhase(10);
 						default:
 							closeAll();
 							game.gotoConfig();
@@ -504,6 +597,9 @@ class MenuState extends h2d.Object {
 					se.playSe("Click");
 					// L41708-41720: 难度确定, 人数 1/1/1 → 选人画面
 					game.mode = 2;
+					game.survivalDifficulty = diffSel;
+					game.survivalStreak = 0;
+					game.survivalNewRecord = false;
 					game.p2Cpu = true;
 					game.participants = 1; game.players = 1; game.cpus = 0;
 					closeAll();
@@ -564,7 +660,11 @@ class MenuState extends h2d.Object {
 						se.playSe("Click");
 						// ≥2 玩家 → 相位 5 所属チーム, 否则回子菜单 (L41804-41813)
 						if( game.players >= 2 ) gotoPhase(5);
-						else { subSel = 1; gotoPhase(3); }
+						else {
+							game.setBattleTeams(teamSizes, [0]);
+							subSel = 1;
+							gotoPhase(3);
+						}
 					}
 				} else if( cancel ) { subSel = 1; gotoPhase(3); }
 
@@ -591,6 +691,7 @@ class MenuState extends h2d.Object {
 						teamWarn = KFont.drawText(this, 16, 224, "にんずうが　あまっています。");
 					} else {
 						se.playSe("Click");
+						game.setBattleTeams(teamSizes, teamAssign);
 						subSel = 1;
 						gotoPhase(3);
 					}
@@ -631,7 +732,10 @@ class MenuState extends h2d.Object {
 				}
 				if( ok ) {
 					se.playSe("Click");
-					if( storySel == 0 ) gotoPhase(8);
+					if( storySel == 0 ) {
+						kd.core.StoryData.preserveMetaOnReset = false;
+						gotoPhase(8);
+					}
 					else {
 						// つづきから → きろく读档 (状态 20, L41899-41901)
 						closeAll();
@@ -654,6 +758,66 @@ class MenuState extends h2d.Object {
 					closeAll();
 					game.gotoStoryConfig();
 				} else if( cancel ) gotoPhase(7);
+
+			case 10: // 勝抜き基本设置
+				if( up || down ) {
+					knockoutSel = (knockoutSel + (down ? 1 : 7)) % 8;
+					se.playSe("Cursour"); refreshKnockoutBasic();
+				}
+				if( left || right ) {
+					var d = game.knockout;
+					var dir3 = right ? 1 : -1;
+					switch( knockoutSel ) {
+						case 0: d.gameCount = (d.gameCount + dir3 + 8) % 9 + 1;
+						case 1: d.isTag = !d.isTag;
+						case 2: d.playerCount = (d.playerCount + dir3 + 3) % 4 + 1;
+						case 3: d.item = !d.item;
+						case 4: d.weaponCount = (d.weaponCount + dir3 + 9) % 9;
+						case 5: d.showPoint = !d.showPoint;
+						case 6: d.sameChar = !d.sameChar;
+						default:
+					}
+					se.playSe("Cursour"); refreshKnockoutBasic();
+				}
+				if( ok ) { se.playSe("Click"); gotoPhase(11); }
+				else if( cancel ) gotoPhase(0);
+
+			case 11: // 勝抜き追加规则
+				if( up || down ) {
+					knockoutAdvancedSel = (knockoutAdvancedSel + (down ? 1 : 3)) % 4;
+					se.playSe("Cursour"); refreshKnockoutAdvanced();
+				}
+				if( left || right ) {
+					var d = game.knockout;
+					switch( knockoutAdvancedSel ) {
+						case 0: d.groundDamage = !d.groundDamage;
+						case 1: d.deathTerrain = !d.deathTerrain;
+						case 2: d.combine = !d.combine;
+						case 3: d.friendlyFire = !d.friendlyFire;
+					}
+					se.playSe("Cursour"); refreshKnockoutAdvanced();
+				}
+				if( ok ) {
+					se.playSe("Click");
+					if( game.knockout.isTag ) gotoPhase(12); else beginKnockout();
+				} else if( cancel ) gotoPhase(10);
+
+			case 12: // tag 玩家所属队（每队最多一名人类，移入时交换）
+				var pc = game.knockout.playerCount;
+				if( up || down ) {
+					knockoutAssignSel = (knockoutAssignSel + (down ? 1 : pc - 1)) % pc;
+					se.playSe("Cursour"); refreshKnockoutAssign();
+				}
+				if( left || right ) {
+					var oldTeam = knockoutPlayerTeams[knockoutAssignSel];
+					var newTeam = (oldTeam + (right ? 1 : 3)) % 4;
+					var other = knockoutPlayerTeams.indexOf(newTeam);
+					if( other >= 0 ) knockoutPlayerTeams[other] = oldTeam;
+					knockoutPlayerTeams[knockoutAssignSel] = newTeam;
+					se.playSe("Cursour"); refreshKnockoutAssign();
+				}
+				if( ok ) { se.playSe("Click"); beginKnockout(); }
+				else if( cancel ) gotoPhase(11);
 		}
 	}
 }

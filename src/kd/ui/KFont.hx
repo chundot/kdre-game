@@ -24,6 +24,7 @@ class KFont {
 	static var loading = false;
 	static var loaded = false;
 	static var waiters:Array<Void->Void> = [];
+	static var glyphTiles:Map<Int, h2d.Tile> = new Map();
 
 	// 246 项字形表: Unicode 字符码 → Font00.bmp 字形索引 (表位置即索引)。
 	// 提取自 KD.exe .data byte_4B4158 (VA 0x4B4158), Shift-JIS 码已转 Unicode。
@@ -144,6 +145,28 @@ class KFont {
 		for( p in GLYPH_PAIRS )
 			if( p.s == s ) return p.g;
 		return -1;
+	}
+
+	/** 字形索引对应的 8x8 tile；集中缓存，避免各界面重复裁切字体图集。 */
+	public static function glyphTile(g:Int):h2d.Tile {
+		if( glyphTiles.exists(g) ) return glyphTiles.get(g);
+		var tile = sheet.sub(8 * (g % 16), 8 * Std.int(g / 16), 8, 8);
+		glyphTiles.set(g, tile);
+		return tile;
+	}
+
+	/** ASCII 二字对对应的 tile；未知字形回退为普通菜单光标。 */
+	public static function pairGlyphTile(s:String):h2d.Tile {
+		var g = pairGlyph(s);
+		return glyphTile(g >= 0 ? g : 54);
+	}
+
+	/** 0-based 玩家编号光标（1>..8>）。 */
+	public static function playerCursorTile(player:Int):h2d.Tile {
+		var n = player + 1;
+		if( n < 1 ) n = 1;
+		if( n > 8 ) n = 8;
+		return pairGlyphTile(n + ">");
 	}
 
 	/**

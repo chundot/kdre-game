@@ -22,6 +22,8 @@ class Config {
 	public static var weaponCount:Int = 4;
 	public static var attackButtonGuard:Bool = true;
 	public static var randomMartialType:Bool = false;
+	/** サバイバル五档连胜纪录（原版 +11380..+11396）。 */
+	public static var survivalRecords:Array<Int> = [0, 0, 0, 0, 0];
 	/** 14 种武器出现率点数 (合计 ≤140) */
 	public static var weaponPoints:Array<Int> = [10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10];
 
@@ -31,6 +33,8 @@ class Config {
 	public static var keyBindings:Array<Array<Int>> = [
 		[38, 40, 37, 39, 74, 75, 76, 90, 88, 16, 13], // 1P: ↑↓←→ + J/K/L + Z/X + Shift/Enter
 		[87, 83, 65, 68, 70, 71, 72, 75, 76, 17, 16], // 2P: WASD + F/G/H + K/L + Ctrl/Shift
+		[89, 66, 71, 74, 65, 83, 68, 90, 88, 81, 87], // 3P: Y/B/G/J + A/S/D + Z/X + Q/W
+		[104, 98, 100, 102, 73, 79, 80, 75, 76, 56, 57], // 4P: Num8/2/4/6 + I/O/P + K/L + 8/9
 	];
 
 	// バトルモード「そのほかのせってい」6 项中的战斗规则项 (原版 manager+79/80/76/99/100, 即时生效)
@@ -61,13 +65,18 @@ class Config {
 				if( o.exists("wc") ) weaponCount = o.get("wc");
 				if( o.exists("abg") ) attackButtonGuard = o.get("abg") == true;
 				if( o.exists("rmt") ) randomMartialType = o.get("rmt") == true;
+				if( o.exists("sr") ) {
+					var arr:Array<Dynamic> = o.get("sr");
+					for( i in 0...survivalRecords.length )
+						if( arr != null && i < arr.length ) survivalRecords[i] = arr[i];
+				}
 				if( o.exists("wp") ) {
 					var arr:Array<Dynamic> = o.get("wp");
 					for( i in 0...14 ) weaponPoints[i] = arr != null && i < arr.length ? arr[i] : 10;
 				}
 				if( o.exists("kb") ) {
 					var arr:Array<Dynamic> = o.get("kb");
-					for( p in 0...2 ) {
+					for( p in 0...keyBindings.length ) {
 						if( arr == null || p >= arr.length ) continue;
 						var row:Array<Dynamic> = arr[p];
 						for( k in 0...11 ) if( row != null && k < row.length ) keyBindings[p][k] = row[k];
@@ -88,7 +97,7 @@ class Config {
 			var s = haxe.Json.stringify({
 				fps: fpsDisplay, spd: speedIndex, hs: hitStop, sc: sameChar,
 				dd: damageDisplay, wc: weaponCount, abg: attackButtonGuard,
-				rmt: randomMartialType, wp: wp, kb: kb
+				rmt: randomMartialType, sr: survivalRecords.copy(), wp: wp, kb: kb
 			});
 			js.Browser.window.localStorage.setItem("kd.cfg", s);
 		} catch( e:Dynamic ) { trace('[CFG] save fail: $e'); }

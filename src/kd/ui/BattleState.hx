@@ -17,7 +17,7 @@ import kd.fighter.Fighter;
 class BattleState extends h2d.Object {
 
 	static inline var READY_LEN = 120;   // 原版准备期 120 tick
-	static inline var WIN_LEN = 150;     // 原版状态12 前段 (WIN 文本闪烁窗口)
+	static inline var WIN_LEN = 240;     // 原版状态12 结算窗口
 	var readyLen:Int = READY_LEN;
 
 	var game:kd.core.Game;
@@ -31,6 +31,7 @@ class BattleState extends h2d.Object {
 	var calloutTile:h2d.Tile = null;
 	var winText:h2d.Object = null;
 	var winTeam = 0;
+	var knockoutRecorded = false;
 
 	public function new(game:kd.core.Game) {
 		super();
@@ -46,6 +47,15 @@ class BattleState extends h2d.Object {
 		if( ready.match(js.Browser.location.search) ) readyLen = Std.parseInt(ready.matched(1));
 		#end
 		battle.mode = game.mode;
+		battle.rosterChars = game.battleChars.copy();
+		battle.rosterPals = game.battlePals.copy();
+		battle.rosterTypes = game.battleTypes.copy();
+		battle.rosterTeams = game.battleTeams.copy();
+		battle.rosterPlayers = game.players;
+		battle.rosterControllers = game.mode == 3 ? game.battleControllers.copy() : [];
+		battle.rosterHps = game.mode == 3 ? game.battleHps.copy() : [];
+		battle.rosterFriendlyFire = game.mode == 3 && game.knockout.friendlyFire;
+		battle.survivalDifficulty = game.survivalDifficulty;
 		if( game.mode == 4 ) battle.extraCpus = 6; // 七面楚歌: 1P + 7 CPU
 		#if js
 		if( js.Browser.location.search.indexOf("readyhold=1") >= 0 ) holdReady = true;
@@ -72,6 +82,8 @@ class BattleState extends h2d.Object {
 	function showWinText(team:Int) {
 		if( winText != null ) return;
 		var msg = team < 0 ? "DRAW GAME" : (team == 0 ? "1P WIN!!" : (game.p2Cpu ? "CPU WIN!!" : "2P WIN!!"));
+		if( game.mode == 0 ) msg = team < 0 ? "DRAW GAME" : (game.battleTeamHasPlayer(team) ? "YOUR TEAM WIN!!" : "CPU TEAM WIN!!");
+		if( game.mode == 3 ) msg = team < 0 ? "DRAW GAME" : "TEAM " + (team + 1) + " WIN!!";
 		if( game.mode == 4 ) msg = team == 0 ? "1P WIN!!" : "CPU TEAM WIN!!";
 		winText = new h2d.Object(battle.root);
 		KFont.drawText(winText, 160, 168, msg, 4);
@@ -96,7 +108,21 @@ class BattleState extends h2d.Object {
 			if( winText != null ) winText.visible = Std.int(winTick / 10) % 2 == 0;
 			if( winTick >= WIN_LEN ) {
 				phase = 3;
-				game.gotoAnteroom(winTeam);
+				if( game.mode == 2 ) {
+					game.survivalStreak = battle.survivalStreak;
+					var d = game.survivalDifficulty;
+					game.survivalNewRecord = game.survivalStreak > kd.core.Config.survivalRecords[d];
+					if( game.survivalNewRecord ) {
+						kd.core.Config.survivalRecords[d] = game.survivalStreak;
+						kd.core.Config.save();
+					}
+				}
+					switch( game.mode ) {
+					case 1: game.resolveStoryBattle(winTeam);
+					case 3: game.gotoKnockoutRoundResult();
+					case 0, 2, 4: game.gotoResult(winTeam);
+					default: game.gotoMenu();
+				}
 			}
 		}
 
@@ -108,9 +134,14 @@ class BattleState extends h2d.Object {
 			winTick = 0;
 			winTeam = battle.battle.winnerTeam;
 			showWinText(winTeam);
-			// 故事模式: 玩家场实战名次 → 积分, CPU 场按槽序自动结算, 章推进 (状态 16 sub_45C809)
+			if( game.mode == 3 && !knockoutRecorded ) {
+				var placement = game.knockout.placementFromBattle(winTeam, battle.battle.elimOrder);
+				game.knockout.recordRound(placement, battle.battle.fighters);
+				knockoutRecorded = true;
+			}
+			// 故事模式战斗结束只保存名次/表现；状态16确认时才提交积分。
 			if( game.mode == 1 && kd.core.StoryData.battles.length > 0 ) {
-				kd.core.StoryData.applyBattleResult(winTeam, battle.battle.elimOrder);
+				kd.core.StoryData.captureBattleResult(winTeam, battle.battle.elimOrder, battle.battle.fighters);
 			}
 		}
 	}

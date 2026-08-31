@@ -42,6 +42,16 @@ class BattleScene {
 	public var seekTicks = 0;   // ?seek=N: 载入后同步推进的 tick 数 (调试)
 	public var mode:Int = 0;    // 0=对战 1=故事 2=生存 3=胜抜き 4=七面楚歌
 	public var extraCpus = 0;   // 七面楚歌: 追加 CPU 数
+	public var rosterChars:Array<Int> = [];
+	public var rosterPals:Array<Int> = [];
+	public var rosterTypes:Array<Int> = [];
+	public var rosterTeams:Array<Int> = [];
+	public var rosterPlayers:Int = 1;
+	public var rosterControllers:Array<Int> = [];
+	public var rosterHps:Array<Int> = [];
+	public var rosterFriendlyFire:Bool = false;
+	public var survivalDifficulty:Int = 0;
+	public var survivalStreak:Int = 0;
 
 	public function new(stageId:Int, p1:Int, p2:Int, pal1:Int, pal2:Int, cpu2:Bool = false, vision:Bool = true) {
 		this.stageId = stageId;
@@ -66,13 +76,20 @@ class BattleScene {
 
 		// 故事模式: 该场 = いちどにたたかうチームすう×2 人同屏 (原版 byte_4B9985 = 2×队伍数, sub_45C064 L47414)
 		var storyMulti = mode == 1 && kd.core.StoryData.battles.length > 0;
-		battle.friendlyFire = storyMulti && kd.core.StoryData.friendlyFire;
+		var battleMulti = (mode == 0 || mode == 3) && rosterChars.length > 1;
+		var survivalMulti = mode == 2;
+		battle.friendlyFire = storyMulti ? kd.core.StoryData.friendlyFire
+			: (mode == 3 ? rosterFriendlyFire : (battleMulti && kd.core.Config.friendlyFire));
 
 		var f1:Fighter = null;
 		var f2:Fighter = null;
 		pendingSpawn = [];
 		if( storyMulti ) {
 			buildStoryFighters();
+		} else if( battleMulti ) {
+			buildBattleFighters();
+		} else if( survivalMulti ) {
+			buildSurvivalFighters();
 		} else {
 			// 角色
 			f1 = makeFighter(p1CharId, p1Pal, 0, input1);
@@ -100,16 +117,24 @@ class BattleScene {
 			}
 		}
 
-		// 生存模式: KO 后车轮续战
-		if( mode == 2 ) {
-			battle.respawnMode = true;
+		if( survivalMulti ) {
+			battle.survivalMode = true;
+			battle.survivalDifficulty = survivalDifficulty;
+			battle.onSurvivalWin = streak -> {
+				survivalStreak = streak;
+				var heal = Std.int(streak / 10);
+				var player = battle.fighters[0];
+				player.hp = Std.int(Math.min(255, player.hp + heal));
+				refreshSurvivalCpuScale();
+			};
+			battle.onSurvivalRespawn = f -> rerollSurvivalCpu(f);
 		}
 		stage.load(root, () -> {
 			// 相机可视窗口 = 屏幕宽 320 (原版逻辑屏), 窄场景取场景宽
 			battle.viewW = stage.stageW < 320 ? stage.stageW : 320;
 			battle.map = stage.map;
 			// 地图就绪后设置初始站位 (落到所在纵深的真实地面高度)
-			if( storyMulti ) {
+			if( storyMulti || battleMulti || survivalMulti ) {
 				for( ps in pendingSpawn ) {
 					var pos = storySpawnPos(ps.slot, battle.fighters.length);
 					battle.placeFighterRow(ps.f, pos.x, pos.row);
@@ -147,6 +172,7 @@ class BattleScene {
 			hud.showKo(f.name);
 			koShown = true;
 		};
+		if( mode == 1 ) battle.onFall = f -> { if( f.team == 0 ) kd.core.StoryData.pitCount++; };
 		battle.onFinish = team -> {
 			trace('战斗结束: 队伍 $team 胜');
 			finishTimer = 90;
@@ -155,6 +181,118 @@ class BattleScene {
 		// 底部 4x2 战斗 HUD (复刻原版 media_1787820764740.png)
 		hud = new BattleHud(root);
 		hud.setFighters(battle.fighters);
+	}
+
+	/** バトル向导生成的 2..8 人编成。玩家槽在前，其余槽接 CPU。 */
+	function buildBattleFighters() {
+		for( s in 0...rosterChars.length ) {
+			var controller = s < rosterControllers.length ? rosterControllers[s]
+				: (mode == 0 && s < rosterPlayers ? s : -1);
+			var isHuman = controller >= 0 && controller < kd.core.Config.keyBindings.length;
+			var input = isHuman ? new kd.core.PlayerInput(controller) : null;
+			var pal = s < rosterPals.length ? rosterPals[s] : s;
+			pal %= Assets.palettes.length;
+			var f = makeFighter(rosterChars[s] % Assets.chars.length, pal, s, input);
+			if( isHuman ) f.playerIdx = controller;
+			if( s < rosterTypes.length ) applyFightType(f, rosterTypes[s], pal);
+			if( mode == 3 && s < rosterHps.length ) f.hp = Std.int(Math.min(f.maxHp, Math.max(0, rosterHps[s])));
+			if( !isHuman ) {
+				f.playerIdx = -1;
+				f.brain = new kd.fighter.CpuBrain(f, 2);
+			}
+			var team = s < rosterTeams.length ? rosterTeams[s] : s;
+			battle.addFighter(f, team);
+			pendingSpawn.push({ f: f, slot: s });
+		}
+		battle.stage = stage;
+	}
+
+	function applyFightType(f:Fighter, type:Int, pal:Int) {
+		f.type = type % 5;
+		switch( f.type ) {
+			case 0: f.punch += 5; f.kick += 5; f.thw += 5;
+			case 1: f.punch += 15;
+			case 2: f.kick += 15;
+			case 3: f.thw += 15;
+			default:
+		}
+		spObject(f, f.sprite, pal);
+	}
+
+	/** サバイバル开局固定 8 槽：玩家槽0，对 CPU 槽1..7。 */
+	function buildSurvivalFighters() {
+		var playerChar = rosterChars.length > 0 ? rosterChars[0] : p1CharId;
+		var f1 = makeFighter(playerChar % Assets.chars.length, p1Pal, 0, input1);
+		if( rosterTypes.length > 0 ) applyFightType(f1, rosterTypes[0], p1Pal);
+		battle.addFighter(f1, 0);
+		pendingSpawn.push({ f: f1, slot: 0 });
+		for( s in 1...8 ) {
+			var charId = randomSurvivalChar(null);
+			var pal = s % Assets.palettes.length;
+			var f = makeFighter(charId, pal, s, null);
+			f.playerIdx = -1;
+			f.brain = new kd.fighter.CpuBrain(f, 2);
+			applySurvivalScale(f, true);
+			battle.addFighter(f, 1);
+			pendingSpawn.push({ f: f, slot: s });
+		}
+		battle.stage = stage;
+	}
+
+	function survivalMultiplier():Int {
+		var d = survivalDifficulty;
+		if( d < 0 ) d = 0;
+		if( d > 4 ) d = 4;
+		var coeff = [5, 8, 10, 12, 15][d];
+		return coeff * Std.int((survivalStreak + 10) / 10);
+	}
+
+	static inline function scaledStat(base:Int, multiplier:Int, divisor:Int):Int {
+		var value = Std.int(base * multiplier / divisor);
+		return value < 1 ? 1 : (value > 255 ? 255 : value);
+	}
+
+	function applySurvivalScale(f:Fighter, restoreHp:Bool) {
+		var def = Assets.chars[f.charId];
+		var m = survivalMultiplier();
+		f.maxHp = scaledStat(def.hp, m, 200);
+		if( restoreHp ) f.hp = f.maxHp;
+		f.punch = scaledStat(def.punch, m, 100);
+		f.kick = scaledStat(def.kick, m, 100);
+		f.thw = scaledStat(def.thw, m, 100);
+		f.weapon = scaledStat(def.weapon, m, 100);
+		f.wt = scaledStat(def.wt, m, 100);
+		f.agl = scaledStat(def.agl, m, 100);
+		f.jmp = scaledStat(def.jmp, m, 100);
+		f.rev = scaledStat(def.rev, m, 100);
+		f.defense = scaledStat(def.def, m, 100);
+	}
+
+	function refreshSurvivalCpuScale() {
+		for( f in battle.fighters ) if( f.team == 1 ) applySurvivalScale(f, false);
+	}
+
+	function randomSurvivalChar(exclude:Fighter):Int {
+		var fallback = Std.int(Math.random() * Assets.chars.length);
+		if( kd.core.Config.sameChar ) return fallback;
+		for( _ in 0...(Assets.chars.length * 2) ) {
+			var candidate = Std.int(Math.random() * Assets.chars.length);
+			var used = false;
+			for( f in battle.fighters )
+				if( f != exclude && !f.dead && f.charId == candidate ) used = true;
+			if( !used ) return candidate;
+		}
+		return fallback;
+	}
+
+	function rerollSurvivalCpu(f:Fighter) {
+		var slot = battle.fighters.indexOf(f);
+		var pal = (slot < 0 ? 1 : slot) % Assets.palettes.length;
+		var charId = randomSurvivalChar(f);
+		f.setChar(Assets.chars[charId], charId);
+		f.playerIdx = -1;
+		applySurvivalScale(f, true);
+		spObject(f, f.sprite, pal);
 	}
 
 	function makeFighter(charId:Int, palIdx:Int, idx:Int, input:Null<kd.core.PlayerInput>):Fighter {
@@ -186,6 +324,10 @@ class BattleScene {
 	 */
 	function buildStoryFighters() {
 		var S = kd.core.StoryData;
+		if( S.finalSetup > 0 ) {
+			buildFinalStoryFighters();
+			return;
+		}
 		var bl = S.battles[S.battleIdx];
 		for( s in 0...bl.length ) {
 			var teamIdx = bl[s];
@@ -196,7 +338,8 @@ class BattleScene {
 				var cid:Int;
 				if( teamIdx == 0 ) {
 					var p = S.profiles[m];
-					def = S.lvGrow(p.toDef(), p.level);
+					// profile 已保存永久成长后的实值；原版直灌，不再按 LV 二次放大。
+					def = p.toDef();
 					cid = p.baseCharId > 0 ? p.baseCharId - 1 : 0;
 				} else {
 					cid = S.teams[teamIdx][m];
@@ -225,6 +368,46 @@ class BattleScene {
 		battle.stage = stage;
 	}
 
+	/** 最终章 setup1..4：玩家固定两人，敌方为 1/2/4 人且统一属于队伍 1。 */
+	function buildFinalStoryFighters() {
+		var S = kd.core.StoryData;
+		for( m in 0...2 ) {
+			var p = S.profiles[m];
+			var cid = p.baseCharId > 0 ? p.baseCharId - 1 : 0;
+			var f = new Fighter();
+			f.setChar(p.toDef(), cid);
+			if( m == 0 ) { f.playerIdx = 0; f.input = input1; }
+			else if( S.editMode == 2 ) { f.playerIdx = 1; f.input = input2; }
+			else { f.playerIdx = -1; f.brain = new kd.fighter.CpuBrain(f, S.difficulty + 1); }
+			f.team = 0;
+			var sp = new FighterSprite(root);
+			f.sprite = sp;
+			spObject(f, sp, 0);
+			stage.addCharSprite(sp);
+			battle.addFighter(f, 0);
+			pendingSpawn.push({ f: f, slot: m });
+		}
+		for( e in 0...S.finalCharIds.length ) {
+			var cid = S.finalCharIds[e];
+			var def = S.cpuDef(cid);
+			if( e < S.finalTypes.length ) def.typeId = S.finalTypes[e];
+			var f = new Fighter();
+			f.setChar(def, cid);
+			var cBoss = e < S.finalBossTypes.length ? S.finalBossTypes[e] : 0;
+			f.bossType = S.finalDisplayBossType(cBoss);
+			f.playerIdx = -1;
+			f.brain = new kd.fighter.CpuBrain(f, S.difficulty + 1);
+			f.team = 1;
+			var sp = new FighterSprite(root);
+			f.sprite = sp;
+			spObject(f, sp, 1);
+			stage.addCharSprite(sp);
+			battle.addFighter(f, 1);
+			pendingSpawn.push({ f: f, slot: 2 + e });
+		}
+		battle.stage = stage;
+	}
+
 	/**
 	 * 出生点 (sub_452E9A L43776-43882): 同队相邻 (2i/2i+1), 偶槽/奇槽各占一个纵深行,
 	 * 偶槽 x=160×(i/2)+80 等, 前半槽面向右、后半槽面向左。
@@ -242,6 +425,16 @@ class BattleScene {
 	// ---- 渲染细节: 根据角色流派选择图库与资源 ----
 	function spObject(f:Fighter, sp:FighterSprite, palIdx:Int) {
 		var A = Assets;
+		if( f.bossType > 0 ) {
+			var bossBody = f.bossType == 1 ? A.misuzuBmp : A.ddBmp;
+			if( bossBody != null ) sp.bodyTile = Bmp2Tile.get(f.bossType == 1 ? "boss_misuzu" : "boss_dd", bossBody, bossBody.palette, 0);
+			sp.faceTile = null;
+			sp.headTile = null;
+			sp.patterns = f.bossType == 1 ? A.misuzuTp : A.ddTp;
+			sp.faceId = 0;
+			sp.headId = 0;
+			return;
+		}
 		var body = A.bodyBmps[f.type]; // Body01..05 (type 0..4)
 		if( body == null ) body = A.bodyBmps[0];
 		var pal = A.palettes[palIdx];

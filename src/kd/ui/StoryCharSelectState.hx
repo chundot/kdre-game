@@ -31,7 +31,6 @@ class StoryCharSelectState extends h2d.Object {
 	var mainRoot:h2d.Object;
 	var previewRoot:h2d.Object;
 	var descRoot:h2d.Object;
-	var selCursor:h2d.Bitmap;
 	var tickCount = 0;
 	var built = false;
 
@@ -71,9 +70,6 @@ class StoryCharSelectState extends h2d.Object {
 
 		mainRoot = new h2d.Object(this);
 		previewRoot = new h2d.Object(this);
-		// roster 浏览光标 (相位 1/3 与 legacy 选人): 名字标签左侧闪烁 ">"
-		selCursor = new h2d.Bitmap(KFont.sheet.sub(8 * (54 % 16), 8 * Std.int(54 / 16), 8, 8), this);
-
 		refresh();
 	}
 
@@ -220,14 +216,6 @@ class StoryCharSelectState extends h2d.Object {
 
 	public function tick() {
 		tickCount++;
-		// roster 浏览光标 (同伴选择/しようするキャラ/legacy 选人): tick/5%2 闪烁
-		if( selCursor != null ) {
-			var phase = game.storySelectPhase;
-			var show = phase == 1 || phase == 3 || phase == -1;
-			selCursor.visible = show && (Std.int(tickCount / 5) % 2 == 0);
-			selCursor.x = 124;
-			selCursor.y = 20;
-		}
 		if( !built || game.inTransition() ) return;
 		var phase = game.storySelectPhase;
 		var se = kd.res.SoundBank;

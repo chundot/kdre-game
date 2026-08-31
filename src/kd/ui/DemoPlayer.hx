@@ -30,6 +30,7 @@ import kd.res.SoundBank;
  * - 结束：cmd254 → 状态转出；确认键跳过 (sub_476DC7(0,0) L45373)。
  */
 class DemoPlayer extends h2d.Object {
+	static inline var VAR_REF:Int = 1000000;
 
 	// ---- 脚本数据 ----
 	var scriptName:String;
@@ -60,13 +61,17 @@ class DemoPlayer extends h2d.Object {
 	var finished = false;
 	var startRequested = false;
 	public var onDone:Void->Void = null;
-	var onNextDemo:String->Void = null;
+	public var onNextDemo:String->Void = null;
+	/** 原版 dword_4B9AEC 起的共享 v0.. 变量；多个 actor 与连续故事演示共用。 */
+	public var demoVars:Array<Int>;
 	var pendingLoads = 0;
 	var started = false;
 
-	public function new(scriptName:String, ?parent:h2d.Object) {
+	public function new(scriptName:String, ?vars:Array<Int>, ?parent:h2d.Object) {
 		super(parent);
 		this.scriptName = scriptName;
+		demoVars = vars == null ? [0, 0, 0, 0, 0, 0, 0, 0] : vars;
+		while( demoVars.length < 8 ) demoVars.push(0);
 	}
 
 	public function loadAndStart() {
@@ -186,23 +191,59 @@ class DemoPlayer extends h2d.Object {
 		}
 	}
 
-	/** 压入一条命令: 数值 token 直转, "*NAME" 标签引用记入待解析表 (cmd11/17 目标) */
+	/** 压入命令：vN 编码为变量引用；标签记录真实字段（opcode23 的目标在 field4）。 */
 	function pushCmd(tok:Array<String>) {
 		var cmd:Array<Int> = [];
 		for( i => t in tok ) {
 			var f = Std.parseInt(t);
 			if( f != null ) {
 				cmd.push(f);
+			} else if( StringTools.startsWith(t, "v") ) {
+				var vi = Std.parseInt(t.substr(1));
+				cmd.push(vi == null ? 0 : VAR_REF + vi);
 			} else if( StringTools.startsWith(t, "*") ) {
 				var name = t.substr(1);
-				// gosub/goto 目标: opcode 在 field0, 目标在 field1
-				labelRefs.push({ ci: cmds.length, field: 1, name: name });
+				labelRefs.push({ ci: cmds.length, field: i, name: name });
 				cmd.push(0);
 			} else {
 				cmd.push(0);
 			}
 		}
 		cmds.push(cmd);
+	}
+
+	inline function evalOperand(v:Int):Int {
+		if( v < VAR_REF ) return v;
+		var i = v - VAR_REF;
+		return i >= 0 && i < demoVars.length ? demoVars[i] : 0;
+	}
+
+	function setVar(i:Int, value:Int) {
+		if( i < 0 ) return;
+		while( demoVars.length <= i ) demoVars.push(0);
+		demoVars[i] = value;
+	}
+
+	/** sub_4623AC：故事演示 opcode22 的数据选择器。 */
+	function storyValue(selector:Int, arg:Int):Int {
+		var S = kd.core.StoryData;
+		return switch( selector ) {
+			case 0:
+				var point = S.points.length > 0 ? S.points[0] : 0;
+				Std.int(100 * point / Math.max(1, 4 * S.round));
+			case 1: S.profiles[1].baseCharId;
+			case 2: S.profiles[0].typeId;
+			case 3: S.profiles[1].typeId;
+			case 4: S.profiles[0].baseCharId;
+			case 5: S.pitCount;
+			case 6: S.finalBossTypes.length > 0 ? S.finalBossTypes[0] : 0;
+			case 7: Std.random(Std.int(Math.max(1, arg)));
+			case 8:
+				var s = arg >= 0 && arg < strings.length ? strings[arg] : null;
+				var n = s == null ? null : Std.parseInt(s);
+				n == null ? 0 : n;
+			default: 0;
+		};
 	}
 
 	var labelRefs:Array<{ ci:Int, field:Int, name:String }> = [];
@@ -462,7 +503,28 @@ class DemoPlayer extends h2d.Object {
 				case 19: // 清除字幕窗口 (sub_48A94C case 0x13 → sub_47FA81)
 					dialog.visible = false;
 					dialogTimer = 0;
-				case 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 33, 34, 35, 36, 37, 38, 39, 40:
+				case 22: // dest = storyValue(selector, arg)
+					if( c.length > 2 ) setVar(c[1], storyValue(c[2], c.length > 3 ? evalOperand(c[3]) : 0));
+				case 23: // if lhs cmp rhs → label
+					if( c.length > 4 ) {
+						var lhs = evalOperand(c[1]), rhs = evalOperand(c[3]);
+						var yes = switch( c[2] ) {
+							case 0: lhs == rhs; case 1: lhs != rhs; case 2: lhs < rhs;
+							case 3: lhs > rhs; case 4: lhs <= rhs; case 5: lhs >= rhs; default: false;
+						};
+						if( yes ) { a.cur = c[4]; adv = false; }
+					}
+				case 24: // dest op= rhs
+					if( c.length > 3 ) {
+						var i = c[1], old = i >= 0 && i < demoVars.length ? demoVars[i] : 0;
+						var rhs = evalOperand(c[3]);
+						var value = switch( c[2] ) {
+							case 0: rhs; case 1: old + rhs; case 2: old - rhs; case 3: old * rhs;
+							case 4: Std.int(old / (rhs == 0 ? 1 : rhs)); case 5: old % (rhs == 0 ? 1 : rhs); default: old;
+						};
+						setVar(i, value);
+					}
+				case 20, 21, 25, 26, 27, 28, 29, 30, 33, 34, 35, 36, 37, 38, 39, 40:
 					// 复刻未用到的系统/变量命令: 跳过
 				case 31: // 渐变移动宏: 31, 目标x, 目标y, 目标z, 步数 (目标像素, 内部 1/100)
 					var steps = Std.int(Math.max(1, c[4]));

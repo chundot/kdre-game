@@ -136,7 +136,7 @@ class MatchupState extends h2d.Object {
 		var S = kd.core.StoryData;
 		if( S.battles.length == 0 ) { game.gotoMenu(); return; }
 		game.mode = 1;
-		game.stageId = (S.round - 1) % 6 + 1;
+		game.stageId = S.round == 17 ? 7 : (S.round >= 18 ? 8 : (S.round - 1) % 6 + 1);
 		game.p2Cpu = true;
 		var p0 = S.profiles[0];
 		// 自创角色: 合成 CharacterDef 注入战斗 (sub_41D84A); 基础角色: 走 roster
@@ -154,8 +154,7 @@ class MatchupState extends h2d.Object {
 		if( !built || game.inTransition() ) return;
 		var S = kd.core.StoryData;
 
-		// 16 章全部打完 → 回模式菜单 (原版另有结局流程, 复刻未实现)
-		if( S.round > 16 ) {
+		if( S.round > 20 ) {
 			game.gotoMenu();
 			return;
 		}

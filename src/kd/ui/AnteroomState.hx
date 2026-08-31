@@ -61,6 +61,15 @@ class AnteroomState extends h2d.Object {
 	public function new(game:kd.core.Game) {
 		super();
 		this.game = game;
+		if( game.mode == 1 ) {
+			var S = kd.core.StoryData;
+			rankAvail = S.round < 17 ? 1 : 0;
+			if( S.round == 17 && S.points.length > 0 ) {
+				var heroRank = 1;
+				for( p in S.points ) if( p > S.points[0] ) heroRank++;
+				if( heroRank > 1 ) statusAvail = 0;
+			}
+		}
 
 		// 原版 sub_45DC7E: +13100 依故事进度随机分派 (复刻: 无武器素材 → 1..3 / 100..103)
 		actState = game.lastRoundWinTeam >= 0 && isFinalLike() ? Std.int(Math.random() * 4) + 100 : Std.int(Math.random() * 3) + 1;
@@ -229,18 +238,34 @@ class AnteroomState extends h2d.Object {
 			// 确认音 (sub_45E773 L48553: sub_476DC7(0,0) 即播 Click, 先于菜单分派)
 			kd.res.SoundBank.playSe("Click");
 			// 确认分派 (sub_45E773 L48569-587): 0 次战 / 1 ステータス / 2 ランキング / 3 きろく
-			switch( sel ) {
-				case 0:
-					// つぎのしあい: 故事模式 → くみあわせひょう 重抽签 (状态 15); 其余模式再战
-					if( game.mode == 1 ) game.gotoMatchup(); else game.gotoBattle();
-				case 1: game.gotoCharSelect();      // ステータス (复刻: 转选人)
-				case 2: game.gotoStageSelect();     // ランキング (复刻: 转选关)
-				default: game.gotoTitle();          // きろく (复刻: 转标题)
+				switch( sel ) {
+					case 0:
+						if( game.mode == 1 ) {
+							var S = kd.core.StoryData;
+							if( S.round < 17 ) {
+								S.round++;
+								S.battles = [];
+								S.resultRanks = [];
+								S.resultCommitted = false;
+								game.gotoMatchup();
+							} else if( S.round == 17 ) {
+								game.playStoryDemo("TigerDemo02", () -> {
+									S.round = 18;
+									game.startStoryFinalBattle(S.pitCount > 6 ? 1 : 3);
+								});
+							} else if( S.round == 18 ) game.startStoryFinalBattle(1);
+							else if( S.round == 19 ) game.startStoryFinalBattle(2);
+							else if( S.round == 20 ) game.startStoryFinalBattle(4);
+							else game.gotoMenu();
+						} else game.gotoBattle();
+					case 1: game.gotoCharSelect();      // ステータス (复刻: 转选人)
+					case 2: if( game.mode == 1 ) game.gotoStoryRanking(true); else game.gotoStageSelect();
+					default: if( game.mode == 1 ) game.gotoStorySave(false); else game.gotoTitle();
+				}
 			}
-		}
-		if( kd.core.InputEdge.pressed(hxd.Key.K) || kd.core.InputEdge.pressed(hxd.Key.ESCAPE) ) {
-			game.gotoTitle();
-		}
+			if( kd.core.InputEdge.pressed(hxd.Key.K) || kd.core.InputEdge.pressed(hxd.Key.ESCAPE) ) {
+				if( game.mode != 1 ) game.gotoTitle();
+			}
 	}
 
 	/** 双人渲染 (sub_45E773 各 case 站位) */

@@ -32,6 +32,10 @@ class StoryProfile {
 	public var specials:Array<Int> = [0, 0, 0];
 	public var created:Bool = false; // true=自创编辑, false=选了基础角色
 	public var baseCharId:Int = -1;  // 基础角色路径: CharData 索引+1 (profile+18)
+	public var expCarry:Int = 0;     // profile+27, 0..99
+	public var pendingLevelUps:Int = 0;
+	public var growthRate:Array<Int> = [12, 12, 12, 12, 12, 12, 9, 12, 12, 12];
+	public var growthCarry:Array<Int> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
 	public function new() {}
 
@@ -62,8 +66,24 @@ class StoryData {
 	public static var profiles:Array<StoryProfile> = [new StoryProfile(), new StoryProfile()];
 
 	// ---------- 赛程积分 ----------
-	public static var round:Int = 1;                       // +11690 章节 1..16
+	public static var round:Int = 1;                       // +11690 联赛 1..17，终章 18..20
 	public static var points:Array<Int> = [];              // +11692 每队 POINT
+	public static var enemyBaseLevel:Int = 0;              // +11814, 周回敌方等级基准
+	public static var resultRanks:Array<Array<Int>> = [];  // 状态16：每场各槽名次
+	public static var resultCommitted:Bool = false;
+	public static var resultPlayerStats:Array<{ hp:Int, maxHp:Int, actionId:Int }> = [];
+	public static var pitCount:Int = 0;                     // +11691，故事队累计坠穴数
+	public static var clearCount:Int = 0;                   // +11806，通关次数（0..255）
+	/** 18..20 回合的 sub_462BA9 setup 号；0 表示普通联赛编成。 */
+	public static var finalSetup:Int = 0;
+	public static var finalCharIds:Array<Int> = [];
+	public static var finalTypes:Array<Int> = [];
+	/** 保存 C 侧 BossType：setup3=1/2（美铃两变体），setup4=3/4（双截龙）。 */
+	public static var finalBossTypes:Array<Int> = [];
+	/** Demo 脚本 v0..v7 共用变量区（原版 dword_4B9AEC 起）。 */
+	public static var demoVars:Array<Int> = [0, 0, 0, 0, 0, 0, 0, 0];
+	/** round0 通关存档载入后，状态4确认重建角色时保留周回元数据。 */
+	public static var preserveMetaOnReset:Bool = false;
 
 	/** 流程标记: 0=非故事编辑流 (かちぬき等), 1=1P, 2=2P (原版 +11968) */
 	public static var editMode:Int = 0;
@@ -77,6 +97,10 @@ class StoryData {
 	 * (sub_461D3E L49617-49709: 轮数 = さんか/いちどに, 玩家队换到所在场槽 0)。
 	 */
 	public static function newChapter() {
+		finalSetup = 0;
+		finalCharIds = [];
+		finalTypes = [];
+		finalBossTypes = [];
 		if( teams.length == 0 ) buildTeams();
 		battles = [];
 		var idx = [for( i in 0...teams.length ) i];
@@ -110,6 +134,56 @@ class StoryData {
 		}
 	}
 
+	/**
+	 * 最终章专用编成（sub_462BA9）：不再经过联赛随机抽签，统一为玩家队 vs 敌队。
+	 * setup3 的两种美铃由 C BossType 保留剧情分支；渲染时均映射到美铃资源。
+	 */
+	public static function prepareFinalBattle(setup:Int) {
+		finalSetup = setup;
+		switch( setup ) {
+			case 1:
+				finalCharIds = [16, 17]; finalTypes = [4, 4]; finalBossTypes = [0, 0];
+			case 2:
+				finalCharIds = [18, 19, 20, 21]; finalTypes = [2, 1, 0, 3]; finalBossTypes = [0, 0, 0, 0];
+			case 3:
+				finalCharIds = [0]; finalTypes = [0]; finalBossTypes = [pitCount > 3 ? 1 : 2];
+			case 4:
+				finalCharIds = [0, 0]; finalTypes = [0, 0]; finalBossTypes = [3, 4];
+			default:
+				finalCharIds = []; finalTypes = []; finalBossTypes = [];
+		}
+		if( teams.length == 0 ) buildTeams();
+		while( teams.length < 2 ) teams.push([0, 0]);
+		var shown = finalCharIds.copy();
+		if( shown.length == 0 ) shown = [0, 0];
+		if( shown.length == 1 ) shown.push(shown[0]);
+		teams[1] = shown;
+		battles = [[0, 1]];
+		battleIdx = 0;
+		resultRanks = [];
+		resultCommitted = false;
+	}
+
+	public static inline function finalDisplayBossType(cBossType:Int):Int {
+		return cBossType == 1 || cBossType == 2 ? 1 : (cBossType >= 3 ? 2 : 0);
+	}
+
+	/** TigerDemo03 的脚本分支初值；即使玩家跳过演示，也保持与脚本最终结果一致。 */
+	public static function seedTigerDemoVars() {
+		while( demoVars.length < 8 ) demoVars.push(0);
+		var p0 = profiles[0].baseCharId;
+		var p1 = profiles[1].baseCharId;
+		demoVars[7] = (p0 == 1 && p1 == 5) || (p0 == 5 && p1 == 1) ? 1 : 0;
+		demoVars[3] = p0 == 1 ? 0 : (p1 == 1 ? 1 : -1);
+	}
+
+	public static function completeEnding() {
+		clearCount = Std.int(Math.min(255, clearCount + 1));
+		round = 0;
+		enemyBaseLevel = Std.int((profiles[0].level + profiles[1].level) / 2);
+		finalSetup = 0;
+	}
+
 	/** 建队 (totalTeams 支, 每队 2 人; roster 跳过 16..21 号 L46884-46897) */
 	static function buildTeams() {
 		teams = [];
@@ -140,8 +214,20 @@ class StoryData {
 	 * 2 队场 +4/+2, 3-4 队场 +4/+3/+2/+1 (名次 = 1 + 比它靠前的队数)。
 	 * winSlot/battleElim 为战斗内队伍槽 (Battle.team); elim 先灭在前。
 	 */
-	public static function applyBattleResult(winSlot:Int, battleElim:Array<Int>) {
+	public static function captureBattleResult(winSlot:Int, battleElim:Array<Int>, fighters:Array<kd.fighter.Fighter>) {
 		if( battles.length == 0 || battleIdx >= battles.length ) return;
+		resultRanks = [];
+		for( bi in 0...battles.length ) {
+			var n = battles[bi].length;
+			var ranks = [for( i in 0...n ) i + 1];
+			if( bi != battleIdx ) {
+				for( i in 0...ranks.length ) {
+					var j = Std.int(Math.random() * ranks.length);
+					var tmp = ranks[i]; ranks[i] = ranks[j]; ranks[j] = tmp;
+				}
+			}
+			resultRanks.push(ranks);
+		}
 		var bl = battles[battleIdx];
 		var ranks = new Map<Int, Int>();
 		var next = 1;
@@ -163,22 +249,91 @@ class StoryData {
 				next++;
 			}
 		}
-		for( s in 0...bl.length ) {
-			var rank = ranks.get(s);
-			points[bl[s]] += bl.length == 2 ? (rank == 1 ? 4 : 2) : 5 - rank;
+		for( s in 0...bl.length ) resultRanks[battleIdx][s] = ranks.get(s);
+		resultPlayerStats = [];
+		for( i in 0...2 ) {
+			var f = i < fighters.length ? fighters[i] : null;
+			resultPlayerStats.push(f == null ? { hp: 0, maxHp: 1, actionId: 80 }
+				: { hp: f.hp, maxHp: f.maxHp, actionId: f.actionId });
 		}
-		// 其余 CPU 场: 按槽序自动积分 (sub_45C809 v6=k 默认路径推断)
+		resultCommitted = false;
+	}
+
+	/** 状态16确认：统一提交本回合所有场次的 POINT。 */
+	public static function commitRoundPoints() {
+		if( resultCommitted ) return;
 		for( bi in 0...battles.length ) {
-			if( bi == battleIdx ) continue;
 			var g = battles[bi];
+			var ranks = resultRanks[bi];
 			for( s in 0...g.length ) {
-				var rank = s + 1;
+				var rank = ranks[s];
 				points[g[s]] += g.length == 2 ? (rank == 1 ? 4 : 2) : 5 - rank;
 			}
 		}
-		battles = [];
-		battleIdx = 0;
-		round++;
+		resultCommitted = true;
+	}
+
+	public static function playerRoundRank():Int {
+		return resultRanks.length > battleIdx && resultRanks[battleIdx].length > 0 ? resultRanks[battleIdx][0] : 4;
+	}
+
+	/** 状态17确认：两名 profile 固定各结算一次经验，返回是否存在升级。 */
+	public static function calculateExperience():Bool {
+		var rankBonus = switch( playerRoundRank() ) { case 1: 30; case 2: 20; case 3: 10; default: 0; };
+		var any = false;
+		for( i in 0...2 ) {
+			var me = resultPlayerStats.length > i ? resultPlayerStats[i] : { hp: 0, maxHp: 1, actionId: 80 };
+			var mate = resultPlayerStats.length > 1 - i ? resultPlayerStats[1 - i] : { hp: 0, maxHp: 1, actionId: 80 };
+			var xp = me.actionId == 80 ? 100 : 125;
+			if( me.hp >= me.maxHp ) xp += 15;
+			if( mate.actionId != 80 ) xp += 15;
+			if( mate.hp >= mate.maxHp ) xp += 5;
+			xp += rankBonus;
+			var p = profiles[i];
+			p.expCarry += xp;
+			var levels = Std.int(p.expCarry / 100);
+			p.expCarry %= 100;
+			p.pendingLevelUps += levels;
+			if( levels > 0 ) any = true;
+		}
+		return any;
+	}
+
+	/** 状态18 init：永久应用升级与成长余数；返回每名 profile 的 10 项增量。 */
+	public static function applyPendingGrowth():Array<Array<Int>> {
+		var all:Array<Array<Int>> = [];
+		for( p in profiles ) {
+			var levels = p.pendingLevelUps;
+			var delta = [for( _ in 0...10 ) 0];
+			p.pendingLevelUps = 0;
+			p.level += levels;
+			if( p.level > 99 ) p.level = 99;
+			for( i in 0...10 ) {
+				var threshold = i < 7 ? 10 : 100;
+				p.growthCarry[i] += levels * p.growthRate[i];
+				var gain = Std.int(p.growthCarry[i] / threshold);
+				p.growthCarry[i] %= threshold;
+				delta[i] = i == 0 ? gain * 3 : gain;
+				addProfileStat(p, i, delta[i]);
+			}
+			all.push(delta);
+		}
+		return all;
+	}
+
+	static function addProfileStat(p:StoryProfile, i:Int, v:Int) {
+		switch( i ) {
+			case 0: p.hp += v;
+			case 1: p.punch += v;
+			case 2: p.kick += v;
+			case 3: p.thw += v;
+			case 4: p.weapon += v;
+			case 5: p.wt += v;
+			case 6: p.def += v;
+			case 7: p.agl += v;
+			case 8: p.jmp += v;
+			case 9: p.rev += v;
+		}
 	}
 
 	// ---------- 星座 (sub_4579E8 L46125-46209: month*100+day 分 12 段) ----------
@@ -219,6 +374,7 @@ class StoryData {
 			p.typeId = 0;
 			p.faceId = 19;
 			p.created = true;
+			p.growthRate = [12, 12, 12, 12, 12, 12, 9, 12, 12, 12];
 			return;
 		}
 		// 原版按 SJIS 字节求和; 复刻按 charCode 低字节近似 (同一名字结果稳定)
@@ -241,11 +397,23 @@ class StoryData {
 		p.jmp = Std.int(v6 / 6) % 18 + 50;
 		p.def = Std.int(v6 / 7) % 50 + 30;
 		p.typeId = Std.int(v6 / 16) % 4;
+		p.growthRate = [
+			Std.int(v6 / 8) % 6 + 10, Std.int(v6 / 9) % 6 + 10,
+			Std.int(v6 / 10) % 6 + 10, Std.int(v6 / 11) % 6 + 10,
+			Std.int(v6 / 20) % 6 + 15, Std.int(v6 / 21) % 6 + 15,
+			Std.int(v6 / 12) % 3 + 8, Std.int(v6 / 13) % 5 + 8,
+			Std.int(v6 / 14) % 5 + 8, Std.int(v6 / 15) % 5 + 8
+		];
 		switch( p.typeId ) {
-			case 0: p.punch += 10; p.kick += 10; p.thw += 10;
-			case 1: p.punch += 30;
-			case 2: p.kick += 30;
-			case 3: p.thw += 30;
+			case 0:
+				p.punch += 10; p.kick += 10; p.thw += 10;
+				p.growthRate[1] += 5; p.growthRate[2] += 5; p.growthRate[3] += 5;
+			case 1:
+				p.punch += 30; p.growthRate[1] += 10; p.growthRate[9] += 2;
+			case 2:
+				p.kick += 30; p.growthRate[2] += 10; p.growthRate[7] += 2;
+			case 3:
+				p.thw += 30; p.growthRate[3] += 10; p.growthRate[6] += 2;
 		}
 		p.faceId = Std.int(v6 / 17) % 4 + 19;
 		// 特技: 生日四位数 + 血液型 的加权和 (原版 %72+1 查重, 复刻同式)
@@ -302,6 +470,17 @@ class StoryData {
 		p.specials = def.specials.copy();
 		p.created = false;
 		p.baseCharId = charId + 1; // profile+18 (sub_475730)
+		p.expCarry = 0;
+		p.pendingLevelUps = 0;
+		p.growthRate = [12, 12, 12, 12, 12, 12, 9, 12, 12, 12];
+		p.growthCarry = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+		switch( p.typeId ) {
+			case 0: p.growthRate[1] += 5; p.growthRate[2] += 5; p.growthRate[3] += 5;
+			case 1: p.growthRate[1] += 10; p.growthRate[9] += 5;
+			case 2: p.growthRate[2] += 10; p.growthRate[7] += 5;
+			case 3: p.growthRate[3] += 10; p.growthRate[6] += 2;
+			default:
+		}
 	}
 
 	/** 仅数值的档案初始化 (状态14 roster 浏览预览用) */
@@ -337,7 +516,7 @@ class StoryData {
 	public static function cpuDef(charId:Int):CharacterDef {
 		var p = new StoryProfile();
 		fromBase(p, charId);
-		var base = round - 1;
+		var base = round;
 		var sc = switch( difficulty ) {
 			case 0: Std.int(base / 2);
 			case 1: Std.int(base * 75 / 100);
@@ -345,8 +524,106 @@ class StoryData {
 			case 3: base * 2 + 5;
 			default: base * 3 + 10;
 		};
-		p.level = 1 + sc;
+		p.level = enemyBaseLevel + sc;
+		if( round == 19 ) p.level = Std.int(p.level * 75 / 100);
+		if( p.level < 1 ) p.level = 1;
 		return lvGrow(p.toDef(), p.level);
+	}
+
+	// ---------- 状态 20：六槽读档 / 保存（浏览器 localStorage 等价实现） ----------
+	static inline function saveKey(slot:Int):String return "kd_story_slot_" + slot;
+
+	static function profileObject(p:StoryProfile):Dynamic {
+		return {
+			name: p.name, blood: p.blood, month: p.month, day: p.day, level: p.level,
+			hp: p.hp, punch: p.punch, kick: p.kick, thw: p.thw, weapon: p.weapon, wt: p.wt,
+			rev: p.rev, agl: p.agl, jmp: p.jmp, def: p.def, typeId: p.typeId, faceId: p.faceId,
+			specials: p.specials.copy(), created: p.created, baseCharId: p.baseCharId,
+			expCarry: p.expCarry, growthRate: p.growthRate.copy(), growthCarry: p.growthCarry.copy()
+		};
+	}
+
+	static function intField(o:Dynamic, name:String, fallback:Int):Int {
+		if( o == null || !Reflect.hasField(o, name) ) return fallback;
+		var v:Dynamic = Reflect.field(o, name);
+		return v == null ? fallback : Std.int(v);
+	}
+
+	static function boolField(o:Dynamic, name:String, fallback:Bool):Bool {
+		if( o == null || !Reflect.hasField(o, name) ) return fallback;
+		var v:Dynamic = Reflect.field(o, name);
+		return v == null ? fallback : v == true;
+	}
+
+	static function profileFrom(o:Dynamic):StoryProfile {
+		var p = new StoryProfile();
+		if( o == null ) return p;
+		if( Reflect.hasField(o, "name") ) p.name = Std.string(Reflect.field(o, "name"));
+		p.blood = intField(o, "blood", p.blood); p.month = intField(o, "month", p.month); p.day = intField(o, "day", p.day);
+		p.level = intField(o, "level", p.level); p.hp = intField(o, "hp", p.hp); p.punch = intField(o, "punch", p.punch);
+		p.kick = intField(o, "kick", p.kick); p.thw = intField(o, "thw", p.thw); p.weapon = intField(o, "weapon", p.weapon);
+		p.wt = intField(o, "wt", p.wt); p.rev = intField(o, "rev", p.rev); p.agl = intField(o, "agl", p.agl);
+		p.jmp = intField(o, "jmp", p.jmp); p.def = intField(o, "def", p.def); p.typeId = intField(o, "typeId", p.typeId);
+		p.faceId = intField(o, "faceId", p.faceId); p.baseCharId = intField(o, "baseCharId", p.baseCharId);
+		p.expCarry = intField(o, "expCarry", 0); p.created = boolField(o, "created", false);
+		if( Reflect.hasField(o, "specials") ) p.specials = (cast Reflect.field(o, "specials") : Array<Int>).copy();
+		if( Reflect.hasField(o, "growthRate") ) p.growthRate = (cast Reflect.field(o, "growthRate") : Array<Int>).copy();
+		if( Reflect.hasField(o, "growthCarry") ) p.growthCarry = (cast Reflect.field(o, "growthCarry") : Array<Int>).copy();
+		p.pendingLevelUps = 0;
+		return p;
+	}
+
+	public static function saveSlot(slot:Int):Bool {
+		#if js
+		try {
+			var data:Dynamic = {
+				version: 1, round: round, pitCount: pitCount, clearCount: clearCount, enemyBaseLevel: enemyBaseLevel,
+				difficulty: difficulty, friendlyFire: friendlyFire, cpuCombo: cpuCombo, weaponCount: weaponCount,
+				totalTeams: totalTeams, battleTeams: battleTeams, combineMove: combineMove,
+				groundDamage: groundDamage, instantKillGround: instantKillGround, editMode: editMode,
+				profiles: [profileObject(profiles[0]), profileObject(profiles[1])],
+				points: points.copy(), teams: [for( t in teams ) t.copy()]
+			};
+			js.Browser.window.localStorage.setItem(saveKey(slot), haxe.Json.stringify(data));
+			return true;
+		} catch( e:Dynamic ) return false;
+		#else
+		return false;
+		#end
+	}
+
+	public static function saveSummary(slot:Int):Dynamic {
+		#if js
+		try {
+			var raw = js.Browser.window.localStorage.getItem(saveKey(slot));
+			return raw == null ? null : haxe.Json.parse(raw);
+		} catch( e:Dynamic ) return null;
+		#else
+		return null;
+		#end
+	}
+
+	public static inline function hasSave(slot:Int):Bool return saveSummary(slot) != null;
+
+	public static function loadSlot(slot:Int):Bool {
+		var o = saveSummary(slot);
+		if( o == null ) return false;
+		round = intField(o, "round", 0); pitCount = intField(o, "pitCount", 0); clearCount = intField(o, "clearCount", 0);
+		enemyBaseLevel = intField(o, "enemyBaseLevel", 0); difficulty = intField(o, "difficulty", 2);
+		friendlyFire = boolField(o, "friendlyFire", false); cpuCombo = intField(o, "cpuCombo", 0); weaponCount = intField(o, "weaponCount", 1);
+		totalTeams = intField(o, "totalTeams", 8); battleTeams = intField(o, "battleTeams", 4);
+		combineMove = boolField(o, "combineMove", true); groundDamage = boolField(o, "groundDamage", true);
+		instantKillGround = boolField(o, "instantKillGround", true); editMode = intField(o, "editMode", 1);
+		var pp:Array<Dynamic> = cast Reflect.field(o, "profiles");
+		profiles = pp != null && pp.length >= 2 ? [profileFrom(pp[0]), profileFrom(pp[1])] : [new StoryProfile(), new StoryProfile()];
+		points = Reflect.hasField(o, "points") ? (cast Reflect.field(o, "points") : Array<Int>).copy() : [];
+		teams = [];
+		if( Reflect.hasField(o, "teams") ) for( t in (cast Reflect.field(o, "teams") : Array<Array<Int>>) ) teams.push(t.copy());
+		battles = []; battleIdx = 0; resultRanks = []; resultCommitted = false; resultPlayerStats = [];
+		finalSetup = 0; finalCharIds = []; finalTypes = []; finalBossTypes = [];
+		playerDef = profiles[0].created ? profiles[0].toDef() : null;
+		preserveMetaOnReset = round == 0;
+		return true;
 	}
 
 	// ---------- 赛程 (状态 15/16/17: 组队 → 每章抽签 → 积分, sub_45B65A/461D3E/45C809) ----------
@@ -358,6 +635,9 @@ class StoryData {
 	public static var battleIdx:Int = 0;
 
 	public static function reset() {
+		var keepMeta = preserveMetaOnReset;
+		var keptClear = clearCount;
+		var keptBase = enemyBaseLevel;
 		profiles = [new StoryProfile(), new StoryProfile()];
 		editMode = 0;
 		editIdx = 0;
@@ -367,5 +647,17 @@ class StoryData {
 		battleIdx = 0;
 		points = [];
 		playerDef = null;
+		enemyBaseLevel = keepMeta ? keptBase : 0;
+		clearCount = keepMeta ? keptClear : 0;
+		resultRanks = [];
+		resultCommitted = false;
+		resultPlayerStats = [];
+		pitCount = 0;
+		finalSetup = 0;
+		finalCharIds = [];
+		finalTypes = [];
+		finalBossTypes = [];
+		demoVars = [0, 0, 0, 0, 0, 0, 0, 0];
+		preserveMetaOnReset = false;
 	}
 }

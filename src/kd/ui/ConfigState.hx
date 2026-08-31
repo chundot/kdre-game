@@ -111,7 +111,7 @@ class ConfigState extends h2d.Object {
 	// State 7 键位设置
 	var keyRoot:h2d.Object;
 	var keyValsRoot:h2d.Object;
-	var keyPlayerSel = 0; // 0..1 (1P..2P; 原版 1P..8P, 复刻仅 2 人)
+	var keyPlayerSel = 0; // 0..3 (参考原版四列键位页)
 	var keyCursor:h2d.Bitmap;
 	// 顺序捕获改键 (原版状态 7 相位 2 L42694-42723: 逐键按下→松开生效, 11 项设满退出)
 	var keyCaptureSlot:Int = -1;   // -1=未捕获; 0..10 = Config.keyBindings 槽
@@ -119,7 +119,9 @@ class ConfigState extends h2d.Object {
 	var captureVK:Int = 0;
 	/** 行 → 键位槽 (DEVICE 行不可改) */
 	static final KEY_ROW_SLOTS = [-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
-	static final KEY_ROW_NAMES = ["DEVICE", "UP", "DOWN", "LEFT", "RIGHT", "A(拳)", "B(踢)", "C(防)", "A+B", "A+C", "SELECT", "START"];
+	static final KEY_ROW_NAMES = ["DEVICE", "UP", "DOWN", "LEFT", "RIGHT", "A", "B", "C", "A+B", "A+C", "SELECT", "START"];
+	static final KEY_COLUMN_XS = [92, 144, 196, 248];
+	static final KEY_ROW_YS = [32, 52, 62, 72, 82, 102, 112, 122, 132, 142, 162, 172];
 
 	var descRoot:h2d.Object;
 	var tickCount = 0;
@@ -324,27 +326,17 @@ class ConfigState extends h2d.Object {
 		// 全屏大窗口 (1,1 / 38x22: 304x176)
 		UiKit.menuWindowTiles(keyRoot, 1, 1, 38, 22, true);
 
-		// 顶部标签 (1P..2P)
-		KFont.drawText(keyRoot, 116, 16, "1P");
-		KFont.drawText(keyRoot, 196, 16, "2P");
+		// 顶部标签 (1P..4P)
+		for( p in 0...kd.core.Config.keyBindings.length )
+			KFont.drawText(keyRoot, KEY_COLUMN_XS[p], 16, (p + 1) + "P");
 
 		// 左侧行标 (顺序对应原版状态 7 相位 2 的 11 键: Up/Down/Left/Right/T1..T5/Select/Start)
-		var rowYs = [32, 52, 62, 72, 82, 102, 112, 122, 132, 142, 162, 172];
-		for( i in 0...KEY_ROW_NAMES.length ) KFont.drawText(keyRoot, 16, rowYs[i], KEY_ROW_NAMES[i]);
-		KFont.drawText(keyRoot, 16, 192, "J:へんこう　K:もどる");
+		for( i in 0...KEY_ROW_NAMES.length ) KFont.drawText(keyRoot, 16, KEY_ROW_YS[i], KEY_ROW_NAMES[i]);
 
 		// 值列实时读 Config.keyBindings (子容器, 每次刷新清空防文字堆叠)
 		keyValsRoot = new h2d.Object(keyRoot);
-		var xs2 = [116, 196];
-		for( p in 0...2 ) {
-			KFont.drawText(keyValsRoot, xs2[p], rowYs[0], "KB");
-			for( s in 0...11 ) {
-				var row = s + 1;
-				KFont.drawText(keyValsRoot, xs2[p], rowYs[row], keyName(kd.core.Config.keyBindings[p][s]));
-			}
-		}
 
-		keyCursor = new h2d.Bitmap(KFont.sheet.sub(8 * (54 % 16), 8 * Std.int(54 / 16), 8, 8), keyRoot);
+		keyCursor = new h2d.Bitmap(KFont.playerCursorTile(0), keyRoot);
 		refreshKeyMenu();
 	}
 
@@ -367,25 +359,24 @@ class ConfigState extends h2d.Object {
 	}
 
 	function refreshKeyMenu() {
-		var xs = [116, 196];
-		var rowYs = [32, 52, 62, 72, 82, 102, 112, 122, 132, 142, 162, 172];
 		// 值列实时重画 (Config.keyBindings 即时反映, 战斗中改键同样生效)
 		if( keyValsRoot != null ) {
 			keyValsRoot.removeChildren();
-			for( p in 0...2 ) {
-				KFont.drawText(keyValsRoot, xs[p], rowYs[0], "KB");
+			for( p in 0...kd.core.Config.keyBindings.length ) {
+				KFont.drawText(keyValsRoot, KEY_COLUMN_XS[p], KEY_ROW_YS[0], "KB");
 				for( s in 0...11 ) {
-					KFont.drawText(keyValsRoot, xs[p], rowYs[s + 1], keyName(kd.core.Config.keyBindings[p][s]));
+					KFont.drawText(keyValsRoot, KEY_COLUMN_XS[p], KEY_ROW_YS[s + 1], keyName(kd.core.Config.keyBindings[p][s]));
 				}
 			}
 		}
+		keyCursor.tile = KFont.playerCursorTile(keyPlayerSel);
 		// 光标: 浏览 = 玩家列顶; 捕获 = 当前行
 		if( keyCaptureSlot < 0 ) {
-			keyCursor.x = xs[keyPlayerSel] - 12;
+			keyCursor.x = KEY_COLUMN_XS[keyPlayerSel] - 16;
 			keyCursor.y = 16;
 		} else {
-			keyCursor.x = xs[keyPlayerSel] - 12;
-			keyCursor.y = rowYs[keyCaptureSlot + 1];
+			keyCursor.x = KEY_COLUMN_XS[keyPlayerSel] - 16;
+			keyCursor.y = KEY_ROW_YS[keyCaptureSlot + 1];
 		}
 	}
 
@@ -399,9 +390,9 @@ class ConfigState extends h2d.Object {
 		} else if( mode == 1 ) {
 			descRoot = KFont.drawMulti(this, 16, 208, "へんこうする　ぶきを　えらんでください\nセレクトで　すべての　ぶきを　０ポイントに　します");
 		} else if( mode == 2 ) {
-			descRoot = KFont.drawMulti(this, 16, 208, keyCaptureSlot >= 0
-				? "つぎの　キーを　おしてください　(" + (keyCaptureSlot + 1) + "/11)\nＥＳＣで　ちゅうし"
-				: "せっていを　へんこうする　プレイヤーを　えらんでください\nＪで　キーコンフィグ　かいし");
+			descRoot = KFont.drawText(this, 16, 208, keyCaptureSlot >= 0
+				? "つぎの　キーを　おしてください　(" + (keyCaptureSlot + 1) + "/11)"
+				: "せっていを　へんこうする　プレイヤーを　えらんでください");
 		}
 	}
 
@@ -557,13 +548,13 @@ class ConfigState extends h2d.Object {
 				}
 			} else {
 				if( kd.core.InputEdge.pressed(hxd.Key.LEFT) || kd.core.InputEdge.pressed(hxd.Key.A) ) {
-					keyPlayerSel = (keyPlayerSel + 2 - 1) % 2;
+					keyPlayerSel = (keyPlayerSel + kd.core.Config.keyBindings.length - 1) % kd.core.Config.keyBindings.length;
 					// 玩家列表切换音 (sub_44ED4D L42535: 列表滚动播 Cursour)
 					kd.res.SoundBank.playSe("Cursour");
 					refreshKeyMenu();
 				}
 				if( kd.core.InputEdge.pressed(hxd.Key.RIGHT) || kd.core.InputEdge.pressed(hxd.Key.D) ) {
-					keyPlayerSel = (keyPlayerSel + 1) % 2;
+					keyPlayerSel = (keyPlayerSel + 1) % kd.core.Config.keyBindings.length;
 					kd.res.SoundBank.playSe("Cursour");
 					refreshKeyMenu();
 				}

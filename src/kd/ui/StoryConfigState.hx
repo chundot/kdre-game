@@ -63,15 +63,15 @@ class StoryConfigState extends h2d.Object {
 		UiKit.menuBackground(this);
 
 		// 标题窗 (sub_47482E: 0x4B3E50 ストーリーモードコンフィグ)
-		UiKit.menuWindowTiles(this, 12, 1, 17, 3, true);
-		KFont.drawText(this, 160, 14, "ストーリーモードコンフィグ", 4);
+		UiKit.menuWindowTiles(this, 12, 2, 17, 4, true);
+		KFont.drawText(this, 160, 26, "ストーリーモードコンフィグ", 4);
 
 		// 主窗 (25x16 → 可见 7 行 + 滚动)
-		UiKit.menuWindowTiles(this, 8, 5, 25, 16, true);
+		UiKit.menuWindowTiles(this, 8, 7, 25, 16, true);
 
-		cursorIcon = new h2d.Bitmap(KFont.sheet.sub(8 * (54 % 16), 8 * Std.int(54 / 16), 8, 8), this);
-		upArrow = new h2d.Bitmap(KFont.sheet.sub(8 * (198 % 16), 8 * Std.int(198 / 16), 8, 8), this);
-		downArrow = new h2d.Bitmap(KFont.sheet.sub(8 * (200 % 16), 8 * Std.int(200 / 16), 8, 8), this);
+		cursorIcon = new h2d.Bitmap(KFont.pairGlyphTile(">>"), this);
+		upArrow = new h2d.Bitmap(KFont.glyphTile(198), this);
+		downArrow = new h2d.Bitmap(KFont.glyphTile(200), this);
 		upArrow.x = 156;
 		downArrow.x = 156;
 
@@ -87,15 +87,15 @@ class StoryConfigState extends h2d.Object {
 		for( i in 0...7 ) {
 			var idx = scrollOffset + i;
 			if( idx >= ITEMS.length ) break;
-			var y = 58 + i * 16;
+			var y = 66 + i * 16;
 			KFont.drawText(itemRoot, 88, y, ITEMS[idx]);
 			var valStr = getValueString(idx);
 			if( valStr != "" ) KFont.drawRight(itemRoot, 240, y, valStr);
 		}
 		cursorIcon.x = 76;   // 项目文本 x=88 左侧 (原版 `>>` 实心光标 sub_4805DF)
-		cursorIcon.y = 58 + (sel - scrollOffset) * 16;
-		upArrow.y = 40;
-		downArrow.y = 170;
+		cursorIcon.y = 66 + (sel - scrollOffset) * 16;
+		upArrow.y = 56;
+		downArrow.y = 186;
 		// ▲▼ 闪烁 (原版 L63301-63319: tick/5%2==0 才画); 滚动箭头仅在可滚动方向显示
 		var blink = (Std.int(tickCount / 5) % 2) == 0;
 		upArrow.visible = (scrollOffset > 0) && blink;
