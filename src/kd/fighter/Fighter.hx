@@ -396,6 +396,7 @@ class Fighter {
 	// =====================================================================
 
 	static inline var STEP_TOL = 400;       // 步行自动上坎容差 (单位, =4px=1级)
+	static inline var DROP_TOL = 300;       // 超过 3px 的向下落差转入下坠，不直接吸地
 	static inline var SLOPE_TOL = 1200;     // 坡道邻接吸附容差 (=12px)
 	static inline var DEPTH_STEP_TOL = 800; // 纵深换行允许台阶 (8px)
 	static inline var PIT_KO_DEPTH = 3200;  // 坠坑深度阈值 (=32px)
@@ -498,12 +499,19 @@ class Fighter {
 					if( diff > tol ) {
 						if( !(slopeOk && !airborne) ) break;          // 过高的坎: 阻挡
 					}
-					// 上坎/坡道: 直接把 Z 吸附到新地面 (sub_4126CE ★坡道自动抬升)
-					wz = -gNew * 100;
-					velZ = 0;
-					gravity = 0;
-					groundRefPx = gNew;
-					feetPx = gNew * 100;
+					if( diff < -DROP_TOL ) {
+						// 跨到明显更低的地面：保留当前高度，交给 Z 积分产生下落过程。
+						airborne = true;
+						velZ = 0;
+						gravity = 30;
+					} else {
+						// 上坎/坡道/小落差: 直接把 Z 吸附到新地面 (sub_4126CE ★坡道自动抬升)
+						wz = -gNew * 100;
+						velZ = 0;
+						gravity = 0;
+						groundRefPx = gNew;
+						feetPx = gNew * 100;
+					}
 				}
 				wx = nx;
 			}
@@ -599,7 +607,7 @@ class Fighter {
 				velZ = 0;
 				gravity = 30;
 			} else if( g != kd.stage.StageMap.WALL ) {
-				if( g - groundRefPx > 3 ) {
+				if( groundRefPx - g > 3 ) {
 					airborne = true;
 					velZ = 0;
 					gravity = 30;

@@ -18,11 +18,12 @@ class StatePhysicsTest {
 		var guardOk = testGuardChip();
 		var crossingOk = testGroundCrossing(map);
 		var wallOk = testWallBounce();
-		var ok = seqOk && inputOk && damageOk && claimOk && guardOk && crossingOk && wallOk;
+		var shadowOk = testShadowVisibility();
+		var ok = seqOk && inputOk && damageOk && claimOk && guardOk && crossingOk && wallOk && shadowOk;
 
 		trace('[STATEPHYS] ==== ${ok ? "PASS ✓" : "FAIL ✗"} '
 			+ '(seq=$seqOk input=$inputOk dmg=$damageOk claim=$claimOk '
-			+ 'guard=$guardOk crossing=$crossingOk wall=$wallOk) ====');
+			+ 'guard=$guardOk crossing=$crossingOk wall=$wallOk shadow=$shadowOk) ====');
 		return {
 			ok: ok,
 			seq: seqOk,
@@ -31,7 +32,8 @@ class StatePhysicsTest {
 			claim: claimOk,
 			guard: guardOk,
 			crossing: crossingOk,
-			wall: wallOk
+			wall: wallOk,
+			shadow: shadowOk
 		};
 	}
 
@@ -202,6 +204,18 @@ class StatePhysicsTest {
 		var ok = f.actionId == Aids.LAUNCH_L && f.actionId != Aids.AIR_DASH_KICK
 			&& f.airborne && f.stateArg0 == 1;
 		return report('RUN 撞墙进入 AID34，绝不复用 AID131', ok);
+	}
+
+	static function testShadowVisibility():Bool {
+		var ok = !kd.stage.StageMap.shadowVisibleForFlags(0, true, 0, 0)       // mode 0
+			&& kd.stage.StageMap.shadowVisibleForFlags(2, true, 0, 0)           // mode 1 空中
+			&& !kd.stage.StageMap.shadowVisibleForFlags(2, false, 0, 0)         // mode 1 落地
+			&& kd.stage.StageMap.shadowVisibleForFlags(10, false, 0, 0)         // mode 1 + force
+			&& kd.stage.StageMap.shadowVisibleForFlags(4, true, 0, 0)           // mode 2 同奇偶
+			&& !kd.stage.StageMap.shadowVisibleForFlags(4, true, 1, 0)          // mode 2 异奇偶
+			&& kd.stage.StageMap.shadowVisibleForFlags(12, false, 1, 1)         // mode 2 + force
+			&& !kd.stage.StageMap.shadowVisibleForFlags(6, true, 0, 0);         // mode 3 不画
+		return report('地块 flags 控制空中/落地影子及 mode2 奇偶帧', ok);
 	}
 
 	static function report(name:String, ok:Bool):Bool {

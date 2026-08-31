@@ -157,8 +157,14 @@ class FighterSprite extends h2d.Object {
 					var destRow = effFlipY ? ph - 1 - row : row;
 					var bmp = getPartBitmap(pi++);
 					var t = bodyTile.sub(srcCol * 8, srcRow * 8, 8, 8);
-					if( effFlipX ) t.flipX();
-					if( effFlipY ) t.flipY();
+					if( effFlipX ) {
+						t.flipX();
+						t.dx += t.width; // Tile.flipX 同时改 dx；格子位置已在 destCol 中镜像
+					}
+					if( effFlipY ) {
+						t.flipY();
+						t.dy += t.height;
+					}
 					bmp.tile = t;
 					bmp.x = baseX + destCol * 8;
 					bmp.y = baseY + destRow * 8;
@@ -237,8 +243,14 @@ class FighterSprite extends h2d.Object {
 					var destCol = effHeadFlipX ? pw - 1 - c : c;
 					var destRow = effHeadFlipY ? ph - 1 - r : r;
 					var t = faceTile.sub(srcCol * 8, srcRow * 8, 8, 8);
-					if( effHeadFlipX ) t.flipX();
-					if( effHeadFlipY ) t.flipY();
+					if( effHeadFlipX ) {
+						t.flipX();
+						t.dx += t.width;
+					}
+					if( effHeadFlipY ) {
+						t.flipY();
+						t.dy += t.height;
+					}
 					emit(t, headBaseX + destCol * 8, headBaseY + destRow * 8);
 				}
 			}
@@ -267,8 +279,14 @@ class FighterSprite extends h2d.Object {
 					var destCol = effHeadFlipX ? pw - 1 - c : c;
 					// Head.bmp 单行布局: [tl tr bl br] 水平排列, 上/下半由列对区分 → 源 Y 恒为 bmpRowY
 					var t = headTile.sub(tileColIdx * 8, bmpRowY, 8, 8);
-					if( effHeadFlipX ) t.flipX();
-					if( effHeadFlipY ) t.flipY();
+					if( effHeadFlipX ) {
+						t.flipX();
+						t.dx += t.width;
+					}
+					if( effHeadFlipY ) {
+						t.flipY();
+						t.dy += t.height;
+					}
 					emit(t, headBaseX + destCol * 8, headBaseY + destRow * 8);
 				}
 			}

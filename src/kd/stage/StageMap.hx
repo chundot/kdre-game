@@ -123,6 +123,19 @@ class StageMap {
 		return cellAt(floorDiv(xPx, TILE), floorDiv(yPx, TILE));
 	}
 
+	/** 原版 sub_40230C：地块 flags 驱动的角色影子可见性。 */
+	public static inline function shadowVisibleForFlags(flags:Int, airborne:Bool, battleTick:Int, playerIdx:Int):Bool {
+		var mode = (flags & 6) >> 1;
+		if( mode != 1 && mode != 2 ) return false;
+		if( !airborne && (flags & 8) == 0 ) return false;
+		return mode != 2 || (battleTick & 1) == (playerIdx & 1);
+	}
+
+	public function shadowVisibleAt(xPx:Int, yPx:Int, airborne:Bool, battleTick:Int, playerIdx:Int):Bool {
+		var c = cellOf(xPx, yPx);
+		return c != null && shadowVisibleForFlags(c.flags, airborne, battleTick, playerIdx);
+	}
+
 	/** 传送带推力 (单位/tick, 原版物件速度量纲); 平地返回 0 */
 	public function pushVx(xPx:Int, yPx:Int):Int {
 		var c = cellOf(xPx, yPx);

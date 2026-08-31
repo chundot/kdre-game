@@ -87,6 +87,8 @@ class StageData {
 					frictionB = b.get(offset + 10);
 				} else {
 					// v0 运行时推导 (sub_481F98 / sub_482427)
+					// 普通格为 mode1；terrain 11/12 为 mode2 + 落地强制描画。
+					flags = (rawTerrainType == 11 || rawTerrainType == 12) ? 12 : 2;
 					switch( rawTerrainType ) {
 						case 7: vx = -30; terrainType = 0;
 						case 8: vx = 30;  terrainType = 0;

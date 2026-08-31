@@ -349,16 +349,20 @@ class BattleScene {
 			// shadowGfx 是精灵子节点: 世界坐标必须换算成相对精灵的局部坐标,
 			// 否则腾空时影子跟着身体一起上移 (精灵 y 抬升 lift)。
 			if( sp.shadowGfx != null ) {
-				var gy:Null<Int> = null;
-				if( battle.map != null && battle.map.data != null )
-					gy = battle.map.groundPx(Std.int(f.wx / 100), Std.int(f.wy / 100));
-				if( gy == null || gy == kd.stage.StageMap.PIT || gy == kd.stage.StageMap.WALL ) gy = f.groundRefPx;
-				var worldX = Math.floor(f.wx / 100);
-				var worldY = Math.floor((battle.map != null ? battle.map.anchorY() : 32) + f.wy / 100.0 - gy);
-				sp.shadowGfx.x = worldX - sp.x;
-				sp.shadowGfx.y = worldY - sp.y;
-				var lift = f.airborne ? Math.max(0, f.liftPx()) : 0;
-				sp.shadowGfx.alpha = Math.max(0.25, 1 - lift / 160);
+				var xPx = Std.int(f.wx / 100);
+				var yPx = Std.int(f.wy / 100);
+				var shadowVisible = battle.map != null && battle.map.data != null
+					&& battle.map.shadowVisibleAt(xPx, yPx, f.airborne, battle.tick, f.playerIdx);
+				sp.shadowGfx.visible = shadowVisible;
+				sp.shadowGfx.alpha = 1;
+				if( shadowVisible ) {
+					var gy:Null<Int> = battle.map.groundPx(xPx, yPx);
+					if( gy == kd.stage.StageMap.PIT || gy == kd.stage.StageMap.WALL ) gy = f.groundRefPx;
+					var worldX = Math.floor(f.wx / 100);
+					var worldY = Math.floor(battle.map.anchorY() + f.wy / 100.0 - gy);
+					sp.shadowGfx.x = worldX - sp.x - 8; // Shadow.bmp 宽 16px，以脚点居中
+					sp.shadowGfx.y = worldY - sp.y;
+				}
 			}
 		}
 		// 绘制顺序按纵深重排 (addChild 移到顶层: wy 最小者最先画 = 最远)
