@@ -75,6 +75,8 @@ class Fighter {
 	public var charId:Int;                     // CharData 索引
 	public var team:Int = 0;                   // 队伍
 	public var playerIdx:Int = -1;             // -1 = CPU
+	/** 已习得必杀指令 ID 列表 (C +520..522 三字节, sub_41BA53 查表; CharData.txt 列 15+) */
+	public var specials:Array<Int> = [];
 
 	// ---- 运行时状态 ----
 	public var dead:Bool = false;
@@ -128,6 +130,12 @@ class Fighter {
 		defense = def.def;
 		faceId = def.faceId;
 		headId = def.headId;
+		specials = def.specials != null ? def.specials.copy() : [];
+	}
+
+	/** 拥有特技判定 (sub_41BA53 20009: 逐项比对 +520..522 指令 ID 列表) */
+	public function hasSkill(id:Int):Bool {
+		return specials.indexOf(id) >= 0;
 	}
 
 	public var defense:Int = 0;
@@ -173,6 +181,11 @@ class Fighter {
 		if( invuln > 0 ) invuln--;
 		if( damageCooldown > 0 ) damageCooldown--;
 
+		// 状态中途翻转朝向 (C +424 = (+424==0) 布尔取反, SeqDef.turns):
+		// 旋转/连击类播完一遍帧序后镜像再播; 翻转持久 (退出同 tick 先翻转后提交, 如 166@26/168@24)
+		var sd = SeqTable.defOf(actionId, type);
+		if( sd != null && sd.turns.length > 0 && sd.turns.indexOf(animTick) >= 0 ) facing = -facing;
+
 		switch( actionId ) {
 			case Aids.IDLE, Aids.IDLE_WINK, Aids.IDLE_LOOK:
 				if( !airborne ) {
@@ -206,9 +219,9 @@ class Fighter {
 							if( both ) {
 								tryJump(facing, 0);
 							} else if( input.pressedA ) {
-								attack(126); // 奔跑拳
+								punchAttack(); // 奔跑拳 (特技 0x17/0x18/0x28/0x35 升级)
 							} else if( input.pressedB ) {
-								attack(125); // 奔跑踢
+								kickAttack(); // 奔跑踢
 							}
 						}
 					} else {
@@ -261,7 +274,7 @@ class Fighter {
 					else if( animTick >= 60 ) setState(Aids.IDLE);
 				}
 			default:
-				if( actionId >= 123 && actionId <= 143 ) {
+				if( isStrikeState(actionId) ) {
 					var end = SeqTable.transitionTick(actionId, type, bossType);
 					if( end > 0 && animTick >= end )
 						setState(SeqTable.transitionNext(actionId, airborne, bossType));
@@ -313,8 +326,93 @@ class Fighter {
 		if( inp.pressedA && inp.cDown ) { grab(); return; }
 		if( inp.pressedC && inp.aDown ) { grab(); return; }
 		if( inp.pressedC ) { setState(Aids.GUARD); return; }
-		if( inp.pressedA && (!inp.bDown || groundOnly) ) { attack(124); return; }
-		if( inp.pressedB && (!inp.aDown || groundOnly) ) { attack(123); return; }
+		if( inp.pressedA && (!inp.bDown || groundOnly) ) { punchAttack(); return; }
+		if( inp.pressedB && (!inp.aDown || groundOnly) ) { kickAttack(); return; }
+	}
+
+	/**
+	 * 拳键分派 (sub_402C05 11169-11378 摘要):
+	 * 奔跑(10) → 特技 0x17/0x18/0x28/0x35 → 165/166/97/187, 否则 126 (11300-11323);
+	 * 空中: 助跑跳(8) → 0x17→165 / 0x28(无0x29)→97 / 130; 普通跳(7)/下落(50/51) → 128 (11340-11358);
+	 * 地面近身 → 134 抓投(+436=0, 11374-11378); 远身 124, 出口升级 特技2→145 / 0x2F→182 / 0x12→160 (11186-11204)。
+	 */
+	function punchAttack() {
+		if( actionId == Aids.RUN ) { // v62==10: 含空中腾空循环 (C 只查 AID)
+			var aid = Aids.RUN_PUNCH;
+			if( hasSkill(0x17) ) aid = Aids.RUN_RUSH;
+			else if( hasSkill(0x18) ) aid = Aids.RUN_SPIN;
+			else if( hasSkill(0x28) ) aid = Aids.BOSS_COMBO;
+			else if( hasSkill(0x35) ) aid = Aids.RUN_ROLL_CRASH;
+			attack(aid);
+			return;
+		}
+		if( airborne || actionId == Aids.GRAB1 || actionId == Aids.GRAB2 ) {
+			if( actionId == Aids.DASH ) {
+				var aid = Aids.AIR_PUNCH_DASH;
+				if( hasSkill(0x17) ) aid = Aids.RUN_RUSH;
+				else if( hasSkill(0x28) && !hasSkill(0x29) ) aid = Aids.BOSS_COMBO;
+				attack(aid);
+			} else {
+				attack(Aids.AIR_PUNCH);
+			}
+			return;
+		}
+		if( battle != null && battle.findGrabTarget(this) != null ) { grabStrike(Aids.GRAB_STRIKE, 0); return; }
+		var aid = Aids.GROUND_PUNCH;
+		if( hasSkill(2) ) aid = Aids.KICK_RUSH;
+		else if( hasSkill(0x2F) && battle != null ) { grabStrike(Aids.HEAVY_KICK, 0); return; } // 0x2F 指令抓投需目标
+		else if( hasSkill(0x12) ) aid = Aids.DASH_PUNCH_ALT;
+		attack(aid);
+	}
+
+	/**
+	 * 踢键分派 (sub_402C05 11405/11607-11881 摘要):
+	 * 奔跑且无特技 0x16 → 125 (11864-11867);
+	 * 空中: 助跑跳(8) → 0xE→157 / 129; 普通跳(7)/下落(50/51) → 0xB→154 / 0xE→157 / 127 (11840-11850);
+	 * 地面近身 → 134 抓投(+436=1, 11858-11862); 远身 123, 出口升级 特技 0x2E→181 / 1→144 (11870-11881)。
+	 */
+	function kickAttack() {
+		if( actionId == Aids.RUN ) {
+			if( hasSkill(0x16) ) { kickGround(); return; } // 0x16: 奔跑中也走常规踢树
+			attack(Aids.RUN_KICK);
+			return;
+		}
+		if( airborne || actionId == Aids.GRAB1 || actionId == Aids.GRAB2 ) {
+			if( actionId == Aids.DASH ) {
+				attack(hasSkill(0xE) ? Aids.AIR_VOLLEY : Aids.AIR_KICK_DASH);
+			} else {
+				var aid = Aids.AIR_KICK;
+				if( hasSkill(0xB) ) aid = 154;
+				else if( hasSkill(0xE) ) aid = Aids.AIR_VOLLEY;
+				attack(aid);
+			}
+			return;
+		}
+		kickGround();
+	}
+
+	/** 地面踢: 近身 → 134(+436=1), 远身 123 + 特技升级 (11802-11881) */
+	function kickGround() {
+		if( battle != null && battle.findGrabTarget(this) != null ) { grabStrike(Aids.GRAB_STRIKE, 1); return; }
+		var aid = Aids.GROUND_KICK;
+		if( hasSkill(0x2E) ) aid = Aids.QUAD_COMBO;
+		else if( hasSkill(1) ) aid = Aids.PUNCH_RUSH;
+		attack(aid);
+	}
+
+	/** 近身抓投 (134 抓投 +436: 0=拳起手 1=踢起手 / 182 指令抓投; sub_402C05 11374/11858), 捕获目标同 grab() */
+	function grabStrike(aid:Int, kickVariant:Int) {
+		var target = battle.findGrabTarget(this);
+		if( target == null ) {
+			attack(kickVariant == 1 ? Aids.GROUND_KICK : Aids.GROUND_PUNCH);
+			return;
+		}
+		kd.res.SoundBank.playSe("Tsukami");
+		stateArg0 = kickVariant; // +436
+		setState(aid);
+		target.setState(Aids.HELD_FRONT);
+		target.heldBy = this;
+		holding = target;
 	}
 
 	function startRun(dx:Int) {
@@ -364,15 +462,12 @@ class Fighter {
 	/** 空中微操: 跳跃动作 7/8 中方向键每 tick ±3 单位漂移 (11476), 支持空中拳/飞踢 */
 	inline function airControlLite() {
 		if( input == null ) return;
-		var fromAid = actionId;
 		var dx = (input.right ? 1 : 0) - (input.left ? 1 : 0);
 		var dy = (input.down ? 1 : 0) - (input.up ? 1 : 0);
 		if( dx != 0 ) { bufX += 3 * dx; facing = dx; }
 		if( dy != 0 ) bufY += 3 * dy;
-		var punchAid = fromAid == Aids.DASH ? 130 : 128;
-		var kickAid = fromAid == Aids.DASH ? 129 : 127;
-		if( input.pressedA ) attack(punchAid);
-		else if( input.pressedB ) attack(kickAid);
+		if( input.pressedA ) punchAttack();
+		else if( input.pressedB ) kickAttack();
 	}
 
 	/** 空中常规操控 (简化空中转向 + 空中出招) */
@@ -386,8 +481,8 @@ class Fighter {
 		}
 		var dy = (input.down ? 1 : 0) - (input.up ? 1 : 0);
 		if( dy != 0 ) bufY += dy * 20;
-		if( input.pressedA ) { attack(125); }
-		else if( input.pressedB ) { attack(126); }
+		if( input.pressedA ) punchAttack();
+		else if( input.pressedB ) kickAttack();
 	}
 
 	// =====================================================================
@@ -673,9 +768,14 @@ class Fighter {
 
 	// ---------- 攻击 / 受击 / 状态 ----------
 
+	/** 出招态占位判定 (sub_409273: 非待机/行走/奔跑/跳跃态 +404 攻击使能清零) */
+	public static function isStrikeState(aid:Int):Bool {
+		return (aid >= 94 && aid <= 200) || aid == Aids.BOSS_COMBO;
+	}
+
 	public function attack(aid:Int) {
 		if( actionId == Aids.GUARD ) return;
-		if( actionId >= 123 && actionId <= 143 ) return; // 攻击中
+		if( isStrikeState(actionId) ) return; // 攻击中
 		setState(aid);
 		kd.res.SoundBank.playSe("Karaburi");
 	}
@@ -934,6 +1034,22 @@ class Fighter {
 		actionId = aid;
 		animTick = 0;
 		actionSerial++;
+		applyStrikeEntry(aid);
+	}
+
+	/** 出招态入场物理 (C 在分派点写入 +340/+348; 仅 docs 给出显式数值的招式) */
+	function applyStrikeEntry(aid:Int) {
+		switch( aid ) {
+			case Aids.SLIDE: // 146 滑铲: +340=±500, +348=-220 (docs/logic.md 状态表)
+				velX = 500 * facing;
+				velZ = -220;
+				gravity = 30;
+				airborne = true;
+			case Aids.JUMP_HEAVY: // 155 跳重击: +348=-420
+				velZ = -420;
+				gravity = 30;
+				airborne = true;
+		}
 	}
 
 	public function setStateHard(aid:Int) {

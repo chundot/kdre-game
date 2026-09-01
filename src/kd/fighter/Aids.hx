@@ -55,9 +55,36 @@ class Aids {
 	public static inline var THROWN_F = 72;
 	public static inline var THROWN_B = 73;
 	public static inline var GUARD = 77;
+	public static inline var BOSS_COMBO = 97;    // Boss 系二段击 (奔跑/助跑跳 特技 0x28)
 	public static inline var CAROUSEL = 85;
 	public static inline var SPIN_LAUNCH = 89;
-	public static inline var ATK_BASE = 123; // 123..143 攻击状态
+	public static inline var ATK_BASE = 123;     // 123..143 攻击状态
+	public static inline var GROUND_KICK = 123;  // 地面踢默认 (踢树 default)
+	public static inline var AIR_KICK = 127;     // 空中踢 (普通跳 7 / 下落 50/51)
+	public static inline var GROUND_PUNCH = 124; // 地面拳默认 (拳树非近身)
+	public static inline var AIR_PUNCH = 128;    // 空中拳 (普通跳 7 / 下落 50/51)
+	public static inline var RUN_KICK = 125;     // 奔跑踢 (奔跑中踢键, 特技 0x16 除外)
+	public static inline var RUN_PUNCH = 126;    // 奔跑拳 (奔跑中拳键默认)
+	public static inline var AIR_KICK_DASH = 129; // 空中踢 (助跑跳 8)
+	public static inline var AIR_PUNCH_DASH = 130; // 空中拳 (助跑跳 8)
 	public static inline var AIR_DASH_KICK = 131; // 131: 冲刺跳踢；撞墙反弹使用 LAUNCH_L(34)
+	public static inline var GRAB_STRIKE = 134;  // 近身抓投 (+436: 0=拳起手 1=踢起手)
+	public static inline var PUNCH_RUSH = 144;   // 拳连打 (踢侧特技 1 升级)
+	public static inline var KICK_RUSH = 145;    // 踢连打 (拳侧特技 2 升级)
+	public static inline var SLIDE = 146;        // 滑铲 (踢必杀 特技 3)
+	public static inline var DROP_KICK = 152;    // 落地踢 (下落中 特技 9)
+	public static inline var JUMP_HEAVY = 155;   // 跳重击 (踢必杀 特技 0xC)
+	public static inline var AIR_VOLLEY = 157;   // 空中连踢 (特技 0xE)
+	public static inline var DASH_JUMP_PUNCH = 159; // 冲刺跳拳 (特技 0x11)
+	public static inline var DASH_PUNCH_ALT = 160;  // 冲刺拳变体 (特技 0x12)
+	public static inline var JUMP_PUNCH = 161;   // 原地跳拳 (特技 0x13)
+	public static inline var RUN_RUSH = 165;     // 奔跑连击 (特技 0x17)
+	public static inline var RUN_SPIN = 166;     // 奔跑旋转击 (特技 0x18)
+	public static inline var DASH_GRAB = 167;    // 冲刺抓投 (特技 0x19)
+	public static inline var UPDOWN_KICK = 177;  // 下上踢 (特技 0x23 / 纵向双击)
+	public static inline var WALL_BOUNCE_AIR = 179; // 空中下踢 (特技 0x25)
+	public static inline var QUAD_COMBO = 181;   // 四段连击 (踢侧特技 0x2E)
+	public static inline var HEAVY_KICK = 182;   // 指令抓投 (拳侧特技 0x2F マッハパンチII; 0xB6 无 case, 哨兵 else 35224)
+	public static inline var RUN_ROLL_CRASH = 187; // 冲刺翻滚撞墙 (特技 0x35)
 	public static inline var SPIN_LAUNCH_BOSS = 135;
 }

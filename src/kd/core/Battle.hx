@@ -68,7 +68,14 @@ class Battle {
 	static final HIT_WINDOWS:Array<Array<Int>> = [
 		[123, 6, 14], [124, 6, 14], [125, 6, 14], [126, 8, 30], [127, 6, 14],
 		[128, 4, 14], [129, 2, 6], [130, 2, 6], [134, 5, 16],
-		[142, 6, 12], [143, 8, 13]
+		[142, 6, 12], [143, 8, 13],
+		// 特技/奔跑/空中出招 (animations.md §5.3..5.5 帧梯, 窗口取攻击帧段)
+		[97, 8, 14], [144, 4, 24], [145, 4, 24], [146, 2, 20], [152, 2, 20],
+		[155, 5, 20], [157, 2, 12], [159, 9, 16], [160, 2, 8], [161, 7, 14],
+		[162, 8, 20], [163, 5, 25], [164, 8, 20], [165, 5, 30], [166, 2, 14],
+		[167, 4, 26], [170, 3, 18], [174, 4, 12], [175, 4, 12], [176, 5, 13],
+		[177, 6, 12], [179, 4, 12], [181, 16, 28], [187, 2, 24],
+		[200, 4, 16]
 	];
 
 	public function new() {
@@ -234,6 +241,13 @@ class Battle {
 			case 127: Std.int(f.kick * 3 / 2);
 			case 128: Std.int(f.punch * 3 / 2);
 			case 134: f.weapon > 0 ? f.weapon : f.thw;
+			// 特技/奔跑/空中出招: 拳系按 punch, 踢系按 kick, 奔跑系带敏捷乘区 (同 126)
+			case 97, 144, 160, 161, 162, 166, 187, 200: f.punch;
+			case 165: f.punch + Std.int(f.agl * f.punch * f.jmp / 10000);
+			case 145, 146, 152, 155, 157, 163, 177, 179, 181: f.kick;
+			case 159: f.punch + Std.int(f.agl * f.punch * f.jmp / 10000);
+			case 167: f.thw;
+			case 170, 174, 175, 176: f.weapon > 0 ? f.weapon : f.punch;
 			default: f.punch;
 		};
 	}
@@ -278,16 +292,18 @@ class Battle {
 	}
 
 	function hitType(atk:Fighter):Int {
-		// 基础拳脚 (123/124) = 轻击硬直; 奔跑/跳跃/冲刺跳攻击 (125..130) 与武器 (134) = 击飞。
+		// 基础拳脚 (123/124) 与连打 (144/145) = 轻击硬直;
+		// 奔跑/跳跃/空中/特技重招 (125..130, 134, 146..187 段) = 击飞。
 		// 键位重映射后 A=124(拳)/B=123(踢), 旧的 "124=重击" 表会把普拳变击飞。
 		return switch( atk.actionId ) {
 			case 125, 126, 127, 128, 129, 130, 134: 1;
+			case 146, 152, 155, 157, 159, 160, 161, 162, 163, 165, 166, 170, 174, 175, 176, 177, 179, 181, 187, 97: 1;
 			default: 0;
 		}
 	}
 
 	function attackActive(f:Fighter):Bool {
-		if( f.actionId < 123 || f.actionId > 143 ) return false;
+		if( !Fighter.isStrikeState(f.actionId) ) return false;
 		for( w in HIT_WINDOWS ) {
 			if( w[0] == f.actionId ) {
 				return f.animTick >= w[1] && f.animTick <= w[2];
@@ -311,8 +327,8 @@ class Battle {
 	function detectThrows() {
 		for( f in fighters ) {
 			if( f.holding == null ) continue;
-			// 抓取 12 ticks 后自动甩投
-			if( f.animTick >= 12 && f.actionId == Aids.GRAB1 ) {
+			// 抓取 12 ticks 后自动甩投 (AID50 A+C 抓投 / AID134 近身拳踢抓投 / AID182 指令抓投)
+			if( f.animTick >= 12 && (f.actionId == Aids.GRAB1 || f.actionId == Aids.GRAB_STRIKE || f.actionId == Aids.HEAVY_KICK) ) {
 				var t = f.holding;
 				f.holding = null;
 				t.heldBy = null;

@@ -130,10 +130,17 @@ class AnimViewerState extends h2d.Object {
 		var spec = specOverride >= 0 ? specOverride + 1 : pk.spec;
 		var cg = spec > 0 ? Assets.specCg[spec - 1] : Assets.baseCg;
 		var tp = spec > 0 ? Assets.specTp[spec - 1] : Assets.baseTp;
+		// 状态中途翻转 (SeqDef.turns, C +424 toggle): ≤tick 翻转数奇偶 → 镜像 (166 旋转击后半程等)
+		var flip = false;
+		if( seq.turns.length > 0 ) {
+			var n = 0;
+			for( t in seq.turns ) if( t <= tickInSeq ) n++;
+			flip = (n & 1) == 1;
+		}
 		if( cg != null && tp != null && f < cg.length ) {
 			frameShown = f;
 			sp.patterns = tp;
-			sp.setFrame(cg[f], false);
+			sp.setFrame(cg[f], flip);
 		}
 	}
 
