@@ -267,8 +267,8 @@ class FighterSprite extends h2d.Object {
 			// 受击头 flip 时包围盒同样绕锚点镜像 (viewer 同源)
 			var headBaseX = flipped ? -rawHeadX - pw * 8 : rawHeadX;
 			var headBaseY = rawHeadY;
-			var headStyle = headId % 2;
-			var bmpRowY = (headStyle * 2) * 8;
+			// Head.bmp = 4 条 8px 条带, 源 Y = 8×HEAD (sub_4680EF L52428): 0=经典乱发 1=头带 2=光头/短发 3=特殊受损
+			var bmpRowY = (headId < 0 ? 0 : (headId > 3 ? 3 : headId)) * 8;
 			for( r in 0...ph ) {
 				var destRow = effHeadFlipY ? ph - 1 - r : r;
 				var rowTiles = r == 0 ? [tileRowIndices[0], tileRowIndices[1]] : [tileRowIndices[2], tileRowIndices[3]];
