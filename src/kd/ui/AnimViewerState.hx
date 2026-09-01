@@ -90,12 +90,12 @@ class AnimViewerState extends h2d.Object {
 		var seq = curSeq();
 		var def = Assets.chars[charId];
 		var frameId = frameShown < 0 ? 0 : frameShown;
-		var spec = specOverride >= 0 ? specOverride : SeqTable.pickOf(seq, tickInSeq).spec;
+		var spec = specOverride >= 0 ? specOverride + 1 : SeqTable.pickOf(seq, tickInSeq).spec;
 		var lines = [
 			'CHAR ${charId + 1} ${def.name}',
 			'STATE ${seq.aid}#${seqIdx + 1}',
 			seq.name,
-			(seq.loop ? "loop " : "once ") + 'spec:${spec + 1}',
+			(seq.loop ? "loop " : "once ") + 'spec:${spec}',
 			'frame:${frameId}',
 			playing ? "J:stop K:frame" : "J:play K:frame",
 			"AD:char WS:state Q:out",
@@ -126,8 +126,8 @@ class AnimViewerState extends h2d.Object {
 		var f = pk.frame;
 		if( f < 0 ) f = 0;
 		// spec 按段驱动切库: 混合 SO 状态 (如 AID58 TY0: 31/30@基础 → 11/12/13@流派) 逐段切换
-		// spec 驱动切库: SeqDef.spec>0 → CharGraphic0N/TilePat0N (与战斗渲染同源)
-		var spec = specOverride >= 0 ? specOverride : pk.spec;
+		// specOverride 0..4 = 强制 Body01..05 + 对应库 CG01..05 (与 applyGfx 的 bodyBmps[specOverride] 对齐, 库号=override+1)
+		var spec = specOverride >= 0 ? specOverride + 1 : pk.spec;
 		var cg = spec > 0 ? Assets.specCg[spec - 1] : Assets.baseCg;
 		var tp = spec > 0 ? Assets.specTp[spec - 1] : Assets.baseTp;
 		if( cg != null && tp != null && f < cg.length ) {

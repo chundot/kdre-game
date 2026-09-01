@@ -19,11 +19,16 @@ class SeqTable {
 	public static var LIST:Array<SeqDef> = [];
 
 	static function S(aid:Int, name:String, loop:Bool, spec:Int, arr:Array<Array<Dynamic>>, ty:Int = -1):SeqDef {
+		// spec 语义 = 库号: 0=基础库 CharGraphic00, 正值=流派专属库 CharGraphic0N (N=spec)。
+		// TY 分支定义里写 1 表示"走流派库", 统一换算成该流派的库号 ty+1 (sub_41C915: dword_4B9328[TY]),
+		// 使预览器 (specCg[spec-1]) 与战斗渲染 (specialOverlay>0 + specCg[type]) 同源。
+		if( ty >= 0 && spec > 0 ) spec = ty + 1;
 		var segs:Array<SeqSeg> = [];
 		for( e in arr ) {
 			var dur:Int = e[0];
 			var frames:Array<Int> = cast e[1];
 			var ss:Int = e.length > 2 ? e[2] : spec;
+			if( ty >= 0 && ss > 0 ) ss = ty + 1;
 			segs.push({ dur: dur, frames: frames, spec: ss });
 		}
 		return { aid: aid, name: name, loop: loop, spec: spec, segs: segs, ty: ty };
@@ -32,6 +37,7 @@ class SeqTable {
 	static function init():Void {
 		if( LIST.length > 0 ) return;
 		var base = 0;
+		// spec01: SO=1 标记, S() 内按 ty 换算为库号 ty+1
 		var spec01 = 1;
 		var defs:Array<SeqDef> = [
 			// ---------- 基础姿态与移动 (sub_4097FE, animations.md §3) ----------
