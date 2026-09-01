@@ -152,16 +152,13 @@ class Battle {
 			}
 		}
 
-		// 5. 抓取释放
-		detectThrows();
-
-		// 6. 攻击判定 (放抓取之后: 原版顺序为碰撞→抓→攻击结算)
+		// 5. 攻击判定 (抓持释放已内置于 Fighter.tickState)
 		detectAttacks();
 
-		// 7. 相机
+		// 6. 相机
 		updateCamera();
 
-		// 8. 队伍全灭顺序 (先灭先记) + 生存模式 CPU 延迟换人
+		// 7. 队伍全灭顺序 (先灭先记) + 生存模式 CPU 延迟换人
 		trackElim();
 		for( i in 0...respawnQueue.length ) respawnQueue[i].ticks--;
 		var i = respawnQueue.length - 1;
@@ -206,7 +203,7 @@ class Battle {
 	}
 
 	function applyHit(atk:Fighter, tgt:Fighter) {
-		kd.res.SoundBank.playSe("Hit0" + (1 + Std.int(Math.random() * 8)));
+		// 命中音由受方 hurt/hurtFull 结算播 (C 仅 sub_407756 一处; 12351-12357)
 		var dmg = computeDamage(atk, tgt, attackPower(atk));
 		tgt.hurt(dmg, atk, hitType(atk));
 		atk.hitStop = Config.hitStop ? 4 : 0;
@@ -350,43 +347,45 @@ class Battle {
 	}
 
 	/**
-	 * 抓取目标 (C 近身判定 sub_474032 近似): 前方近身 (≤26px), 排除倒地/起身/被抓/防御/无敌。
+	 * 站立抓索敌 (sub_447276 39617-39700): 射程按体型 BO1→3200/BO2→1200/BO3→2400/其余 1600;
+	 * |Δwy|≤500, |Δwz|≤800, 目标须在面前 (39670); AID≥123 (攻击态) 与排除表不可抓 (39673-39698)。
 	 */
 	public function findGrabTarget(f:Fighter):Fighter {
+		var bt = f.bossType;
+		var range = bt == 1 ? 3200 : bt == 2 ? 1200 : bt == 3 ? 2400 : 1600;
+		var fdir = f.facing > 0 ? 1 : -1;
 		for( t in fighters ) {
 			if( t == f || t.dead || t.team == f.team ) continue;
-			if( t.invuln > 0 ) continue;
-			if( t.heldBy != null ) continue;
-			switch( t.actionId ) {
-				case Aids.GUARD, Aids.HELD_FRONT, Aids.HELD_SIDE, Aids.HELD_BEHIND, Aids.HELD_SIDE2,
-					Aids.GETUP, Aids.GETUP_MOVE, Aids.HELD_GROUND:
+			if( t.invuln > 0 || t.heldBy != null ) continue;
+			var aid = t.actionId;
+			if( aid >= 123 ) continue;
+			switch( aid ) {
+				case 44, 45, 46, 47, 42, 14, 48, 52, 53, 54, 55, 56, 57, 58, 59, 60,
+					62, 63, 64, 75, 78, 79, 26, 82, 85:
 					continue;
 				default:
 			}
-			var dx = (t.wx - f.wx) * f.facing;
-			if( dx > 0 && dx < 2600 ) return t;
+			var dx = t.wx - f.wx;
+			if( dx * fdir <= 0 || Math.abs(dx) > range ) continue;
+			if( Math.abs(t.wy - f.wy) > 500 || Math.abs(t.wz - f.wz) > 800 ) continue;
+			return t;
 		}
 		return null;
 	}
 
-	/** 抓取释放 (134 近身抓投 / 182 指令抓投 / 75 持人): 16 tick 自动甩投 (原版按流派 16..64, 取最快档) */
-	function detectThrows() {
-		for( f in fighters ) {
-			if( f.holding == null ) continue;
-			if( f.animTick >= 16
-				&& (f.actionId == Aids.HOLD_WAIT || f.actionId == Aids.GRAB_STRIKE || f.actionId == Aids.HEAVY_KICK) ) {
-				var t = f.holding;
-				f.dropHeld();
-				var dir = (t.wx >= f.wx ? 1 : -1);
-				// 投掷伤害 = 4×投力/+506 ÷ 守方防御 (与 computeDamage 同管线, +506 getter sub_4175B4)
-				var dmg = Std.int(4 * f.thw / Math.max(1, defenseStat(t)));
-				// 受害者: 弧线甩飞 (类型 3 → AID36, 落地 → 42 倒地翻滚链)
-				t.hurtFull(dmg <= 0 ? 1 : dmg, f, 3);
-				f.bufX = -80 * dir; // 投掷者后坐
-				f.setState(Aids.IDLE);
-			}
+	/** 134 近身重击索敌 (sub_474032 56905-56951): 目标须 AID==15 弯腰态且不同队, |Δwx|<3200, |Δwz|≤1600, |Δwy|≤500 */
+	public function findBendTarget(f:Fighter):Fighter {
+		for( t in fighters ) {
+			if( t == f || t.dead || t.team == f.team ) continue;
+			if( t.actionId != Aids.HIT_BEND ) continue;
+			if( Math.abs(t.wx - f.wx) >= 3200 ) continue;
+			if( Math.abs(t.wz - f.wz) > 1600 || Math.abs(t.wy - f.wy) > 500 ) continue;
+			return t;
 		}
+		return null;
 	}
+
+	/** 投技/抓持释放全部内置于 Fighter.tickState (57/58 TY 计时, 182 tick21, 59/60 受害者脚本) */
 
 	public function checkFinish() {
 		if( survivalMode ) {

@@ -47,9 +47,11 @@ class Aids {
 	public static inline var GETUP_MOVE = 49;   // 起身移动 (+340=350×+436, +344=180×+440)
 	public static inline var GRAB1 = 50;        // 落地缓冲A (C 50/51, tick≥5 输入使能)
 	public static inline var GRAB2 = 51;        // 落地缓冲B
-	public static inline var HELD_GROUND = 60;  // 被抓地面 (+324=抓握方流派; 复刻实现 +324=0 帧梯)
-	public static inline var HOLD_WAIT = 75;    // 持人待机 (抓取成功后抓握方; F59/F60)
-	public static inline var THROW_HOLDON = 58;
+	public static inline var HELD_GROUND = 60;  // 被抓·背后 (58/182 配对; +324=攻方流派; TY3 tick16→61 反弹)
+	public static inline var GRAB_MOUNT = 57;   // 骑乘压制/面对面抓 (A+C 正面; TY 计时退出 81/60/8/40)
+	public static inline var HELD_AIR = 59;     // 被抓·正面 (57 配对; +324=攻方流派; 简化 tick28 结局→44)
+	public static inline var HOLD_WAIT = 75;    // 被持释放待机 (54/55 超时去向; F59/F60; >120→3)
+	public static inline var THROW_HOLDON = 58; // 投技/背后抓 (A+C 背后; TY 计时退出 64/56/20/16; TY3 tick16 释放受害)
 	public static inline var HIT_GUARD = 61;
 	public static inline var SHOCK1 = 62;
 	public static inline var SHOCK2 = 63;
