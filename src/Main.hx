@@ -61,13 +61,19 @@ class Main extends hxd.App {
 				return;
 			}
 			if( q.indexOf("anim=") >= 0 ) {
-				// 调试: 动画帧查看器 (?anim=1 或 ?anim=<人物号>)
+				// 调试: 动画帧查看器 (?anim=1 或 ?anim=<人物号>; &st=<序列序号1起> &tk=<tick并暂停>)
 				var startChar = 0;
 				var m2 = ~/anim=([0-9]+)/;
 				if( m2.match(q) ) startChar = Std.parseInt(m2.matched(1)) - 1;
-				var viewer = new kd.ui.AnimViewerState(game, startChar);
-			game.installState(viewer);
-			return;
+				var startSeq = 0;
+				var m3 = ~/[?&]st=([0-9]+)/;
+				if( m3.match(q) ) startSeq = Std.parseInt(m3.matched(1));
+				var startTick = -1;
+				var m4 = ~/[?&]tk=([0-9]+)/;
+				if( m4.match(q) ) startTick = Std.parseInt(m4.matched(1));
+				var viewer = new kd.ui.AnimViewerState(game, startChar, startSeq, startTick);
+				game.installState(viewer);
+				return;
 			}
 			if( q.indexOf("flow=1") >= 0 ) {
 				kd.core.FlowTest.run(game);

@@ -838,12 +838,23 @@ class Fighter {
 		if( holdPartner != null && (aid == Aids.IDLE || aid == Aids.WALK) ) heldDelta = 44;
 
 		// 无帧状态 (SeqTable 未收录: 2/9/31/32/41 等, animations.md §2) 保留前一帧
-		var raw = SeqTable.frame(aid, tick, type);
-		if( raw >= 0 ) frameId = raw + heldDelta;
+		var pk = SeqTable.pick(aid, tick, type);
+		if( pk != null && pk.frame >= 0 ) {
+			var f = pk.frame;
+			// 受击方向帧组 (sub_4097FE 15085-15224): 朝向(+424)×水平速度(+372) 同号 → F26/F28, 否则 F16/F17
+			if( f == 16 || f == 17 ) {
+				var consistent = facing > 0 ? velX >= 0 : velX <= 0;
+				if( aid == Aids.LAUNCH_L || aid == Aids.LAUNCH || aid == Aids.LAUNCH_ARC || aid == Aids.S39 ) {
+					if( f == 16 ) f = consistent ? 26 : 16;
+				} else if( aid == Aids.LAUNCH_HEAVY && consistent ) {
+					f = f == 16 ? 26 : 28;
+				}
+			}
+			frameId = f + heldDelta;
+		}
 
-		// 库选择 (sub_41C915 优先级 BO → SO → 通用): spec 由 SeqDef 驱动
-		var sdef = SeqTable.defOf(aid, type);
-		specialOverlay = bossType == 0 && sdef != null && sdef.spec > 0;
+		// 库选择 (sub_41C915 优先级 BO → SO → 通用): SO 按 tick 所在段 (混合 SO 状态段级切换)
+		specialOverlay = bossType == 0 && pk != null && pk.spec > 0;
 
 		// Boss 重映射 (sub_41C915): bossType 1=美铃, 2=双截龙
 		if( bossType > 0 ) {

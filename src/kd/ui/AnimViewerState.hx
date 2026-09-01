@@ -30,10 +30,15 @@ class AnimViewerState extends h2d.Object {
 	var infoRoot:h2d.Object;
 	var built = false;
 
-	public function new(game:kd.core.Game, ?startChar:Int) {
+	public function new(game:kd.core.Game, ?startChar:Int, ?startSeq:Int, ?startTick:Int) {
 		super();
 		this.game = game;
 		if( startChar != null && startChar >= 0 && startChar < Assets.chars.length ) charId = startChar;
+		if( startSeq != null && startSeq >= 1 ) seqIdx = startSeq - 1;
+		if( startTick != null && startTick >= 0 ) {
+			tickInSeq = startTick;
+			playing = false;
+		}
 		KFont.ensure(() -> build());
 	}
 
@@ -85,10 +90,11 @@ class AnimViewerState extends h2d.Object {
 		var seq = curSeq();
 		var def = Assets.chars[charId];
 		var frameId = frameShown < 0 ? 0 : frameShown;
-		var spec = specOverride >= 0 ? specOverride : seq.spec;
+		var spec = specOverride >= 0 ? specOverride : SeqTable.pickOf(seq, tickInSeq).spec;
 		var lines = [
 			'CHAR ${charId + 1} ${def.name}',
 			'STATE ${seq.aid}#${seqIdx + 1}',
+			seq.name,
 			(seq.loop ? "loop " : "once ") + 'spec:${spec + 1}',
 			'frame:${frameId}',
 			playing ? "J:stop K:frame" : "J:play K:frame",
@@ -116,10 +122,12 @@ class AnimViewerState extends h2d.Object {
 
 	function refreshFrame() {
 		var seq = curSeq();
-		var f = SeqTable.frameOf(seq, tickInSeq);
+		var pk = SeqTable.pickOf(seq, tickInSeq);
+		var f = pk.frame;
 		if( f < 0 ) f = 0;
+		// spec 按段驱动切库: 混合 SO 状态 (如 AID58 TY0: 31/30@基础 → 11/12/13@流派) 逐段切换
 		// spec 驱动切库: SeqDef.spec>0 → CharGraphic0N/TilePat0N (与战斗渲染同源)
-		var spec = specOverride >= 0 ? specOverride : seq.spec;
+		var spec = specOverride >= 0 ? specOverride : pk.spec;
 		var cg = spec > 0 ? Assets.specCg[spec - 1] : Assets.baseCg;
 		var tp = spec > 0 ? Assets.specTp[spec - 1] : Assets.baseTp;
 		if( cg != null && tp != null && f < cg.length ) {
