@@ -49,13 +49,14 @@ class CpuBrain {
 		}
 
 		switch( fighter.actionId ) {
-			case Aids.IDLE, Aids.IDLE_WINK, Aids.IDLE_LOOK, Aids.WALK:
+			case Aids.IDLE, Aids.IDLE_WINK, Aids.IDLE_LOOK, Aids.WALK, Aids.GRAB1, Aids.GRAB2:
+				// 待机/行走/落地缓冲: 常规决策 (缓冲态 tick<5 输入被忽略, 与原版输入使能一致)
 				closeCombat(dist, toward);
-			case Aids.GRAB1, Aids.GRAB2:
-				// 抓住后等待自动甩投
-			case Aids.DOWN, Aids.DOWN2:
-				// 快速起身
-				inp.pressedA = true;
+			case Aids.GETUP:
+				// 起身中: 朝目标方向移动 (起身移动 49)
+				if( toward > 0 ) inp.right = true; else inp.left = true;
+			case Aids.HELD_FRONT, Aids.HELD_SIDE, Aids.HELD_BEHIND, Aids.HELD_SIDE2, Aids.HELD_GROUND:
+				// 倒地/被抓: 无输入 (起身倒计时自动推进)
 			case Aids.GUARD:
 				// 35% 概率继续举盾, 其余解除并照常进攻 (防止永久防御锁)
 				if( Math.random() < 0.35 ) {

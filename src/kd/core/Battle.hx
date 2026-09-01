@@ -6,9 +6,13 @@ import kd.fighter.Fighter;
 /**
  * Battle — 战斗控制器 (对应 KD.exe 状态 11 战斗模拟 sub_448929)。
  * 每逻辑帧时序 (与原版一致):
- *   1. 输入/状态机 sub_402C05 (Fighter.tick)
- *   2. 被抱位置同步 + 物理积分/地形碰撞 sub_4126CE (Fighter.physics)
- *   3. 抓取释放 / 攻击判定 / 相机 / KO 结算
+ *   1. 输入/意图 sub_402C05 (Fighter.tick, 写 pending)
+ *   2. 状态提交 sub_408F50 (Fighter.commitState: 推进 animTick / 提交 / 帧逻辑)
+ *   3. 被抱位置同步 + 物理积分/地形碰撞 sub_4126CE (Fighter.physics; 落地分派写 pending)
+ *   4. 抓取释放 / 攻击判定 / 相机 / KO 结算
+ *
+ * 攻击判定 (2026-09 对齐 sub_443B2A/sub_407756): 命中 = 攻击方当前帧攻击矩形非零
+ * 与守方受击框相交 + 纵深容差 + 命中冷却; 无 tick 窗口表 (窗口由帧数据本身表达)。
  */
 class Battle {
 
@@ -24,8 +28,8 @@ class Battle {
 	public var onHit:(Fighter, Fighter)->Void = null;
 	public var onKo:(Fighter)->Void = null;
 	public var onFall:(Fighter)->Void = null;
-	/** attacker/target 槽对最近结算过的攻击动作序号。 */
-	var lastHitSerial:Map<String, Int> = new Map();
+	/** attacker/target 槽对最近结算 {动作序号, 冷却截止} (C +453..460 命中冷却槽的等价模型)。 */
+	var lastHit:Map<String, { serial:Int, until:Int }> = new Map();
 	/** 本场队伍全灭顺序 (先灭在前; 故事模式积分用, 原版 +13044 名次) */
 	public var elimOrder:Array<Int> = [];
 	/** みかたどうしのあたりはんてい (故事配置 +11664): ON 时攻击可命中同队 */
@@ -63,20 +67,6 @@ class Battle {
 	public var onSurvivalWin:(Int)->Void = null;
 	public var onSurvivalRespawn:(Fighter)->Void = null;
 	var respawnQueue:Array<{ f:Fighter, ticks:Int }> = [];
-
-	/** 命中窗口表: [aid, tickStart, tickEnd] */
-	static final HIT_WINDOWS:Array<Array<Int>> = [
-		[123, 6, 14], [124, 6, 14], [125, 6, 14], [126, 8, 30], [127, 6, 14],
-		[128, 4, 14], [129, 2, 6], [130, 2, 6], [134, 5, 16],
-		[142, 6, 12], [143, 8, 13],
-		// 特技/奔跑/空中出招 (animations.md §5.3..5.5 帧梯, 窗口取攻击帧段)
-		[97, 8, 14], [144, 4, 24], [145, 4, 24], [146, 2, 20], [152, 2, 20],
-		[155, 5, 20], [157, 2, 12], [159, 9, 16], [160, 2, 8], [161, 7, 14],
-		[162, 8, 20], [163, 5, 25], [164, 8, 20], [165, 5, 30], [166, 2, 14],
-		[167, 4, 26], [170, 3, 18], [174, 4, 12], [175, 4, 12], [176, 5, 13],
-		[177, 6, 12], [179, 4, 12], [181, 16, 28], [187, 2, 24],
-		[200, 4, 16]
-	];
 
 	public function new() {
 		onLand = f -> {};
@@ -133,13 +123,16 @@ class Battle {
 		tick++;
 		if( finished ) return;
 
-		// 1. 输入采样 + 状态机 (CPU 的 input 由 CpuBrain 填充)
+		// 1. 输入采样 + 意图/状态逻辑 (CPU 的 input 由 CpuBrain 填充; sub_402C05)
 		for( f in fighters ) {
 			if( !inputLock && f.playerIdx >= 0 && f.input != null && f.brain == null ) f.input.sample();
 			f.tick();
 		}
 
-		// 2. 被抱同步 + 物理积分/地形碰撞 (sub_4126CE)
+		// 2. 状态提交 (sub_408F50: pending → animTick=1 / animTick++ / 帧 tick 逻辑 / 链式提交)
+		for( f in fighters ) f.commitState();
+
+		// 3. 被抱同步 + 物理积分/地形碰撞 (sub_4126CE; 落地分派写 pending, 下一 tick 提交)
 		for( f in fighters ) {
 			if( f.heldBy != null ) continue;   // 抓投锁定位由 syncHeld 处理
 			f.syncHeld();
@@ -150,7 +143,7 @@ class Battle {
 			f.syncHeld();
 		}
 
-		// 3. 伤害地面结算
+		// 4. 伤害地面结算
 		if( map != null && map.data != null ) {
 			for( f in fighters ) {
 				if( f.dead || f.airborne || f.damageCooldown > 0 ) continue;
@@ -159,16 +152,16 @@ class Battle {
 			}
 		}
 
-		// 4. 抓取释放
+		// 5. 抓取释放
 		detectThrows();
 
-		// 5. 攻击判定 (放抓取之后: 原版顺序为碰撞→抓→攻击结算)
+		// 6. 攻击判定 (放抓取之后: 原版顺序为碰撞→抓→攻击结算)
 		detectAttacks();
 
-		// 6. 相机
+		// 7. 相机
 		updateCamera();
 
-		// 7. 队伍全灭顺序 (先灭先记) + 生存模式 CPU 延迟换人
+		// 8. 队伍全灭顺序 (先灭先记) + 生存模式 CPU 延迟换人
 		trackElim();
 		for( i in 0...respawnQueue.length ) respawnQueue[i].ticks--;
 		var i = respawnQueue.length - 1;
@@ -186,9 +179,14 @@ class Battle {
 		checkFinish();
 	}
 
+	/**
+	 * 攻击判定 (sub_448929 40489-40669 + sub_443B2A):
+	 * 激活 = 攻击方当前帧攻击矩形非零 (无 tick 窗口表, 窗口由帧数据表达);
+	 * 守方 = 队伍过滤 + 无敌 + 纵深容差 (|Δwy| ≤ 1200, 原版 +250 命中参数) + 矩形相交 + 命中冷却。
+	 */
 	function detectAttacks() {
 		for( atk in fighters ) {
-			if( atk.dead || !attackActive(atk) ) continue;
+			if( atk.dead ) continue;
 			var ab = atk.attackBox();
 			if( ab == null ) continue;
 			for( tgt in fighters ) {
@@ -228,24 +226,36 @@ class Battle {
 	}
 
 	/**
-	 * 招式攻击力 = 动作 tick1 写入 +240 的值 (sub_426990 各招式系数, 无随机数):
-	 *   站立踢123/拳124 = 属性; 走り系129/130 = 属性+敏捷×属性×跳力/10000 (L26891/L26949);
-	 *   跳び系127/128 = 1.5×属性 (L26480); 武器134 = +508 (耐久未实现按满计)。
+	 * 招式攻击力 = 动作 tick1 写入 +240 的值 (sub_426990 逐行核对, 无随机数):
+	 *   123/127 站立踢 (26150-26168): 地面=腿, 空中=腿+腿×跳力/200;
+	 *   124/128 站立拳 (25779-25794): 地面=拳, 空中=拳+拳×跳力/200;
+	 *   129/130 助跑跳 (26890/26948): 属性+属性×敏捷×跳力/10000;
+	 *   134 抓投 (26434 区): 1.5×拳或腿 (按 +436 起手);
+	 *   144 踢连打 (28668): 地面 腿/2, 空中 腿×跳力/200+腿/2; 145 拳连打 (29037) 同型用拳;
+	 *   146 滑铲 (29517): 腿+腿/10; 155 跳重击 (29826): 1.5×腿+腿×敏捷/200;
+	 *   165 奔跑连击 (30798): 1.4×拳+拳×敏捷/200 (空中 拳×跳力/100+追加);
+	 *   166 奔跑旋转击 (30919): 拳×敏捷/200+拳/3。
 	 */
 	function attackPower(f:Fighter):Int {
+		var air = f.airborne;
 		return switch( f.actionId ) {
-			case 123: f.kick;
-			case 124: f.punch;
-			case 125, 129: f.kick + Std.int(f.agl * f.kick * f.jmp / 10000);
-			case 126, 130: f.punch + Std.int(f.agl * f.punch * f.jmp / 10000);
-			case 127: Std.int(f.kick * 3 / 2);
-			case 128: Std.int(f.punch * 3 / 2);
-			case 134: f.weapon > 0 ? f.weapon : f.thw;
-			// 特技/奔跑/空中出招: 拳系按 punch, 踢系按 kick, 奔跑系带敏捷乘区 (同 126)
-			case 97, 144, 160, 161, 162, 166, 187, 200: f.punch;
-			case 165: f.punch + Std.int(f.agl * f.punch * f.jmp / 10000);
-			case 145, 146, 152, 155, 157, 163, 177, 179, 181: f.kick;
-			case 159: f.punch + Std.int(f.agl * f.punch * f.jmp / 10000);
+			case 123, 127: air ? f.kick + Std.int(f.kick * f.jmp / 200) : f.kick;
+			case 124, 128: air ? f.punch + Std.int(f.punch * f.jmp / 200) : f.punch;
+			case 129: f.kick + Std.int(f.kick * f.agl * f.jmp / 10000);
+			case 130: f.punch + Std.int(f.punch * f.agl * f.jmp / 10000);
+			case 125: f.kick;  // 奔跑踢无独立 +240 记录, 按站立踢 (近似)
+			case 126: f.punch; // 奔跑拳同上
+			case 134: Std.int((f.stateArg0 == 1 ? f.kick : f.punch) * 3 / 2);
+			case 144: air ? Std.int(f.kick * f.jmp / 200) + Std.int(f.kick / 2) : Std.int(f.kick / 2);
+			case 145: air ? Std.int(f.punch * f.jmp / 200) + Std.int(f.punch / 2) : Std.int(f.punch / 2);
+			case 146: f.kick + Std.int(f.kick / 10);
+			case 155: Std.int(f.kick * 3 / 2) + Std.int(f.kick * f.agl / 200);
+			case 165: air ? Std.int(f.punch * f.jmp / 100) + Std.int(f.punch * 7 / 5)
+				: Std.int(f.punch * 7 / 5) + Std.int(f.punch * f.agl / 200);
+			case 166: Std.int(f.punch * f.agl / 200) + Std.int(f.punch / 3);
+			// 其余特技招: 无 +240 记录, 拳系按拳/踢系按踢 (近似)
+			case 97, 160, 161, 162, 163, 179, 187, 200: f.punch;
+			case 152, 157, 159, 177, 181: f.kick;
 			case 167: f.thw;
 			case 170, 174, 175, 176: f.weapon > 0 ? f.weapon : f.punch;
 			default: f.punch;
@@ -283,73 +293,42 @@ class Battle {
 		}
 	}
 
+	/**
+	 * 命中冷却 (C +453..460 8 槽模型的等价): 同一动作对同一目标在冷却期内只结算一次。
+	 * 连打系 (144/145/166) 冷却 8 tick (可再命中); 常规招 600 tick (一次动作一回, 动作切换换 serial)。
+	 */
 	function claimHit(atk:Fighter, tgt:Fighter):Bool {
 		var key = fighters.indexOf(atk) + ":" + fighters.indexOf(tgt);
-		var seen = lastHitSerial.get(key);
-		if( seen != null && seen == atk.actionSerial ) return false;
-		lastHitSerial.set(key, atk.actionSerial);
+		var e = lastHit.get(key);
+		if( e != null && e.serial == atk.actionSerial && tick < e.until ) return false;
+		lastHit.set(key, { serial: atk.actionSerial, until: tick + hitCooldown(atk.actionId) });
 		return true;
 	}
 
+	function hitCooldown(aid:Int):Int {
+		return switch( aid ) {
+			case 144, 145, 166: 8;
+			default: 600;
+		};
+	}
+
+	/**
+	 * 击飞类型 (a3+4 = 攻方 +248, 命中时随攻击数据传给受害者分派表):
+	 *   123/124/127/128 站立拳踢 +248=0 (26152/25795) → 轻击硬直;
+	 *   134 抓投 +248=1 (26435); 129/130 助跑跳 +248=2 (26896); 144/145/166 连打 +248=-1 (166 tick22→2);
+	 *   146 滑铲 +248=1; 155/165 +248=3; 其余特技/奔跑/空中/武器招按击飞 1 (近似)。
+	 */
 	function hitType(atk:Fighter):Int {
-		// 基础拳脚 (123/124) 与连打 (144/145) = 轻击硬直;
-		// 奔跑/跳跃/空中/特技重招 (125..130, 134, 146..187 段) = 击飞。
-		// 键位重映射后 A=124(拳)/B=123(踢), 旧的 "124=重击" 表会把普拳变击飞。
 		return switch( atk.actionId ) {
-			case 125, 126, 127, 128, 129, 130, 134: 1;
-			case 146, 152, 155, 157, 159, 160, 161, 162, 163, 165, 166, 170, 174, 175, 176, 177, 179, 181, 187, 97: 1;
+			case 123, 124, 127, 128: 0;
+			case 134, 146: 1;
+			case 129, 130: 2;
+			case 155, 165: 3;
+			case 144, 145: -1;
+			case 166: atk.animTick >= 22 ? 2 : -1;
+			case 125, 126, 152, 157, 159, 160, 161, 162, 163, 177, 179, 181, 187, 97, 167, 170, 174, 175, 176, 200: 1;
 			default: 0;
 		}
-	}
-
-	function attackActive(f:Fighter):Bool {
-		if( !Fighter.isStrikeState(f.actionId) ) return false;
-		for( w in HIT_WINDOWS ) {
-			if( w[0] == f.actionId ) {
-				return f.animTick >= w[1] && f.animTick <= w[2];
-			}
-		}
-		return f.animTick >= 6 && f.animTick <= 14;
-	}
-
-	/** 抓取: 前方近身 (<=26px), 目标非倒地/防/无敌 */
-	public function findGrabTarget(f:Fighter):Fighter {
-		for( t in fighters ) {
-			if( t == f || t.dead || t.team == f.team ) continue;
-			if( t.invuln > 0 ) continue;
-			if( t.actionId == Aids.GUARD || t.actionId == Aids.DOWN || t.actionId == Aids.DOWN2 ) continue;
-			var dx = (t.wx - f.wx) * f.facing;
-			if( dx > 0 && dx < 2600 ) return t;
-		}
-		return null;
-	}
-
-	function detectThrows() {
-		for( f in fighters ) {
-			if( f.holding == null ) continue;
-			// 抓取 12 ticks 后自动甩投 (AID50 A+C 抓投 / AID134 近身拳踢抓投 / AID182 指令抓投)
-			if( f.animTick >= 12 && (f.actionId == Aids.GRAB1 || f.actionId == Aids.GRAB_STRIKE || f.actionId == Aids.HEAVY_KICK) ) {
-				var t = f.holding;
-				f.holding = null;
-				t.heldBy = null;
-				var dir = (t.wx >= f.wx ? 1 : -1);
-				// 投掷伤害 = 4×投力/+506 ÷ 守方防御 (与 computeDamage 同管线, +506 getter sub_4175B4)
-				var dmg = Std.int(4 * f.thw / Math.max(1, defenseStat(t)));
-				t.hurtFull(dmg <= 0 ? 1 : dmg, f, 2);
-				t.setState(f.facing > 0 ? Aids.THROWN_F : Aids.THROWN_B);
-				t.bufX = 340 * dir;
-				t.velZ = -600;
-				t.gravity = 30;
-				t.airborne = true;
-				f.bufX = -80 * dir;
-				setStateHard(f, Aids.IDLE);
-			}
-		}
-	}
-
-	static inline function setStateHard(f:Fighter, aid:Int) {
-		f.actionId = aid;
-		f.animTick = 0;
 	}
 
 	public function updateCamera() {
@@ -370,7 +349,46 @@ class Battle {
 		if( stage != null ) stage.scrollX = cameraX;
 	}
 
-	function checkFinish() {
+	/**
+	 * 抓取目标 (C 近身判定 sub_474032 近似): 前方近身 (≤26px), 排除倒地/起身/被抓/防御/无敌。
+	 */
+	public function findGrabTarget(f:Fighter):Fighter {
+		for( t in fighters ) {
+			if( t == f || t.dead || t.team == f.team ) continue;
+			if( t.invuln > 0 ) continue;
+			if( t.heldBy != null ) continue;
+			switch( t.actionId ) {
+				case Aids.GUARD, Aids.HELD_FRONT, Aids.HELD_SIDE, Aids.HELD_BEHIND, Aids.HELD_SIDE2,
+					Aids.GETUP, Aids.GETUP_MOVE, Aids.HELD_GROUND:
+					continue;
+				default:
+			}
+			var dx = (t.wx - f.wx) * f.facing;
+			if( dx > 0 && dx < 2600 ) return t;
+		}
+		return null;
+	}
+
+	/** 抓取释放 (134 近身抓投 / 182 指令抓投 / 75 持人): 16 tick 自动甩投 (原版按流派 16..64, 取最快档) */
+	function detectThrows() {
+		for( f in fighters ) {
+			if( f.holding == null ) continue;
+			if( f.animTick >= 16
+				&& (f.actionId == Aids.HOLD_WAIT || f.actionId == Aids.GRAB_STRIKE || f.actionId == Aids.HEAVY_KICK) ) {
+				var t = f.holding;
+				f.dropHeld();
+				var dir = (t.wx >= f.wx ? 1 : -1);
+				// 投掷伤害 = 4×投力/+506 ÷ 守方防御 (与 computeDamage 同管线, +506 getter sub_4175B4)
+				var dmg = Std.int(4 * f.thw / Math.max(1, defenseStat(t)));
+				// 受害者: 弧线甩飞 (类型 3 → AID36, 落地 → 42 倒地翻滚链)
+				t.hurtFull(dmg <= 0 ? 1 : dmg, f, 3);
+				f.bufX = -80 * dir; // 投掷者后坐
+				f.setState(Aids.IDLE);
+			}
+		}
+	}
+
+	public function checkFinish() {
 		if( survivalMode ) {
 			var playerAlive = false;
 			for( f in fighters ) if( f.team == 0 && !f.dead ) playerAlive = true;

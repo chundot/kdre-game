@@ -16,14 +16,15 @@ class StatePhysicsTest {
 		var damageOk = testDamageBase();
 		var claimOk = testClaimHit();
 		var guardOk = testGuardChip();
+		var knockdownOk = testKnockdownChain();
 		var crossingOk = testGroundCrossing(map);
 		var wallOk = testWallBounce();
 		var shadowOk = testShadowVisibility();
-		var ok = seqOk && inputOk && damageOk && claimOk && guardOk && crossingOk && wallOk && shadowOk;
+		var ok = seqOk && inputOk && damageOk && claimOk && guardOk && knockdownOk && crossingOk && wallOk && shadowOk;
 
 		trace('[STATEPHYS] ==== ${ok ? "PASS ✓" : "FAIL ✗"} '
 			+ '(seq=$seqOk input=$inputOk dmg=$damageOk claim=$claimOk '
-			+ 'guard=$guardOk crossing=$crossingOk wall=$wallOk shadow=$shadowOk) ====');
+			+ 'guard=$guardOk knockdown=$knockdownOk crossing=$crossingOk wall=$wallOk shadow=$shadowOk) ====');
 		return {
 			ok: ok,
 			seq: seqOk,
@@ -31,6 +32,7 @@ class StatePhysicsTest {
 			damage: damageOk,
 			claim: claimOk,
 			guard: guardOk,
+			knockdown: knockdownOk,
 			crossing: crossingOk,
 			wall: wallOk,
 			shadow: shadowOk
@@ -78,6 +80,7 @@ class StatePhysicsTest {
 		input.pressedB = !pressA;
 		input.bDown = !pressA;
 		f.tick();
+		f.commitState(); // sub_408F50 提交: pending → actionId (animTick=1)
 		return f.actionId;
 	}
 
@@ -101,11 +104,18 @@ class StatePhysicsTest {
 			ok = ok && b.attackPower(f) == 11;
 		}
 		f.actionId = 127;
-		ok = ok && b.attackPower(f) == 33;
+		ok = ok && b.attackPower(f) == 22;  // 127 与 123 同块 (26150): 地面=腿
 		f.actionId = 128;
-		ok = ok && b.attackPower(f) == 16;
+		ok = ok && b.attackPower(f) == 11;  // 128 与 124 同块 (25779): 地面=拳
 		f.actionId = 134;
-		ok = ok && b.attackPower(f) == 44;
+		f.stateArg0 = 0;
+		ok = ok && b.attackPower(f) == 16;  // 134 抓投: 1.5×拳 (26434 区)
+		f.actionId = 146;
+		ok = ok && b.attackPower(f) == 24;  // 146 滑铲: 腿+腿/10 (29517)
+		f.actionId = 144;
+		ok = ok && b.attackPower(f) == 11;  // 144 踢连打: 地面 腿/2 (28680)
+		f.actionId = 129;
+		ok = ok && b.attackPower(f) == 22;  // 129: 腿+腿×敏×跳/10000, 敏/跳=0 → 腿
 		// 防御值状态加成 (sub_417924)
 		var t = new Fighter();
 		t.defense = 40;
@@ -201,9 +211,44 @@ class StatePhysicsTest {
 		f.setStateHard(Aids.RUN);
 		f.wx = 700; // null-map 平面边界 minX=800
 		f.physics(null, _ -> {});
+		f.commitState(); // 撞墙分派写 pending → 提交
 		var ok = f.actionId == Aids.LAUNCH_L && f.actionId != Aids.AIR_DASH_KICK
 			&& f.airborne && f.stateArg0 == 1;
 		return report('RUN 撞墙进入 AID34，绝不复用 AID131', ok);
+	}
+
+	/** 击飞 → 落地分派 → 42 倒地翻滚 → 44/45(+470) → 48 起身 → 待机 的完整链 */
+	static function testKnockdownChain():Bool {
+		var b = new Battle();
+		var atk = new Fighter();
+		var tgt = new Fighter();
+		b.addFighter(atk, 0);
+		b.addFighter(tgt, 1);
+		tgt.hp = 100;
+		tgt.maxHp = 100;
+		tgt.setStateHard(Aids.IDLE);
+		tgt.hurtFull(10, atk, 3); // 投掷弧线: 类型 3 → AID36 (+474 硬直 11 tick)
+		var launched = tgt.subActionId == Aids.LAUNCH_ARC && tgt.airborne;
+		var drain = 0;
+		while( tgt.hitStop > 0 && drain++ < 30 ) tgt.commitState(); // 消耗硬直停顿
+		tgt.commitState();
+		var committed = tgt.actionId == Aids.LAUNCH_ARC;
+		// 平面落地 (velZ 向下穿 z=0) → 默认落地分派... 36 属击飞类 → 42 倒地翻滚
+		tgt.velZ = 200;
+		tgt.physics(null, _ -> {});
+		var rolled = tgt.subActionId == Aids.ROLL_SLAM;
+		tgt.commitState();
+		var sawProne = false;
+		var sawGetup = false;
+		for( _ in 0...600 ) {
+			tgt.commitState();
+			if( tgt.actionId == Aids.HELD_FRONT || tgt.actionId == Aids.HELD_SIDE ) sawProne = true;
+			if( tgt.actionId == Aids.GETUP ) sawGetup = true;
+			if( tgt.actionId == Aids.IDLE ) break;
+		}
+		var ok = launched && committed && rolled && sawProne && sawGetup && tgt.actionId == Aids.IDLE
+			&& !tgt.airborne;
+		return report('击飞落地→42 翻滚→44/45 卧倒→48 起身→待机 全链', ok);
 	}
 
 	static function testShadowVisibility():Bool {

@@ -98,7 +98,15 @@ class SeqTable {
 			S(Aids.THROW_HOLDON, "投技 TY1拳击", false, spec01, [[8, [15]], [16, [16]], [16, [17]], [10000, [6], 0]], 1),
 			S(Aids.THROW_HOLDON, "投技 TY2功夫", false, base, [[4, [52]], [16, [53]], [10000, [33]]], 2),
 			S(Aids.THROW_HOLDON, "投技 TY3柔道", false, spec01, [[4, [31], 0], [4, [30], 0], [4, [21], 0], [4, [20], 0], [4, [18]], [8, [19]], [8, [18]], [10000, [20], 0]], 3),
-			S(Aids.HIT_HEAVY, "承受重击", false, base, [[5, [16]], [5, [17]], [5, [18]], [12, [17]]]),
+			// AID 33 受击硬直 (29/30/33/34/35/36 同组: 方向一致→F26 否则 F16, resolveFrame 换)
+			S(Aids.S33, "受击硬直D", true, base, [[10000, [16]]]),
+			// AID 60 被抓地面 (case 0x3C, 14711 区): +324=0 帧梯 <12→16, 12..23→17, 24..53→33 (≥54 释放→44)
+			S(Aids.HELD_GROUND, "被抓地面", false, base, [[12, [16]], [12, [17]], [30, [33]], [10000, [33]]]),
+			// AID 48 起身 (16384-16452: F24, tick1 +469=1/+216=0/+471=1; 方向输入→49; >10→3) / 49 起身移动
+			S(Aids.GETUP, "起身", true, base, [[10000, [24]]]),
+			S(Aids.GETUP_MOVE, "起身移动", true, base, [[10000, [24]]]),
+			// AID 75 持人待机 (tick/20%2+59 → F59/F60; >120→3, 释放由投掷逻辑)
+			S(Aids.HOLD_WAIT, "持人待机", true, base, [[20, [59]], [20, [60]]]),
 			S(Aids.HIT_GUARD, "被抓反弹", false, base, [[12, [49]], [12, [28]]]),
 			S(Aids.SHOCK1, "触电A", false, base, [[8, [39]], [13, [40]], [10000, [41]]]),
 			S(Aids.SHOCK2, "触电B", false, base, [[8, [42]], [10, [40]], [10000, [41]]]),
@@ -401,7 +409,7 @@ class SeqTable {
 			case 125, 126: Aids.IDLE_WINK;
 			case 168: Aids.GUARD;    // 防御反击回防
 			case 182: Aids.IDLE;     // 指令抓投退出 SA=3 (35280)
-			case 200: Aids.GRAB1;    // 合体技起手 → 抓取
+			case 200: Aids.HOLD_WAIT; // 合体技起手 → 持人
 			default: airborne ? Aids.GRAB1 : Aids.IDLE_WINK;
 		}
 	}

@@ -38,14 +38,18 @@ class Aids {
 	public static inline var S40 = 40;
 	public static inline var S41 = 41;
 	public static inline var ROLL_SLAM = 42;
-	public static inline var HELD_FRONT = 44;
-	public static inline var HELD_SIDE = 45;
-	public static inline var HELD_BEHIND = 46;
-	public static inline var HELD_SIDE2 = 47;
-	public static inline var GRAB1 = 50;
-	public static inline var GRAB2 = 51;
+	public static inline var HELD_FRONT = 44;   // 俯卧被压 (倒地)
+	public static inline var HELD_SIDE = 45;    // 仰卧被压 (倒地)
+	public static inline var HELD_BEHIND = 46;  // 俯卧起身中
+	public static inline var HELD_SIDE2 = 47;   // 仰卧起身中
+	public static inline var S33 = 33;          // 受击硬直 (F16/F26 方向帧组)
+	public static inline var GETUP = 48;        // 起身 (F24; 方向输入 → 49)
+	public static inline var GETUP_MOVE = 49;   // 起身移动 (+340=350×+436, +344=180×+440)
+	public static inline var GRAB1 = 50;        // 落地缓冲A (C 50/51, tick≥5 输入使能)
+	public static inline var GRAB2 = 51;        // 落地缓冲B
+	public static inline var HELD_GROUND = 60;  // 被抓地面 (+324=抓握方流派; 复刻实现 +324=0 帧梯)
+	public static inline var HOLD_WAIT = 75;    // 持人待机 (抓取成功后抓握方; F59/F60)
 	public static inline var THROW_HOLDON = 58;
-	public static inline var HIT_HEAVY = 60;
 	public static inline var HIT_GUARD = 61;
 	public static inline var SHOCK1 = 62;
 	public static inline var SHOCK2 = 63;

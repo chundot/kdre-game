@@ -66,14 +66,16 @@ class CharGraphic {
 				}
 			}
 
-			var damageBox : HitboxRect = { left: 0, top: 0, right: 0, bottom: 0 };
-			if( offset + 16 <= b.length ) {
-				damageBox = readRect(b, offset);
-				offset += 16;
-			}
+			// 2026-09 逐帧分布核实: 记录内第一个矩形只在攻击姿态帧非零 (CG00 92/275 帧) = 攻击框;
+			// 第二个矩形在绝大多数帧非零 (227/275) = 受击框。旧字段名互为颠倒, 已换正。
 			var hitBox : HitboxRect = { left: 0, top: 0, right: 0, bottom: 0 };
 			if( offset + 16 <= b.length ) {
 				hitBox = readRect(b, offset);
+				offset += 16;
+			}
+			var damageBox : HitboxRect = { left: 0, top: 0, right: 0, bottom: 0 };
+			if( offset + 16 <= b.length ) {
+				damageBox = readRect(b, offset);
 				offset += 16;
 			}
 

@@ -29,6 +29,26 @@ class AutoTest {
 	}
 
 	static function run2(mapData:kd.parsers.Types.StageMapData) {
+		// 命中判定 = 逐帧攻击矩形 (sub_443B2A), 必须等 Assets.loadAll 的 CG 回调到位再开战;
+		// 同步战斗循环会阻塞事件队列, 资源在循环期间永远不会到达。
+		Assets.loadAll();
+		waitForCg(() -> run3(mapData));
+	}
+
+	static function waitForCg(ready:Void->Void, tries:Int = 0) {
+		if( Assets.baseCg.length > 0 && Assets.specCg.length >= 5 && Assets.specCg[0] != null ) {
+			ready();
+			return;
+		}
+		if( tries > 400 ) {
+			trace('[AUTOTEST] CG 资源加载超时 (判定框将缺失)');
+			ready();
+			return;
+		}
+		haxe.Timer.delay(() -> waitForCg(ready, tries + 1), 25);
+	}
+
+	static function run3(mapData:kd.parsers.Types.StageMapData) {
 		// 构造战斗 (无渲染): 挂接真实 Stage01 地形表
 		var battle = new Battle();
 		battle.viewW = 496;

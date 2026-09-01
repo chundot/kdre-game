@@ -59,6 +59,7 @@ class JumpTest {
 		f3.gravity = 30;
 		for( i in 0...400 ) {
 			f3.tick();
+			f3.commitState();
 			f3.physics(b3.map, _ -> fellCalled = true);
 			if( f3.dead || fellCalled ) break;
 		}
@@ -112,6 +113,7 @@ class JumpTest {
 			f.input.aDown = i < holdTicks;
 			f.input.bDown = i < holdTicks;
 			f.tick();
+			f.commitState();
 			f.physics(b.map, _ -> {});
 			if( f.wz < apexWz ) apexWz = f.wz;
 			if( i % 10 == 0 ) arc.push(-f.wz);
