@@ -28,25 +28,27 @@ class StageData {
 		8 => "波動(攻撃有)", 9 => "波動(攻撃無)", 10 => "竜巻"
 	];
 
-	/** v0 地图自动挂载的 6 条默认伤害线 (sub_482427) */
+	/** v0/v1 地图自动挂载的 6 条默认伤害线 (sub_482427:64147-64291; 实测与 Stage09-13 v2 内嵌表逐字节一致) */
 	public static final DEFAULT_V0_DAMAGE_FLOORS:Array<DamageFloorEntry> = [
-		{ id:1, damageType:2, seType:0, seNo:19, damageBase:14, damageLvFactor:0, damageLvDivisor:1, flags:21, maxVx:300, maxVy:0, vx:0, vy:-550, vh:0, gx:0, gy:30, gh:0 },
-		{ id:2, damageType:1, seType:0, seNo:14, damageBase:40, damageLvFactor:0, damageLvDivisor:1, flags:42, maxVx:100, maxVy:0, vx:0, vy:-500, vh:0, gx:0, gy:30, gh:0 },
-		{ id:3, damageType:1, seType:0, seNo:14, damageBase:40, damageLvFactor:0, damageLvDivisor:1, flags:42, maxVx:100, maxVy:0, vx:0, vy:-500, vh:0, gx:0, gy:30, gh:0 },
-		{ id:4, damageType:1, seType:0, seNo:19, damageBase:9,  damageLvFactor:0, damageLvDivisor:1, flags:21, maxVx:400, maxVy:0, vx:0, vy:-700, vh:0, gx:0, gy:30, gh:0 },
-		{ id:5, damageType:1, seType:0, seNo:19, damageBase:9,  damageLvFactor:0, damageLvDivisor:1, flags:0,  maxVx:0,   maxVy:100, vx:0, vy:-500, vh:0, gx:0, gy:30, gh:0 },
-		{ id:6, damageType:1, seType:0, seNo:19, damageBase:9,  damageLvFactor:0, damageLvDivisor:1, flags:21, maxVx:200, maxVy:0, vx:0, vy:-500, vh:0, gx:0, gy:30, gh:0 }
+		{ id:1, damageType:2, seType:0, seNo:19, damageBase:14, damageLvFactor:0, damageLvDivisor:1, flags:2, modes:[21,0,11,11,0,11], maxVx:0,   maxVy:0,   vx:300, vy:0,   vh:-550, gx:0, gy:0, gh:30 },
+		{ id:2, damageType:1, seType:0, seNo:14, damageBase:40, damageLvFactor:0, damageLvDivisor:1, flags:5, modes:[42,0,11,11,0,11], maxVx:300, maxVy:0,   vx:100, vy:0,   vh:-500, gx:0, gy:0, gh:30 },
+		{ id:3, damageType:1, seType:0, seNo:14, damageBase:40, damageLvFactor:0, damageLvDivisor:1, flags:9, modes:[42,0,11,11,0,11], maxVx:300, maxVy:0,   vx:100, vy:0,   vh:-500, gx:0, gy:0, gh:30 },
+		{ id:4, damageType:1, seType:0, seNo:19, damageBase:9,  damageLvFactor:0, damageLvDivisor:1, flags:3, modes:[21,0,11,11,0,11], maxVx:0,   maxVy:0,   vx:400, vy:0,   vh:-700, gx:0, gy:0, gh:30 },
+		{ id:5, damageType:1, seType:0, seNo:19, damageBase:9,  damageLvFactor:0, damageLvDivisor:1, flags:3, modes:[0,11,11,11,0,11], maxVx:0,   maxVy:0,   vx:0,   vy:100, vh:-500, gx:0, gy:0, gh:30 },
+		{ id:6, damageType:1, seType:0, seNo:19, damageBase:9,  damageLvFactor:0, damageLvDivisor:1, flags:3, modes:[21,0,11,11,0,11], maxVx:0,   maxVy:0,   vx:200, vy:0,   vh:-500, gx:0, gy:0, gh:30 }
 	];
 
 	/** StageXX.dat 碰撞/地形网格 */
 	public static function parseMap(b:haxe.io.Bytes):StageMapData {
 		var ver = 0;
+		var headerByte13 = 0;
 		var widthInTiles = 0;
 		var heightInTiles = 0;
 		var offset = 0;
 
 		if( b.length >= 16 && b.get(0) == 0x4b && b.get(1) == 0x44 ) {
 			ver = b.getUInt16(11);
+			headerByte13 = b.get(13);
 			widthInTiles = b.get(14);
 			heightInTiles = b.get(15);
 			offset = 16;
@@ -64,8 +66,9 @@ class StageData {
 			for( cx in 0...widthInTiles ) {
 				if( offset + cellSize > b.length ) break;
 				var rawTerrainType = b.get(offset);
+				// height 为无符号 u8 (sub_481F98 按无符号使用): 255 = 墙哨兵 (4*255=1020=WALL),
+				// terrain 7 且 255 才是即死坑 (sub_486633:66174)。有符号化会把墙全变坑。
 				var height : Int = b.get(offset + 1);
-				if( height >= 128 ) height -= 256;
 				var slope = b.get(offset + 2);
 
 				var drawOmit = 0;
@@ -86,14 +89,16 @@ class StageData {
 					frictionA = b.get(offset + 9);
 					frictionB = b.get(offset + 10);
 				} else {
-					// v0 运行时推导 (sub_481F98 / sub_482427)
-					// 普通格为 mode1；terrain 11/12 为 mode2 + 落地强制描画。
+					// v0 运行时推导 (sub_481F98:63977-64078)
+				}
+				// 伤害线推导对 v0/v1 都生效 (version<2, sub_481B9F:63957 分派 sub_482427 前置)
+				if( ver < 2 ) {
 					flags = (rawTerrainType == 11 || rawTerrainType == 12) ? 12 : 2;
 					switch( rawTerrainType ) {
 						case 7: vx = -30; terrainType = 0;
 						case 8: vx = 30;  terrainType = 0;
-						case 11: vx = -30; damageFloorId = 1; terrainType = 11;
-						case 12: vx = 30;  damageFloorId = 1; terrainType = 11;
+						case 11: drawOmit = 8; vx = -30; terrainType = 11;
+						case 12: drawOmit = 8; vx = 30;  terrainType = 11;
 						case 13: frictionA = 90; frictionB = 10;
 						case 2: damageFloorId = 1; terrainType = 0;
 						case 3: damageFloorId = 2; terrainType = 0;
@@ -146,6 +151,8 @@ class StageData {
 					damageLvFactor: Le.i16(b, offset + 6),
 					damageLvDivisor: Le.i16(b, offset + 8),
 					flags: b.get(offset + 10),
+					modes: [b.get(offset + 19), b.get(offset + 20), b.get(offset + 21),
+					        b.get(offset + 22), b.get(offset + 23), b.get(offset + 24)],
 					maxVx: Le.i32(b, offset + 11),
 					maxVy: Le.i32(b, offset + 15),
 					vx: Le.i32(b, offset + 25),
@@ -160,7 +167,8 @@ class StageData {
 		}
 
 		return {
-			version: ver, widthInTiles: widthInTiles, heightInTiles: heightInTiles,
+			version: ver, headerByte13: headerByte13,
+			widthInTiles: widthInTiles, heightInTiles: heightInTiles,
 			cells: cells,
 			damageFloors: damageFloors.length > 0 ? damageFloors : DEFAULT_V0_DAMAGE_FLOORS
 		};

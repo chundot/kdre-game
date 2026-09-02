@@ -54,6 +54,11 @@ class Fighter {
 	/** 外部位移缓冲 (+372/+376: 击退/传送带/空中漂移写入) */
 	public var bufX:Int = 0;
 	public var bufY:Int = 0;
+	/** 传送带动量交接: 上一 tick 所在格推力 (sub_4126CE 16795-16822 跨格换向补偿) */
+	var conveyorPrev:Int = 0;
+	/** 冰面位移滞后累积 (frictionB<100: 位移累积器朝目标速度渐进, 16850-16874) */
+	var iceLagX:Int = 0;
+	var iceLagY:Int = 0;
 	/** 短跳判定: 起跳后已消耗减半 */
 	var shortHopDone:Bool = false;
 
@@ -104,6 +109,12 @@ class Fighter {
 	/** +558 霸体剩余次数 / +560 剩余伤害阈值 (sub_407756 12000-12008)。 */
 	public var armorHits:Int = 0;
 	public var armorDamage:Int = 0;
+	/** +216 连击计量 (被连打累计伤害, 受击分级分派用; 窗口归零清空, 12085-12095)。 */
+	public var comboMeter:Int = 0;
+	/** +220 连击窗口 (字节, 命中时装 180, 每 tick 递减, 归零清 +216 并装填霸体, 11886-11903)。 */
+	public var comboTimer:Int = 0;
+	/** +250 纵深命中容差 px (出招入口公共段默认 5, 部分招覆盖; sub_4264B0, 13087)。 */
+	public var attackDepth:Int = 5;
 
 	// ---- 输入 ----
 	public var input:kd.core.PlayerInput;
@@ -193,6 +204,15 @@ class Fighter {
 		}
 		if( invuln > 0 ) invuln--;
 		if( damageCooldown > 0 ) damageCooldown--;
+		// 连击窗口衰减 (sub_402C05 尾 11886-11903): +220 每 tick --, 归零清 +216 并装填霸体 (特技 0x80/0x81)
+		if( comboTimer > 0 ) {
+			comboTimer--;
+			if( comboTimer == 0 ) {
+				comboMeter = 0;
+				if( hasSkill(0x80) ) { armorHits = 5; armorDamage = 30; }
+				else if( hasSkill(0x81) ) { armorHits = 8; armorDamage = 50; }
+			}
+		}
 		if( input == null ) return;
 
 		switch( actionId ) {
@@ -375,7 +395,11 @@ class Fighter {
 					var consistent = (stateArg0 != 0) == (facing > 0); // 翻滚方向与朝向一致 → 仰卧
 					setState(consistent ? Aids.HELD_SIDE : Aids.HELD_FRONT);
 				}
-			case Aids.GETUP: // 48 起身: tick1 方向输入 → 49; >10 → 3 (16426-16445)
+			case Aids.GETUP: // 48 起身: tick1 方向输入 → 49; >10 → 3 (16426-16445); tick1 清连击计量 (16389-16394)
+				if( animTick == 1 ) {
+					comboMeter = 0;
+					comboTimer = 1; // 下一 tick 归零 → 装填霸体 (C +220=1)
+				}
 				if( animTick == 1 && input != null ) {
 					var dx = (input.right ? 1 : 0) - (input.left ? 1 : 0);
 					var dy = (input.down ? 1 : 0) - (input.up ? 1 : 0);
@@ -389,12 +413,13 @@ class Fighter {
 					getupArmed = 1;
 					setState(Aids.IDLE);
 				}
-			case Aids.GETUP_MOVE: // 49: +340=350×+436, +344=180×+440; >10 → 3 (15583-15600)
+			case Aids.GETUP_MOVE: // 49: +340=350×+436, +344=180×+440; >10 → 3 (15583-15600); 结束清连击 (15592-15598)
 				velX = 350 * stateArg0;
 				velY = 180 * stateArg1;
 				if( animTick > 10 ) {
 					getupArmed = 1;
 					stateArg1 = 0;
+					comboMeter = 0;
 					setState(Aids.IDLE);
 				}
 			case Aids.THROW_HOLDON: // 58 投技/背后抓 (14525-14708): TY 计时退出; 目标脱离配对 → 即刻退出
@@ -422,10 +447,13 @@ class Fighter {
 					if( end > 0 && animTick >= end )
 						setState(SeqTable.transitionNext(actionId, airborne, bossType));
 				}
+			case Aids.S40: // 40 腹击吹飞 (15375-15390): 每 tick +348=800 强制下坠; tick8 +436=1; 落地 +436≥1 → 46
+				velZ = 800;
+				if( animTick >= 8 ) stateArg0 = 1;
 			case Aids.BLOWBACK_START, Aids.LAUNCH_L, Aids.LAUNCH, Aids.LAUNCH_ARC, Aids.LAUNCH_HEAVY,
 				Aids.FALL, Aids.BLOWBACK, Aids.ROLL1, Aids.ROLL2, Aids.ROLL3, Aids.ROLL4, Aids.ROLL5,
 				Aids.ROLL6, Aids.S39, Aids.S41, Aids.SPIN_DOWN, Aids.S33, Aids.S38,
-				Aids.SPIN_LAUNCH, Aids.SPIN_LAUNCH_BOSS, Aids.CAROUSEL, Aids.S40, Aids.THROWN_F, Aids.THROWN_B:
+				Aids.SPIN_LAUNCH, Aids.SPIN_LAUNCH_BOSS, Aids.CAROUSEL, Aids.THROWN_F, Aids.THROWN_B:
 				{} // 空中受击/演出态: 等落地分派 (tryLandBounce/landDispatch), 无 tick 出口
 			default:
 				if( isStrikeState(actionId) ) {
@@ -438,6 +466,15 @@ class Fighter {
 
 	/** 状态入口 (sub_409273 提交语义: +470 装填/防御计数清零等 + 出招入场物理) */
 	function onEnterState() {
+		// +250 纵深容差: 出招公共段每态入口重置 5 (sub_4097FE:13087), 部分招覆盖 (sub_426990 逐招)
+		attackDepth = 5;
+		switch( actionId ) {
+			case 151, 161, 163, 169: attackDepth = 10;
+			case 154: attackDepth = 12;
+			case 164: attackDepth = 6;
+			case 165: attackDepth = 9;
+			default:
+		}
 		switch( actionId ) {
 			case Aids.GUARD:
 				guardHits = 0; // +221 进入防御清零 (11013/11602)
@@ -717,20 +754,47 @@ class Fighter {
 				else velY = nv;
 			}
 		}
-		// --- 地面摩擦 (原版 LABEL_565 17865-17871): 无本帧加速度时持久速度按格字节衰减 (普通 ×50/100) ---
-		if( st != null && !airborne && decX == 0 && actionId != Aids.WALK && actionId != Aids.RUN ) {
-			if( velX != 0 ) velX = Std.int(velX * 50 / 100);
-			if( velY != 0 ) velY = Std.int(velY * 50 / 100);
+		// --- 地面摩擦 (LABEL_565 17862-17878): 无本帧加速度时持久速度按格 frictionA 衰减 ---
+		// (普通格 A=50 砍半急停; 冰面 A=90 保留 90% → 滑行)
+		var fricA = 50;
+		var fricB = 100;
+		if( st != null ) {
+			fricA = st.fricAAt(Std.int(wx / 100), Std.int(wy / 100));
+			fricB = st.fricBAt(Std.int(wx / 100), Std.int(wy / 100));
+		}
+		if( !airborne && decX == 0 && actionId != Aids.WALK && actionId != Aids.RUN ) {
+			if( velX != 0 ) velX = Std.int(velX * fricA / 100);
+			if( velY != 0 ) velY = Std.int(velY * fricA / 100);
 		}
 
-		// 传送带推力: 站立时叠加到缓冲 (物件驱动语义)
-		if( st != null && !airborne ) {
+		// --- 冰面注入率 (16850-16874): frictionB<100 时位移累积器每 tick 只进 B%, 钳到目标速度 ---
+		var lagActive = !airborne && fricB < 100 && (actionId == Aids.WALK || actionId == Aids.RUN);
+		if( lagActive ) {
+			iceLagX += Std.int(velX * fricB / 100);
+			iceLagY += Std.int(velY * fricB / 100);
+			if( velX >= 0 && iceLagX > velX ) iceLagX = velX;
+			if( velX < 0 && iceLagX < velX ) iceLagX = velX;
+			if( velY >= 0 && iceLagY > velY ) iceLagY = velY;
+			if( velY < 0 && iceLagY < velY ) iceLagY = velY;
+		} else if( iceLagX != 0 || iceLagY != 0 ) {
+			// 离开冰面走跑: 滞后动量并入持久速度 (普通格本就 ≈目标速度, 无感)
+			if( airborne || (actionId != Aids.WALK && actionId != Aids.RUN) ) { velX = iceLagX; velY = iceLagY; }
+			iceLagX = 0;
+			iceLagY = 0;
+		}
+
+		// 传送带推力 (16758-16822): 未倒地时每 tick 施加; 跨格换向一次性补偿残留动量
+		if( st != null ) {
 			var push = st.pushVx(Std.int(wx / 100), Std.int(wy / 100));
-			if( push != 0 ) bufX += push;
+			if( push != conveyorPrev ) {
+				bufX += (push != 0 && (push > 0) == (conveyorPrev > 0)) ? conveyorPrev - push : conveyorPrev;
+				conveyorPrev = push;
+			}
+			if( !airborne ) bufX += push;
 		}
 
-		var mvx = velX + bufX;
-		var mvy = velY + bufY;
+		var mvx = (lagActive ? iceLagX : velX) + bufX;
+		var mvy = (lagActive ? iceLagY : velY) + bufY;
 		bufX = 0;
 		bufY = 0;
 
@@ -788,6 +852,7 @@ class Fighter {
 				var gNew = st.groundPx(Std.int(nx / 100), Std.int(wy / 100));
 				if( gNew == kd.stage.StageMap.WALL ) {
 					// 普通墙碰撞进入 34；131 是冲刺跳踢，不能复用为墙反弹。
+					bumpFloor(st, Std.int(nx / 100)); // 电网围栏: 撞入触发 (17228-17239)
 					wallHit(sign);
 					break;
 				}
@@ -796,7 +861,10 @@ class Fighter {
 					var tol = STEP_TOL;
 					var slopeOk = diff > tol && diff <= SLOPE_TOL;
 					if( diff > tol ) {
-						if( !(slopeOk && !airborne) ) break;          // 过高的坎: 阻挡
+						if( !(slopeOk && !airborne) ) {
+							bumpFloor(st, Std.int(nx / 100));        // 高坎阻挡: 同样结算撞入伤害线
+							break;
+						}
 					}
 					if( diff < -DROP_TOL ) {
 						// 跨到明显更低的地面：保留当前高度，交给 Z 积分产生下落过程。
@@ -879,7 +947,7 @@ class Fighter {
 				var usedVz = velZ;
 				wz += usedVz;
 				if( usedVz >= 0 && -prevWz >= 0 && -wz < 0 ) {
-					if( tryLandBounce() ) return;
+					if( tryLandBounce(0) ) return;
 					wz = 0;
 					velZ = 0;
 					gravity = 0;
@@ -927,6 +995,20 @@ class Fighter {
 		xPx = Std.int(wx / 100);
 		yPx = Std.int(wy / 100);
 		var g2 = st.groundPx(xPx, yPx);
+		if( airborne && g2 == kd.stage.StageMap.WALL ) {
+			// 击飞角色被世界边界夹持悬在立面墙/出图上方: 墙格不可站立, 若不处理将永不落地。
+			// 向图内逐格回退采样最近可行走地面作为落点 (与边界 wx 夹持配合, 边缘站立态本就冻结在最后高度)。
+			var dirIn = xPx * 2 < st.stageW ? 8 : -8;
+			var sx = xPx;
+			for( i in 0...16 ) {
+				sx += dirIn;
+				var gAlt = st.groundPx(sx, yPx);
+				if( gAlt != kd.stage.StageMap.WALL && gAlt != kd.stage.StageMap.PIT ) {
+					g2 = gAlt;
+					break;
+				}
+			}
+		}
 		if( g2 == kd.stage.StageMap.PIT ) {
 			// 坠坑: 下沉超过 32px 出局 (sub_4259A4 判据 *336 > 3200)
 			if( wz > PIT_KO_DEPTH ) {
@@ -939,15 +1021,23 @@ class Fighter {
 			return;
 		}
 		var groundZ = g2 * 100;
-		var crossedDown = usedVz >= 0 && -prevWz >= groundZ && -wz < groundZ;
+		var crossedDown = usedVz >= 0 && -wz <= groundZ;
 		if( g2 != kd.stage.StageMap.WALL && crossedDown ) {
-			// 已越过地面: 先走反弹类首触 (17377-17535), 未反弹才吸地
-			if( tryLandBounce() ) return;
+			// 已在地面之下且在下落: 先走反弹类首触 (17377-17535), 未反弹才吸地。
+			// 单侧判定 (C sub_4126CE: 空中+下落+触地即落, 无跨线前置): 水平漂过抬升地形/边界高格时
+			// 若仍用 prev 跨线模型, 低于该列地面后将永不满足 → 永坠。
+			if( tryLandBounce(groundZ) ) return;
 			wz = -g2 * 100;
 			velZ = 0;
 			gravity = 0;
 			airborne = false;
 			groundRefPx = g2;
+			// 落水音 (18014-18032: 空中下落 + tile 11)
+			var wcell = st.cellOf(xPx, yPx);
+			if( wcell != null && wcell.terrainType == 11 ) kd.res.SoundBank.playSe("SplashDown");
+			// 倒地/失控落入伤害地面 (17346-17374: +392 && type≥2 → 立即再结算, 抢在落地分派前)
+			var df = st.damageFloorAt(xPx, yPx);
+			if( df != null && df.damageType >= 2 && applyDamageFloor(df) ) return;
 			landDispatch();
 			return;
 		}
@@ -956,21 +1046,24 @@ class Fighter {
 
 	/**
 	 * 反弹类首触 (sub_4126CE 17377-17535): 保持空中并反弹, 返回 true = 本次触地已处理。
-	 * 37 (+169/112/114/88/119) 首触 vz=-400, vx/=2; 第二次触地 (+436==2) 走落地分派 44/45。
+	 * C 弹跳统一先把 wz 重置回地面上方 1 单位 (wz=−v100−1) 再写反弹速度 — 否则从地面之下起跳
+	 * 遇抬升地形会整段留在地面之下。37 (+169/112/114/88/119) 首触 vz=-400, vx/=2。
 	 */
-	function tryLandBounce():Bool {
+	function tryLandBounce(groundZ:Int):Bool {
 		switch( actionId ) {
-			case Aids.LAUNCH_HEAVY: // 37 重受击三段
-				if( stateArg0 >= 2 ) return false;
+			case Aids.LAUNCH_HEAVY: // 37 重受击三段: 落地 ++436; ==1 首弹 vz=-400/vx/=2; ==2 → 44/45 (17377-17434)
 				stateArg0++;
+				if( stateArg0 >= 2 ) return false;
+				wz = -groundZ - 1;
 				velZ = -400;
 				velX = Std.int(velX / 2);
 				kd.res.SoundBank.playSe("Down01"); // 触地倒地音 (17384)
 				return true;
-			case Aids.SPIN_LAUNCH, Aids.SPIN_LAUNCH_BOSS: // 88/119 旋转打飞: 额外 vy/=2 + 朝向=速度符号
-				if( stateArg0 >= 2 ) return false;
-				kd.res.SoundBank.playSe(stateArg0 == 0 ? "Hit03" : "Down01"); // 首弹追加 Hit03 (17394/17404)
+			case Aids.SPIN_LAUNCH, Aids.SPIN_LAUNCH_BOSS: // 88/119 旋转打飞: 同 37 弹跳 + vy/=2 + 朝向=速度符号
 				stateArg0++;
+				if( stateArg0 >= 2 ) return false;
+				kd.res.SoundBank.playSe(stateArg0 == 1 ? "Hit03" : "Down01"); // 首弹追加 Hit03 (17394/17404)
+				wz = -groundZ - 1;
 				velZ = -400;
 				velX = Std.int(velX / 2);
 				velY = Std.int(velY / 2);
@@ -980,18 +1073,21 @@ class Fighter {
 				kd.res.SoundBank.playSe(stateArg0 >= 1 ? "Down01" : "Hit02"); // 110: 首弹 Hit02, 再触 Down01 (17700/17715)
 				if( stateArg0 >= 1 ) return false;
 				stateArg0 = 1;
+				wz = -groundZ - 1;
 				velX = (velX >= 0 ? 1 : -1) * 150;
 				velZ = -300;
 				return true;
 			case 136, 137:
 				if( stateArg0 != 0 ) return false;
 				stateArg0 = 1;
+				wz = -groundZ - 1;
 				velZ = -300;
 				kd.res.SoundBank.playSe("Down01"); // (17509/17534)
 				return true;
 			case 138:
 				if( stateArg0 != 0 ) return false;
 				stateArg0 = 1;
+				wz = -groundZ - 1;
 				velZ = -340;
 				velX = Std.int(velX / 2);
 				kd.res.SoundBank.playSe("Down01");
@@ -999,6 +1095,7 @@ class Fighter {
 			case 151, 152:
 				if( stateArg0 != 0 ) return false;
 				stateArg0 = 1;
+				wz = -groundZ - 1;
 				velZ = -250;
 				kd.res.SoundBank.playSe("Down03"); // 首次触地弹跳 (17587)
 				return true;
@@ -1022,11 +1119,13 @@ class Fighter {
 		switch( actionId ) {
 			case Aids.LAUNCH_HEAVY, Aids.LAUNCH_L, Aids.LAUNCH, Aids.SPIN_DOWN, Aids.S38,
 				Aids.BLOWBACK_START, Aids.FALL, Aids.BLOWBACK, Aids.ROLL1, Aids.ROLL2, Aids.ROLL3,
-				Aids.ROLL4, Aids.ROLL5, Aids.ROLL6, Aids.S39, Aids.S41, Aids.S33:
+				Aids.ROLL4, Aids.ROLL5, Aids.ROLL6, Aids.S41, Aids.S33:
 				kd.res.SoundBank.playSe("Down01"); // 触地即倒 (17455 区)
 				setState(supine ? Aids.HELD_SIDE : Aids.HELD_FRONT);
-			case Aids.LAUNCH_ARC: // 36 (+30/39): 落地 → 42 倒地翻滚 (17480-17489)
+			case Aids.LAUNCH_ARC, Aids.S39, Aids.S30: // 36/39/30: 落地 → 42 倒地翻滚 (17480-17489)
 				setState(Aids.ROLL_SLAM);
+			case Aids.S40: // 40 腹击吹飞: +436≥1 → 46 起身中 (17469-17479)
+				setState(stateArg0 >= 1 ? Aids.HELD_BEHIND : Aids.HELD_FRONT);
 			case 136:
 				kd.res.SoundBank.playSe("Down01");
 				setState(Aids.HELD_FRONT); // 136/137 第二触: 固定 44/45 (17511-17535)
@@ -1110,14 +1209,15 @@ class Fighter {
 			var breaking = guardHits > threshold;
 			// 防御成功音固定 Guard01 (sub_407756 12072); 破防一击不播, 走普通受击路径
 			if( !breaking ) kd.res.SoundBank.playSe("Guard01");
-			// 击退: 类型 1/3/5 重击 ×2/×3 (12052/12059); 地面 +340=100×方向, ax=-/5; 空中 vx/=2, +50×方向, vz=-60
+			// 击退 (12049-12060): 击翻强化 类型 1/3/5 空中 ×2 / 地面 ×3;
+			// 地面 +340=100×方向, +352=-+340/5; 空中 +372/=2、+340=50×方向、+348=-60
 			var gdir = wx >= from.wx ? 1 : -1;
-			var mult = switch( type ) { case 1: 2; case 3, 5: 3; default: 1; };
+			var heavy = type == 1 || type == 3 || type == 5;
 			if( airborne ) {
-				velX = Std.int(velX / 2) + 50 * gdir * mult;
+				velX = Std.int(velX / 2) + 50 * gdir * (heavy ? 2 : 1);
 				velZ = -60;
 			} else {
-				velX = 100 * gdir * mult;
+				velX = 100 * gdir * (heavy ? 3 : 1);
 				decX = -Std.int(velX / 5);
 			}
 			// 削血: 无特技 0xA/0x1A 时 damage/4 (最少 1)
@@ -1154,6 +1254,8 @@ class Fighter {
 			hp -= dmg;
 			lastDamage = dmg;
 			if( hp <= 0 ) { hp = 0; ko(); return; }
+			// v26 霸体受害: +474=7 (12619; 美铃自身非连打 → 11, 12614)
+			hitStop = bossType == 1 ? (type == -1 ? 7 : 11) : 7;
 			if( battle != null ) battle.onHurt(this);
 			return;
 		}
@@ -1162,76 +1264,224 @@ class Fighter {
 		lastDamage = dmg;
 		if( dmg > maxHitDamage ) maxHitDamage = dmg; // +246 (12276-12281)
 		guardHits = 0;
-		// 受方结算音 (sub_407756 12351-12357): 击飞类型 1 → Hit02, 其余 Hit01; 特殊技经伤害包指定 (se 覆盖)
+		// 连击计量 (12085-12095): +216 += 伤害≥3?伤害:3; 窗口 +220==0 时装 180 (字节 0xB4)
+		comboMeter += dmg >= 3 ? dmg : 3;
+		if( comboTimer == 0 ) comboTimer = 180;
+		// 受方结算音 (12340-12358): 击飞类型 1 → Hit02, 其余 Hit01; 特殊技经伤害包指定 (se 覆盖)
 		kd.res.SoundBank.playSe(se != null ? se : (type == 1 ? "Hit02" : "Hit01"));
 		if( hp <= 0 ) { hp = 0; ko(); return; }
+		// +474 命中停顿 (12589-12629): 美铃受害 连打→7/其余→11; 美铃攻方→7; 常规 = a3+28(攻方+256 默认 6); 连打(255)不停
+		hitStop = bossType == 1 ? (type == -1 ? 7 : 11) : (from.bossType == 1 ? 7 : (type == -1 ? 0 : 6));
 		var dir = wx >= from.wx ? 1 : -1;
-		// 击飞类型分派 (a3+4, 12145-12238): 1→37, 2→34, 3→36, 4→17, 5→35, 6→18, 7→19, 8→20,
-		// 9→21, 10→22, 11→39, 12→无硬直, 13→33, 14→23, 15→20, 16→21, 17→40; 0/-1 → 轻击硬直 12。
-		// 击退速度为复刻近似 (原版击翻强化: 类型 1/3/5 空中×2 地面×3, 12052/12059)。
-		switch( type ) {
-			case 1: launchTo(Aids.LAUNCH_HEAVY, 260, -650, 11, dir); // 首触反弹 vz=-400 由落地分派
-			case 2: launchTo(Aids.LAUNCH_L, 260, -600, 11, dir);
-			case 3: launchTo(Aids.LAUNCH_ARC, 340, -850, 11, dir);   // 落地 → 42 倒地翻滚 (投掷弧线同型)
-			case 4: launchTo(Aids.SPIN_DOWN, 260, -600, 11, dir);
-			case 5: launchTo(Aids.LAUNCH, 260, -650, 11, dir);
-			case 6: launchTo(Aids.FALL, 200, -500, 11, dir);
-			case 7: launchTo(Aids.BLOWBACK, 200, -500, 11, dir);
-			case 8: launchTo(Aids.ROLL1, 200, -500, 11, dir);
-			case 9: launchTo(Aids.ROLL2, 200, -500, 11, dir);
-			case 10: launchTo(Aids.ROLL3, 200, -500, 11, dir);
-			case 11: launchTo(Aids.S39, 200, -500, 11, dir);
-			case 12: {} // 无硬直: 仅扣血 (12241-12244)
-			case 13: launchTo(Aids.S33, 200, -500, 11, dir);
-			case 14: launchTo(Aids.ROLL4, 200, -500, 11, dir);
-			case 15: launchTo(Aids.ROLL1, 200, -500, 11, dir);
-			case 16: launchTo(Aids.ROLL2, 200, -500, 11, dir);
-			default: // 0/-1/其他 → 轻击硬直 12 (硬直 +474=7, 12610 区)
-				setState(Aids.HIT1);
-				velX = 80 * dir;
-				decX = -16 * dir;
-				hitStop = 7;
-				invuln = 12;
-		}
+		reactTo(reactionStateOf(type), type, dir);
 		if( battle != null ) battle.onHurt(this);
 	}
 
-	/** 击飞落地: 置状态 + 击退速度 + 硬直停顿 (+474) */
-	function launchTo(aid:Int, vx:Int, vz:Int, stun:Int, dir:Int) {
-		setState(aid);
-		stateArg0 = 0; // 反弹计数 (+436) 重置
-		velX = vx * dir;
-		decX = -Std.int(vx / 30) * dir;
-		velZ = vz;
-		gravity = 30;
-		airborne = true;
-		hitStop = stun;
-		invuln = 12;
+	/**
+	 * 受害者状态分派 (sub_407756 12145-12238): 击飞类型 a3+4 = 攻方 +248。
+	 * 1→37, 2→34, 3→36, 4→17, 5→35, 6→18, 7→19, 8→20, 9→21, 10→22, 11→39, 12→30,
+	 * 13→33, 14→23, 15→20, 16→21, 17→40。
+	 * 类型 0 / 255(=连打 -1) 按受害者连击计量 +216 分级 (12145 前轻击路径):
+	 *   >30 → 36; 空中 ≤20 → 16 / 21..30 → 34; 地面 >26 或受害 AID 135/89 → 34, ≤12 → 14, 其余 → 15。
+	 */
+	function reactionStateOf(type:Int):Int {
+		switch( type ) {
+			case 1: return Aids.LAUNCH_HEAVY;
+			case 2: return Aids.LAUNCH_L;
+			case 3: return Aids.LAUNCH_ARC;
+			case 4: return Aids.SPIN_DOWN;
+			case 5: return Aids.LAUNCH;
+			case 6: return Aids.FALL;
+			case 7: return Aids.BLOWBACK;
+			case 8: return Aids.ROLL1;
+			case 9: return Aids.ROLL2;
+			case 10: return Aids.ROLL3;
+			case 11: return Aids.S39;
+			case 12: return Aids.S30;
+			case 13: return Aids.S33;
+			case 14: return Aids.ROLL4;
+			case 15: return Aids.ROLL1;
+			case 16: return Aids.ROLL2;
+			case 17: return Aids.S40;
+			default:
+				if( comboMeter > 30 ) return Aids.LAUNCH_ARC;
+				if( airborne ) return comboMeter <= 20 ? Aids.BLOWBACK_START : Aids.LAUNCH_L;
+				if( comboMeter > 26 || actionId == Aids.SPIN_LAUNCH_BOSS || actionId == Aids.SPIN_LAUNCH ) return Aids.LAUNCH_L;
+				return comboMeter <= 12 ? Aids.KNOCKBACK_L : Aids.HIT_BEND;
+		}
 	}
 
-	/** 伤害地面结算 (电击带 SHOCK 态; 每帧最多一次, 自带冷却) */
+	/**
+	 * 受害状态应用 (12239-12321): 特殊态 55/61/78/79/136/137/138 免役 (只扣血不换态);
+	 * 受击态 32..42 不降级 (新态号 ≤ 当前态号则维持, 12255-12262; 超杀 +259 升级路径未接, 恒按 v20=0);
+	 * 通过 → +436 = 击退方向 (12294), 速度按 sub_4097FE 各受击态入口表 /
+	 * 17..25 系按命中描述符 (sub_424B7E 24239-24253) 写入, 下 tick 生效。
+	 */
+	function reactTo(aid:Int, type:Int, dir:Int) {
+		switch( actionId ) {
+			case 55, 61, 78, 79, 136, 137, 138:
+				return;
+			default:
+		}
+		if( actionId > 31 && actionId < 43 && actionId >= aid ) return;
+		if( aid == Aids.S30 ) { // 类型 12 表里反转: 受害朝向与击退方向同时取反 (12181-12183)
+			facing = -facing;
+			dir = -dir;
+		}
+		var dir01 = dir > 0 ? 1 : 0;
+		// +436: 37 用作落地反弹计数、40 由 tick8 置 1, 其余 = 击退方向
+		stateArg0 = (aid == Aids.LAUNCH_HEAVY || aid == Aids.S40) ? 0 : dir01;
+		velX = 0; decX = 0; velZ = 0; velY = 0; decY = 0;
+		switch( aid ) {
+			case Aids.KNOCKBACK_L: // 14: ±100 按 +436, +352=+372/-5 地面滑退, 其余清零 (14945-14967)
+				velX = dir01 == 1 ? 100 : -100;
+				decX = -Std.int(velX / 5);
+				gravity = 0;
+			case Aids.HIT_BEND: // 15: 全速度/加速度清零 (14969-14987)
+				gravity = 0;
+			case Aids.BLOWBACK_START: // 16: ±100, -180, g30 小弹起 (14989-15008)
+				velX = dir01 == 1 ? 100 : -100;
+				velZ = -180;
+				gravity = 30;
+				airborne = true;
+			case Aids.SPIN_DOWN, Aids.FALL, Aids.BLOWBACK, Aids.ROLL1, Aids.ROLL2, Aids.ROLL3, Aids.ROLL4:
+				// 17..25 系: 速度由命中描述符写 (sub_424B7E): vx=±300 vz=-550 az=30; 19 特例 ±100/-800
+				velX = (aid == Aids.BLOWBACK ? 100 : 300) * dir;
+				velZ = aid == Aids.BLOWBACK ? -800 : -550;
+				gravity = 30;
+				airborne = true;
+			case Aids.S30: // 30 表里吹飞: ±400, -150, g30; 落地 → 42 (15321-15347)
+				velX = 400 * dir;
+				velZ = -150;
+				gravity = 30;
+				airborne = true;
+			case Aids.S33: // 33: ±200, -250, g40 (15348-15374)
+				velX = 200 * dir;
+				velZ = -250;
+				gravity = 40;
+				airborne = true;
+			case Aids.LAUNCH_L: // 34: +436==1→+200 / ==0→-200, -500, g40 (15129-15159)
+				velX = dir01 == 1 ? 200 : -200;
+				velZ = -500;
+				gravity = 40;
+				airborne = true;
+			case Aids.LAUNCH: // 35: ±100, -700, g30 (15197-15224)
+				velX = dir01 == 1 ? 100 : -100;
+				velZ = -700;
+				gravity = 30;
+				airborne = true;
+			case Aids.LAUNCH_ARC: // 36: ±400, -300, g30; 落地 → 42 (15160-15186)
+				velX = 400 * dir;
+				velZ = -300;
+				gravity = 30;
+				airborne = true;
+			case Aids.LAUNCH_HEAVY: // 37: ±400, -620, g40; 落地首弹 vz=-400/vx/=2 (15085-15128)
+				velX = 400 * dir;
+				velZ = -620;
+				gravity = 40;
+				airborne = true;
+			case Aids.S39: // 39: ±600, -600, g0 (15244-15320); 出屏 +440 机制未接, 以 g30 近似落地弧线
+				velX = 600 * dir;
+				velZ = -600;
+				gravity = 30;
+				airborne = true;
+			case Aids.S40: // 40 腹击吹飞: 每 tick +348=800 强制下坠 (tickState); tick8 +436=1 (15375-15390)
+				gravity = 0;
+				airborne = true;
+			default:
+		}
+		setState(aid);
+	}
+
+	/** damageType(1..10) → 受击 AID (sub_42455B:24166-24200): 1→38 2→17 3→22 4→23 5→18 6→24 7→20 8→25 9→21 10→19 */
+	static final FLOOR_AID:Array<Int> = [Aids.S38, Aids.SPIN_DOWN, Aids.ROLL3, Aids.ROLL4, Aids.FALL,
+		Aids.ROLL5, Aids.ROLL1, Aids.ROLL6, Aids.ROLL2, Aids.BLOWBACK];
+
+	/**
+	 * 伤害地面结算 (sub_42455B:24014-24230)。六参数「方向*10+运算」模式写
+	 * {velX,velY,velZ,decX,decY,gravity}, maxVx/maxVy 幅值钳制;
+	 * 伤害 = base + 平均LVL*factor/div ( shipped 数据 factor 全 0 → 纯 base)。
+	 * 无 hitstop / 无无敌帧 (击飞弧线天然分隔重复触发)。
+	 */
 	public function applyDamageFloor(def:kd.parsers.Types.DamageFloorEntry):Bool {
 		if( dead || damageCooldown > 0 ) return false;
-		damageCooldown = 30;
+		damageCooldown = 2; // C 无冷却; 此处仅防同拍多路径 (站立/撞入/落地) 重复结算
+		// C 24217-24226: base + 平均LVL(+496)*factor/div; 复刻无练功等级字段且全 shipped 数据 factor=0 → 纯 base
 		var dmg = def.damageBase;
-		if( dmg <= 0 ) dmg = 1;
-		hp -= dmg;
-		lastDamage = dmg;
-		if( dmg > maxHitDamage ) maxHitDamage = dmg;
-		if( hp <= 0 ) {
-			hp = 0;
-			ko();
-			return true;
+		if( dmg > 0 ) {
+			hp -= dmg;
+			lastDamage = dmg;
+			if( dmg > maxHitDamage ) maxHitDamage = dmg;
+			if( hp <= 0 ) {
+				hp = 0;
+				ko();
+				return true;
+			}
 		}
-		if( def.damageType == 2 ) {
-			kd.res.SoundBank.playSe("Shock");
-			setState(Aids.SHOCK1);
-		} else {
-			kd.res.SoundBank.playSe("Hit01");
-			setState(Aids.HIT1);
+		var dirC = 1;
+		if( battle != null && battle.map != null ) {
+			// dir=2 情境符号: vx 推向屏幕中心 (L24101-24107), vy 推向纵深中央
+			dirC = Std.int(wx / 100) * 2 < battle.map.stageW ? 1 : -1;
 		}
-		battle.onHurt(this);
+		var aid = 0;
+		if( def.damageType > 0 ) {
+			aid = def.damageType <= 10 ? FLOOR_AID[def.damageType - 1] : Aids.S38;
+			reactTo(aid, 0, dirC); // 复用受击入口: 清速度 + C 入口表 + +392=1
+		}
+		// 六参数方向模式 (24068-24164): 字节 = 方向*10+运算; 运算 0=跳过 1=写 2=累加 3=按百分比缩放
+		var vals = [def.vx, def.vy, def.vh, def.gx, def.gy, def.gh];
+		for( i in 0...6 ) {
+			var m = def.modes != null && i < def.modes.length ? def.modes[i] : 0;
+			var op = m % 10;
+			var dir = Std.int(m / 10);
+			if( op == 0 || dir == 0 ) continue;
+			var sign = 1;
+			switch( dir ) {
+				case 2: // 情境: 参数 0/1 用屏幕/纵深中心向, 其余恒 +
+					if( i == 0 ) sign = dirC;
+					else if( i == 1 && battle != null && battle.map != null )
+						sign = Std.int(wy / 100) * 2 < battle.map.depthPx() ? 1 : -1;
+				case 3: sign = facing > 0 ? 1 : -1;      // 按朝向 +424
+				case 4: // 保持现值符号
+					var cur = i == 0 ? velX : i == 1 ? velY : i == 2 ? velZ : i == 3 ? decX : i == 4 ? decY : gravity;
+					sign = cur < 0 ? -1 : 1;
+				default:
+			}
+			var v = sign * vals[i];
+			switch( i ) {
+				case 0: velX = op == 1 ? v : op == 2 ? velX + v : Std.int(velX * v / 100);
+				case 1: velY = op == 1 ? v : op == 2 ? velY + v : Std.int(velY * v / 100);
+				case 2: velZ = op == 1 ? v : op == 2 ? velZ + v : Std.int(velZ * v / 100);
+				case 3: decX = op == 1 ? v : op == 2 ? decX + v : Std.int(decX * v / 100);
+				case 4: decY = op == 1 ? v : op == 2 ? decY + v : Std.int(decY * v / 100);
+				default: gravity = op == 1 ? v : op == 2 ? gravity + v : Std.int(gravity * v / 100);
+			}
+		}
+		if( def.maxVx != 0 && Math.abs(velX) > def.maxVx ) velX = velX > 0 ? def.maxVx : -def.maxVx;
+		if( def.maxVy != 0 && Math.abs(velY) > def.maxVy ) velY = velY > 0 ? def.maxVy : -def.maxVy;
+		if( def.damageType > 0 ) {
+			airborne = true; // +392=1 (reactTo 已置, 兜底; type 0 仅物理推力不打断)
+			kd.res.SoundBank.playSe(seNameFor(def.seNo));
+			battle.onHurt(this);
+		}
 		return true;
+	}
+
+	/** 系统 SE 表下标 → wav 名 (seType 0, dword_4B99FC[seNo]; 表序 sub_43FC18:61495-61554)
+	 *  14=Explosion01 (重机关线 L2/L3), 19=Down02 (电网/轻机关线 L1/L4/L5/L6) */
+	function seNameFor(seNo:Int):String {
+		return switch( seNo ) {
+			case 14: "Explosion01";
+			case 19: "Down02";
+			default: "Hit01";
+		};
+	}
+
+	/** 撞入阻挡格 (17228-17239): 该格伤害线触发掩码 bit1 → 结算 (电网围栏) */
+	function bumpFloor(st:kd.stage.StageMap, xPx:Int) {
+		if( st == null || damageCooldown > 0 ) return;
+		var def = st.damageFloorAt(xPx, Std.int(wy / 100));
+		if( def != null && (def.flags & 2) != 0 ) applyDamageFloor(def);
 	}
 
 	public function ko() {
@@ -1310,33 +1560,31 @@ class Fighter {
 		return -wz / 100.0;
 	}
 
-	/** 攻击判定框 (当前帧攻击矩形, 局部相对于角色世界原点 (x, z); 非零才有效 — sub_443B2A) */
+	/**
+	 * 攻击判定框 (sub_443B2A + sub_425B90): 帧记录 +16 攻击矩形槽。
+	 * 文件矩形 = 朝向 0 槽 (素材原生朝左, x 正 = 屏幕右, 前向为负; 加载器原样读入 9751-9779);
+	 * 朝向 1 槽 = (-right, top, -left, bottom) 取负交换镜像 (加载器 60194-60231), top/bottom 不变。
+	 * facing>0 = 朝右 (镜像) → 用镜像槽; 矩形 i32 像素原值, 世界坐标 = 矩形 + (x, wz/100) (38333-38349)。
+	 */
 	public function attackBox():Null<{ l:Float, t:Float, r:Float, b:Float }> {
 		var f = currentFrame();
 		if( f == null ) return null;
 		var hb = f.hitBox;
 		if( hb.right - hb.left <= 0 ) return null;
-		return {
-			l: x + (facing > 0 ? hb.left : -hb.right),
-			t: -zPx() + hb.top,
-			r: x + (facing > 0 ? hb.right : -hb.left),
-			b: -zPx() + hb.bottom
-		};
+		var l = facing > 0 ? -hb.right : hb.left;
+		var r = facing > 0 ? -hb.left : hb.right;
+		return { l: x + l, t: -zPx() + hb.top, r: x + r, b: -zPx() + hb.bottom };
 	}
 
-	/** 受击判定框 (damageBox, 局部相对于角色世界原点 (x, z)) */
-	public function hurtBox():{ l:Float, t:Float, r:Float, b:Float } {
+	/** 受击判定框 (帧记录 +80 受击矩形槽, 同 attackBox 镜像规则); 全零矩形 = 无受击框 → null (C 38304 直接不命中) */
+	public function hurtBox():Null<{ l:Float, t:Float, r:Float, b:Float }> {
 		var f = currentFrame();
-		if( f == null ) return { l: x - 8, t: -zPx() - 48, r: x + 8, b: -zPx() };
+		if( f == null ) return null;
 		var db = f.damageBox;
-		var w = db.right - db.left;
-		if( w <= 0 ) return { l: x - 8, t: -zPx() - 32, r: x + 8, b: -zPx() };
-		return {
-			l: x + (facing > 0 ? db.left : -db.right),
-			t: -zPx() + db.top,
-			r: x + (facing > 0 ? db.right : -db.left),
-			b: -zPx() + db.bottom
-		};
+		if( db.right - db.left <= 0 ) return null;
+		var l = facing > 0 ? -db.right : db.left;
+		var r = facing > 0 ? -db.left : db.right;
+		return { l: x + l, t: -zPx() + db.top, r: x + r, b: -zPx() + db.bottom };
 	}
 
 	public function currentFrame():Null<kd.parsers.Types.CharGraphicFrame> {

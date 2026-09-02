@@ -35,6 +35,9 @@ class BattleScene {
 	var cameraInit = false;
 	public var onDone:(Int)->Void = null;
 	public var pauseLogic:Bool = false;
+	/** ?debugbox=1: 判定框调试覆盖 (攻击框红 / 受击框绿; 与 detectAttacks 同源) */
+	public var debugBox:Bool = false;
+	var debugGfx:h2d.Graphics = null;
 
 	/** 故事编成的出生队列 (地图载入后按 sub_452E9A 落位) */
 	var pendingSpawn:Array<{ f:Fighter, slot:Int }> = [];
@@ -62,10 +65,17 @@ class BattleScene {
 		this.cpu2 = cpu2;
 		root = new h2d.Object();
 		battle = new Battle();
+		#if js
+		debugBox = js.Browser.location.search.indexOf("debugbox") >= 0;
+		#end
 	}
 
 	public function start(app:hxd.App) {
 		app.s2d.addChild(root);
+		#if js
+		if( js.Browser.location.search.indexOf("probe") >= 0 )
+			js.Syntax.code("window.__kdBattle = {0}", { scene: this, battle: battle }); // 调试: 控制台读战斗状态
+		#end
 
 		// 输入
 		input1 = new kd.core.PlayerInput(0);
@@ -562,6 +572,28 @@ class BattleScene {
 		if( stage != null && stage.charRoot != null ) {
 			for( f in sorted )
 				if( f.sprite != null && f.sprite.parent == stage.charRoot ) stage.charRoot.addChild(f.sprite);
+			// 判定框调试覆盖: 攻击框红 / 受击框绿 (脚点原点, y 向下为正 — 与 attackBox/hurtBox 同源)
+			if( debugBox ) {
+				if( debugGfx == null ) debugGfx = new h2d.Graphics(stage.charRoot);
+				stage.charRoot.addChild(debugGfx);
+				debugGfx.clear();
+				for( f in battle.fighters ) {
+					if( f.dead ) continue;
+					var fy = footY(f);
+					// attackBox/hurtBox 的 t/b 已含 -zPx (判定空间=各自地面线), 覆盖层再减回 wz 只留帧局部偏移
+					var zOff = f.wz / 100.0;
+					var ab = f.attackBox();
+					if( ab != null ) {
+						debugGfx.lineStyle(1, 0xFF3030, 0.9);
+						debugGfx.drawRect(ab.l, fy + ab.t - zOff, ab.r - ab.l, ab.b - ab.t);
+					}
+					var hb = f.hurtBox();
+					if( hb != null ) {
+						debugGfx.lineStyle(1, 0x30FF30, 0.9);
+						debugGfx.drawRect(hb.l, fy + hb.t - zOff, hb.r - hb.l, hb.b - hb.t);
+					}
+				}
+			}
 		}
 		hud.refresh(battle.fighters, null);
 

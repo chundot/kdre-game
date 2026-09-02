@@ -405,7 +405,7 @@ class Game {
 
 	public function gotoStageSelect() {
 		transitionTo(() -> {
-			kd.res.SoundBank.playBgm("Menu");
+			kd.res.SoundBank.playBgm("CharSel"); // 原版状态 9 init 播 CharSel.wav 循环 (L43281)
 			var s = new StageSelectState(this);
 			switchTo(s, () -> s.tick());
 		});

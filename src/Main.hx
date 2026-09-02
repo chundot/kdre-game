@@ -57,6 +57,9 @@ class Main extends hxd.App {
 				game.p1Pal = 0;
 				game.p2Pal = 1;
 				game.p2Cpu = true;
+				// &stage=N: 指定场地 (调试地图读取/伤害地面)
+				var ms = ~/[?&]stage=([0-9]+)/;
+				if( ms.match(q) ) game.stageId = Std.parseInt(ms.matched(1));
 				game.gotoBattle();
 				return;
 			}

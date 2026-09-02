@@ -143,12 +143,12 @@ class Battle {
 			f.syncHeld();
 		}
 
-		// 4. 伤害地面结算
+		// 4. 伤害地面结算 (sub_42455B 站立/倒卧路径: 触发掩码 bit0, 每 tick; 击飞弧线自然分隔)
 		if( map != null && map.data != null ) {
 			for( f in fighters ) {
 				if( f.dead || f.airborne || f.damageCooldown > 0 ) continue;
 				var def = map.damageFloorAt(Std.int(f.wx / 100), Std.int(f.wy / 100));
-				if( def != null ) f.applyDamageFloor(def);
+				if( def != null && (def.flags & 1) != 0 ) f.applyDamageFloor(def);
 			}
 		}
 
@@ -179,7 +179,8 @@ class Battle {
 	/**
 	 * 攻击判定 (sub_448929 40489-40669 + sub_443B2A):
 	 * 激活 = 攻击方当前帧攻击矩形非零 (无 tick 窗口表, 窗口由帧数据表达);
-	 * 守方 = 队伍过滤 + 无敌 + 纵深容差 (|Δwy| ≤ 1200, 原版 +250 命中参数) + 矩形相交 + 命中冷却。
+	 * 守方 = 队伍过滤 + 无敌 + 纵深容差 (攻方 +250, 出招默认 5px 逐招覆盖, sub_4264B0)
+	 * + 矩形相交 + 命中冷却; 守方受击框全零 = 不命中 (C 38304)。
 	 */
 	function detectAttacks() {
 		for( atk in fighters ) {
@@ -190,10 +191,11 @@ class Battle {
 				if( tgt == atk || tgt.dead ) continue;
 				if( tgt.team == atk.team && !friendlyFire ) continue; // 同队不伤 (みかたどうし OFF)
 				if( tgt.invuln > 0 ) continue;
-				// 2.5D 纵深容差判定: 深度差必须在 12px (1200 单位) 之内 (sub_448929 lines 408..415)
+				// 2.5D 纵深容差: |Δwy|/100 ≤ 攻方 +250 (38308-38319; 出招公共段默认 5, 部分招 6..12)
 				var dwy = Math.abs(atk.wy - tgt.wy);
-				if( dwy > 1200 ) continue;
+				if( dwy > atk.attackDepth * 100 ) continue;
 				var hb = tgt.hurtBox();
+				if( hb == null ) continue;
 				if( intersect(ab, hb) ) {
 					if( !claimHit(atk, tgt) ) continue;
 					applyHit(atk, tgt);
@@ -204,9 +206,12 @@ class Battle {
 
 	function applyHit(atk:Fighter, tgt:Fighter) {
 		// 命中音由受方 hurt/hurtFull 结算播 (C 仅 sub_407756 一处; 12351-12357)
+		var type = hitType(atk);
+		var armored = tgt.armorHits > 0 || tgt.armorDamage > 0;
 		var dmg = computeDamage(atk, tgt, attackPower(atk));
-		tgt.hurt(dmg, atk, hitType(atk));
-		atk.hitStop = Config.hitStop ? 4 : 0;
+		tgt.hurt(dmg, atk, type);
+		// 攻方命中停顿 (sub_407756 攻方调用): 受害霸体 → 7; 连打(255)不停; 其余 = a3+28 (攻方 +256 默认 6)
+		atk.hitStop = Config.hitStop ? (type == -1 ? 0 : (armored ? 7 : 6)) : 0;
 		if( onHurt != null ) onHurt(tgt);
 	}
 

@@ -86,7 +86,10 @@ typedef DamageFloorEntry = {
 	id:Int,
 	damageType:Int, seType:Int, seNo:Int,
 	damageBase:Int, damageLvFactor:Int, damageLvDivisor:Int,
+	/** 触发掩码 (运行时 +52, 文件 byte10): bit0=站立/倒卧每tick, bit1=撞入阻挡格, bit2/3=火花特效 */
 	flags:Int,
+	/** 六参数「方向*10+运算」模式字节 (文件 byte19..24 → +372,+376,+348,+352,+356,+360) */
+	modes:Array<Int>,
 	maxVx:Int, maxVy:Int,
 	vx:Int, vy:Int, vh:Int,
 	gx:Int, gy:Int, gh:Int
@@ -107,6 +110,8 @@ typedef StageMapCell = {
 
 typedef StageMapData = {
 	version:Int,
+	/** v2 文件头 byte13: 地面基线修正 (Stage+36 = 176 - 8*H + 4*byte13, sub_486189:66048) */
+	headerByte13:Int,
 	widthInTiles:Int,
 	heightInTiles:Int,
 	cells:Array<StageMapCell>,

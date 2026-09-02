@@ -30,11 +30,12 @@ class StageMap {
 	/**
 	 * 舞台局部坐标锚点: footY = anchorY + wyPx + wzUnits/100 (原版投影
 	 * ScreenY = baseY + Y/100 + Z/100 的 stage-local 形式)。
-	 * 取 176 - rows*8 时与旧实现的 GroundY = 176 - rows*8 + ty*8 - 4h 完全一致,
-	 * 保证角色脚底与背景美术的对位不变。
+	 * 原版基线 (Stage+36, sub_486189:66048) = 176 - 8*rows + 4*headerByte13,
+	 * headerByte13 只有 Stage09 = 8 (整体下移 32px)。
 	 */
 	public function anchorY():Int {
-		return 176 - (data != null ? data.heightInTiles : 6) * TILE;
+		var rows = data != null ? data.heightInTiles : 6;
+		return 176 - rows * TILE + 4 * (data != null ? data.headerByte13 : 0);
 	}
 
 	/** 场景纵深总像素 (= 行数 * 8) */
@@ -56,18 +57,17 @@ class StageMap {
 		return Std.int(Math.floor(a / b));
 	}
 
-	/** 坑格: 即死穴 / 落穴 / 边界落穴 (可坠落; 注意 terrainType 7 且 vx!=0 为传送带而非坑) */
+	/**
+	 * 坑格: 仅 terrain 7 (即死穴) 且 height==255 (sub_486633:66174 → -1020)。
+	 * height 是无符号 u8; terrain 10 (落穴) 是传送机关格而非坑, 引擎按常地形读高度。
+	 */
 	public static function isPitCell(c:StageMapCell):Bool {
-		if( c == null ) return false;
-		if( c.height < 0 ) return true;
-		if( c.terrainType == 10 || c.terrainType == 255 ) return true;
-		if( c.terrainType == 7 && c.vx == 0 ) return true;
-		return false;
+		return c != null && c.terrainType == 7 && c.height == 255;
 	}
 
-	/** 立面墙: 不可通行的墙体类型 */
+	/** 立面墙: height==255 → 4*255=1020 ≥ WALL 哨兵 (sub_486633 自然返回, 无 terrain 特判) */
 	public static function isWallCell(c:StageMapCell):Bool {
-		return c != null && !isPitCell(c) && c.terrainType == 16;
+		return c != null && !isPitCell(c) && c.height * 4 >= WALL;
 	}
 
 	// =====================================================================
@@ -97,8 +97,7 @@ class StageMap {
 	inline function cellGroundPx(c:StageMapCell, xPx:Int):Int {
 		if( isPitCell(c) ) return PIT;
 		if( isWallCell(c) ) return WALL;
-		var h = c.height < 0 ? 0 : c.height;
-		var g = h * 4;
+		var g = c.height * 4;
 		var slope = c.slope;
 		if( slope > 0 && slope <= 6 ) {
 			var mx = xPx - floorDiv(xPx, TILE) * TILE; // x%8 (负数安全)
@@ -136,20 +135,30 @@ class StageMap {
 		return c != null && shadowVisibleForFlags(c.flags, airborne, battleTick, playerIdx);
 	}
 
-	/** 传送带推力 (单位/tick, 原版物件速度量纲); 平地返回 0 */
+	/**
+	 * 传送带推力 (单位/tick)。冰坡 (terrain 13 + slope) 直接覆写为下坡推力
+	 * (sub_4126CE 16777-16793: 坡 1/2→30, 3/4→60, 5/6→120; 奇数坡朝 +x 升 → 下坡取负)。
+	 */
 	public function pushVx(xPx:Int, yPx:Int):Int {
 		var c = cellOf(xPx, yPx);
-		if( c == null || isPitCell(c) ) return 0;
+		if( c == null || isPitCell(c) || isWallCell(c) ) return 0;
+		if( c.terrainType == 13 && c.slope > 0 && c.slope <= 6 ) {
+			var v = c.slope <= 2 ? 30 : (c.slope <= 4 ? 60 : 120);
+			return (c.slope & 1) == 1 ? -v : v;
+		}
 		return c.vx;
 	}
 
-	/** 地面阻力百分比 (位移每 tick 乘以它/100): 100=正常吸附即停; 冰面保留动量滑行 */
-	public function frictionAt(xPx:Int, yPx:Int):Int {
+	/** 格摩擦 frictionA (落地动量保留率% / 起动加速系数, sub_4126CE 17862-17884): 50=普通 90=冰 */
+	public function fricAAt(xPx:Int, yPx:Int):Int {
 		var c = cellOf(xPx, yPx);
-		if( c == null ) return 100;
-		if( c.frictionA == 90 && c.frictionB == 10 ) return 96; // v2 冰面 (A90/B10)
-		if( c.terrainType == 13 ) return 96;                    // v0 冰面
-		return 100;
+		return c != null ? c.frictionA : 50;
+	}
+
+	/** 格摩擦 frictionB (速度→位移注入率%, sub_4126CE 16850-16874): 100=即时 10=冰面渐进 */
+	public function fricBAt(xPx:Int, yPx:Int):Int {
+		var c = cellOf(xPx, yPx);
+		return c != null ? c.frictionB : 100;
 	}
 
 	/** 伤害地面定义查询 */

@@ -37,6 +37,7 @@ class Aids {
 	public static inline var S39 = 39;
 	public static inline var S40 = 40;
 	public static inline var S41 = 41;
+	public static inline var S30 = 30;          // 表里反转吹飞 (击飞类型 12: 受害 +424 取反+方向取反; 入口 ±400/-150 g30; 落地→42)
 	public static inline var ROLL_SLAM = 42;
 	public static inline var HELD_FRONT = 44;   // 俯卧被压 (倒地)
 	public static inline var HELD_SIDE = 45;    // 仰卧被压 (倒地)
