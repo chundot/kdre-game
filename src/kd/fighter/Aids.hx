@@ -46,8 +46,11 @@ class Aids {
 	public static inline var S33 = 33;          // 受击硬直 (F16/F26 方向帧组)
 	public static inline var GETUP = 48;        // 起身 (F24; 方向输入 → 49)
 	public static inline var GETUP_MOVE = 49;   // 起身移动 (+340=350×+436, +344=180×+440)
-	public static inline var GRAB1 = 50;        // 落地缓冲A (C 50/51, tick≥5 输入使能)
-	public static inline var GRAB2 = 51;        // 落地缓冲B
+	public static inline var GRAB1 = 50;        // 下落/落地缓冲A (走跑失地 SA=50; tick≥5 输入使能)
+	public static inline var GRAB2 = 51;        // 下落/落地缓冲B
+	public static inline var DEAD_PRONE = 78;   // 死亡俯卧受身 (hp尽 44/46→78; F18/17 交替, +176=tick/5%2 闪烁; tick≥80→80)
+	public static inline var DEAD_SUPINE = 79;  // 死亡仰卧受身 (hp尽 45/47→79; F27/28 交替)
+	public static inline var DEAD_GONE = 80;    // 消滅 (tick==1: F27+随机掉落+队伍存活-1; 无出口; 渲染层 +428==80 跳过)
 	public static inline var HELD_GROUND = 60;  // 被抓·背后 (58/182 配对; +324=攻方流派; TY3 tick16→61 反弹)
 	public static inline var GRAB_MOUNT = 57;   // 骑乘压制/面对面抓 (A+C 正面; TY 计时退出 81/60/8/40)
 	public static inline var HELD_AIR = 59;     // 被抓·正面 (57 配对; +324=攻方流派; 简化 tick28 结局→44)

@@ -95,6 +95,20 @@ class FighterSprite extends h2d.Object {
 		if( boxGfx != null ) { boxGfx.remove(); boxGfx = null; }
 	}
 
+	/** 本体闪烁态 (+176 渲染语义, sub_40230C 10151: 本体隔帧跳绘, 影子在其之前常显) */
+	public var blinkHide:Bool = false;
+
+	/** 78/79 死亡受身闪烁 (15860: +176=tick/5%2) — hide=true 隐藏本体切片; false 重建可见性 */
+	public function applyBlink(hide:Bool) {
+		blinkHide = hide;
+		if( hide ) {
+			for( b in partPool ) b.visible = false;
+			for( b in headPool ) b.visible = false;
+		} else if( curFrame != null ) {
+			setFrame(curFrame, flipped); // setFrame 全量重建切片可见性
+		}
+	}
+
 	public function setFrame(f:CharGraphicFrame, flipH:Bool = false) {
 		if( f == null ) { clear(); return; }
 		flipped = flipH;

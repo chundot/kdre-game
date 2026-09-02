@@ -40,6 +40,7 @@ class Assets {
 
 	// ---- 武器 ----
 	public static var weaponBmp:Null<BMPImage> = null;
+	public static var itemBmp:Null<BMPImage> = null;        // Item.bmp (128×72, 16×16×32 格; KO 掉落道具贴图)
 	public static var weaponCg:Array<CharGraphicFrame> = [];
 	public static var weaponTp:Array<TilePattern> = [];
 
@@ -135,6 +136,7 @@ class Assets {
 		Kd.load("Graphic/CharSelBody.bmp", b -> Bmp.parse(b), bmp -> { charSelBody = bmp; log('CharSelBody.bmp ${bmp.width}x${bmp.height}'); });
 
 		Kd.load("Graphic/Weapon.bmp", b -> Bmp.parse(b), bmp -> { weaponBmp = bmp; log('Weapon.bmp'); });
+		Kd.load("Graphic/Item.bmp", b -> Bmp.parse(b), bmp -> { itemBmp = bmp; log('Item.bmp'); });
 		Kd.load("Data/WeaponCG.dat", b -> CharGraphic.parse(b), cg -> { weaponCg = cg; log('WeaponCG.dat ${cg.length} 帧'); });
 		Kd.load("Data/WeaponTP.dat", b -> TilePat.parse(b), tp -> { weaponTp = tp; log('WeaponTP.dat ${tp.length} 模式'); });
 

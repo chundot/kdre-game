@@ -242,6 +242,17 @@ class Fighter {
 		// 挑衅台词 (写点 L10563-10571): SELECT 按下 → 随机一句 (remake 近似; 台词显示 60 帧)
 		if( input.pressedSelect && brain == null ) taunt(Std.random(3) + 1);
 
+		// 道具拾取 (10814-10821 门 + sub_456B0D 近距): 无需按键, 踩上即捡; 美铃(BO1)/持械/抱人不捡
+		if( battle != null && battle.items.length > 0 && bossType != 1 && !holdWeapon && holding == null ) {
+			var canPick = actionId == Aids.TAKEOFF || actionId == Aids.DASH || actionId == Aids.RUN
+				|| (!airborne && (actionId == Aids.IDLE || actionId == Aids.IDLE_WINK
+					|| actionId == Aids.IDLE_LOOK || actionId == Aids.WALK));
+			if( canPick ) {
+				var it = battle.findItemNear(this);
+				if( it != null ) battle.consumeItem(this, it);
+			}
+		}
+
 		switch( actionId ) {
 			case Aids.IDLE, Aids.IDLE_WINK, Aids.IDLE_LOOK:
 				if( !airborne ) {
@@ -327,14 +338,7 @@ class Fighter {
 	 * 逐帧翻转 (turns); tickState 计时退出; 链式提交 (sub_408F50 while 语义)。
 	 */
 	public function commitState() {
-		if( dead ) {
-			// 死亡: 只允许落地/卧倒 pending 提交 (保持姿态), 不推进动画
-			if( subActionId != actionId ) {
-				actionId = subActionId;
-				animTick = 1;
-			}
-			return;
-		}
+		// 死亡跳过输入阶段 (tick() 提前返回) 但状态机照常推进: 78/79 闪烁 80 tick → 80 消滅 (15853-15872)
 		if( hitStop > 0 ) {
 			hitStop--;
 			return;   // +474: 冻结提交 (animTick/状态) — 物理同 tick 冻结 (physics 检查)
@@ -354,6 +358,9 @@ class Fighter {
 			animTick = 1;
 			onEnterState();
 			applyTurns();
+			// 链入态的 tick1 逻辑同 tick 补跑 (C 下一 tick 以 +444=1 处理新态; 链式压缩后若不补跑,
+			// 44→48 的起身方向判定等只在 tk1 执行的逻辑将永远丢失)
+			tickState();
 		}
 		// sub_4097FE 帧索引器属于提交管线: 每逻辑 tick 计算 +204/+212 (攻击判定读帧矩形;
 		// headless 无渲染也必须有帧 — 渲染侧 BattleScene 的重复调用幂等)
@@ -368,6 +375,14 @@ class Fighter {
 
 	/** 状态计时器/退出 (sub_4097FE 各 case 的 tick 逻辑) */
 	function tickState() {
+		// 死亡前置 (13069-13076): 44..47 且 hp==0 → 78/79 (写 +432 下 tick 提交, 跳过本态处理)
+		if( dead ) {
+			switch( actionId ) {
+				case Aids.HELD_FRONT, Aids.HELD_BEHIND: setState(Aids.DEAD_PRONE); return;
+				case Aids.HELD_SIDE, Aids.HELD_SIDE2: setState(Aids.DEAD_SUPINE); return;
+				default:
+			}
+		}
 		switch( actionId ) {
 			case Aids.IDLE, Aids.IDLE_WINK, Aids.IDLE_LOOK:
 				if( animTick > 240 ) animTick = 0;
@@ -423,6 +438,11 @@ class Fighter {
 					airborne = false;
 				}
 				if( animTick >= (actionId == Aids.CONVULSE ? 240 : 120) ) setState(Aids.ROLL_SLAM);
+			case Aids.DEAD_PRONE, Aids.DEAD_SUPINE: // 78/79 死亡受身 (15853-15872): tick==3 GoodBy 音+177(不可选中); ≥80 → 80 消滅
+				if( animTick == 3 ) kd.res.SoundBank.playSe("GoodBy");
+				if( animTick >= 80 ) setState(Aids.DEAD_GONE);
+			case Aids.DEAD_GONE: // 80 消滅 (16246-16301): 无出口永留; 掉落在 onEnterState
+				{}
 			case Aids.HELD_FRONT, Aids.HELD_SIDE: // 44/45 俯/仰卧: +470 每 tick -1, 归零 → 48 (15438-15461)
 				if( getupTimer > 0 ) getupTimer--;
 				if( getupTimer <= 0 ) setState(Aids.GETUP);
@@ -571,6 +591,8 @@ class Fighter {
 				stateArg0 = velX >= 0 ? 1 : 0;
 			case Aids.HELD_FRONT, Aids.HELD_SIDE, Aids.HELD_BEHIND, Aids.HELD_SIDE2:
 				loadGetupTimer(); // +470 装填 (12766-12782)
+			case Aids.DEAD_GONE:
+				if( battle != null ) battle.onFighterGone(this); // 80 tick==1: 掉落+队伍计数 (16257-16298)
 			default:
 		}
 		applyStrikeEntry(actionId);
@@ -815,7 +837,7 @@ class Fighter {
 	// =====================================================================
 
 	static inline var STEP_TOL = 400;       // 步行自动上坎容差 (单位, =4px=1级)
-	static inline var DROP_TOL = 300;       // 超过 3px 的向下落差转入下坠，不直接吸地
+	static inline var DROP_TOL = 800;       // C 17850-17852: 脚底离地 <800 (8px) 吸附, ≥800 转下落
 	static inline var SLOPE_TOL = 1200;     // 坡道邻接吸附容差 (=12px)
 	static inline var DEPTH_STEP_TOL = 800; // 纵深换行允许台阶 (8px)
 	static inline var PIT_KO_DEPTH = 3200;  // 坠坑深度阈值 (=32px)
@@ -956,10 +978,8 @@ class Fighter {
 						}
 					}
 					if( diff < -DROP_TOL ) {
-						// 跨到明显更低的地面：保留当前高度，交给 Z 积分产生下落过程。
-						airborne = true;
-						velZ = 0;
-						gravity = 30;
+						// 跨到明显更低的地面: 转下落 (LABEL_565 → SA=50, 保留态除外)
+						startFreeFall();
 					} else {
 						// 上坎/坡道/小落差: 直接把 Z 吸附到新地面 (sub_4126CE ★坡道自动抬升)
 						wz = -gNew * 100;
@@ -1003,14 +1023,8 @@ class Fighter {
 			if( gNew == kd.stage.StageMap.WALL ) {
 				blocked = true;
 			} else if( gNew == kd.stage.StageMap.PIT ) {
-				// 走入坑上空: 允许 (随后站立吸附失败转入下坠)
-				if( !airborne ) {
-					airborne = true;
-					velZ = 0;
-					gravity = 30;
-					actionId = Aids.RUN; // freefall 分支: 保持空中态直到下次着地
-					animTick = 0;
-				}
+				// 走入坑上空: 允许通过, 离地即转下落 (LABEL_565)
+				if( !airborne ) startFreeFall();
 			} else if( !airborne ) {
 				var curG = st.groundPx(Std.int(wx / 100), Std.int(wy / 100));
 				var diff = gNew - curG;
@@ -1025,6 +1039,28 @@ class Fighter {
 			wy = ny;
 			remain -= step;
 		}
+	}
+
+	/**
+	 * 离地转入下落 (sub_4126CE LABEL_565 17850-17978): 走/跑/待机等失地时,
+	 * 保留态名单 (44-47/78/79 及被持/被抓 54/55/59/60) 只置空中不换态;
+	 * 其余直写 SA=50、tick 清零、ax/ay 清零 (提交时 case 50 置 +392=1 开始受重力)。
+	 */
+	function startFreeFall() {
+		if( airborne ) return;
+		airborne = true;
+		velZ = 0;
+		gravity = 30;
+		switch( actionId ) {
+			case Aids.HELD_FRONT, Aids.HELD_SIDE, Aids.HELD_BEHIND, Aids.HELD_SIDE2,
+				Aids.DEAD_PRONE, Aids.DEAD_SUPINE,
+				Aids.HELD_FRONT2, Aids.HELD_BACK2, Aids.HELD_AIR, Aids.HELD_GROUND:
+				return; // 17911-17924 保留态: 只置 +392=1 (被持者位置由持人方 syncHeld 驱动)
+			default:
+		}
+		bufX = 0;
+		bufY = 0; // +352/+356=0 (17903 区)
+		setState(Aids.GRAB1);
 	}
 
 	/** Z 积分 + 落地检测 + 站立硬吸附 (16731-16737 / 17346 / LABEL_565) */
@@ -1059,15 +1095,12 @@ class Fighter {
 			// 台阶落差 >3px (超过坡道每像素 ±2px 的连续变化) → 转入下坠, 不瞬移到低处地面。
 			var g = st.groundPx(xPx, yPx);
 			if( g == kd.stage.StageMap.PIT ) {
-				// 站立点消失 (坑): 转入下坠
-				airborne = true;
-				velZ = 0;
-				gravity = 30;
+				// 站立点消失 (坑): 转入下坠 (LABEL_565)
+				startFreeFall();
 			} else if( g != kd.stage.StageMap.WALL ) {
-				if( groundRefPx - g > 3 ) {
-					airborne = true;
-					velZ = 0;
-					gravity = 30;
+				if( groundRefPx - g >= DROP_TOL ) {
+					// 脚底离地 ≥8px: 转下落 (C <800 吸附, 17850-17852)
+					startFreeFall();
 				} else {
 					wz = -g * 100;
 					groundRefPx = g;
@@ -1190,10 +1223,7 @@ class Fighter {
 	 * 击飞类 → 44/45: (+424==0 && vx≥0) || (+424!=0 && vx≤0) → 45 仰卧, 否则 44 俯卧 (17418-17433)。
 	 */
 	function landDispatch() {
-		if( dead ) {
-			setState(Aids.HELD_FRONT); // 死亡落地 → 俯卧
-			return;
-		}
+		// 死亡不特判: 落地走正常 44/45 方向规则, 死亡前置 (tickState) 转 78/79
 		if( battle != null ) battle.onLand(this);
 		var faceRight = facing > 0; // +424: 0=左 1=右
 		var supine = (!faceRight && velX >= 0) || (faceRight && velX <= 0);
@@ -1225,9 +1255,16 @@ class Fighter {
 			case Aids.HELD_GROUND:
 				setState(Aids.HELD_FRONT);
 			default:
-				// 默认 (含 7/8/10 跳跃落地): SA=50 落地缓冲 (17903-17978 else 分支;
-				// 原版先经 sub_426170 受身输入判定, 复刻统一走缓冲)
-				setState(Aids.GRAB1);
+				// 默认 (含 7/8/10 跳跃落地): 原版 17811-17828 sub_426170 输入 OR 为真 → 仅贴地保持,
+				// 否则 SA=13; 复刻无输入时统一走 50 缓冲 (与既有落地表现一致), 50 落地按住方向则贴地续走
+				if( actionId == Aids.GRAB1 && input != null
+					&& (input.left || input.right || input.up || input.down) ) {
+					airborne = false;
+					velZ = 0;
+					gravity = 0;
+				} else {
+					setState(Aids.GRAB1);
+				}
 		}
 	}
 
@@ -1369,11 +1406,13 @@ class Fighter {
 		if( comboTimer == 0 ) comboTimer = 180;
 		// 受方结算音 (12340-12358): 击飞类型 1 → Hit02, 其余 Hit01; 特殊技经伤害包指定 (se 覆盖)
 		kd.res.SoundBank.playSe(se != null ? se : (type == 1 ? "Hit02" : "Hit01"));
-		if( hp <= 0 ) { hp = 0; ko(); return; }
+		var lethal = hp <= 0;
+		if( lethal ) hp = 0; // sub_41261C (16536-16554): 只钳 0 不写状态
 		// +474 命中停顿 (12589-12629): 美铃受害 连打→7/其余→11; 美铃攻方→7; 常规 = a3+28(攻方+256 默认 6); 连打(255)不停
 		hitStop = bossType == 1 ? (type == -1 ? 7 : 11) : (from.bossType == 1 ? 7 : (type == -1 ? 0 : 6));
 		var dir = wx >= from.wx ? 1 : -1;
-		reactTo(reactionStateOf(type), type, dir);
+		reactTo(reactionStateOf(type), type, dir); // 致死伤同样分派反应 (12145-12238 无 hp 分支; 站立死亡为原版边缘态)
+		if( lethal ) ko(); // 只置旗标/掉人/通知; 78/79 由死亡前置路由
 		if( battle != null ) battle.onHurt(this);
 	}
 
@@ -1593,7 +1632,7 @@ class Fighter {
 			heldBy.holding = null;
 			heldBy = null;
 		}
-		if( !airborne ) setState(Aids.HELD_FRONT); // 俯卧倒地 (原版 KO 姿态)
+		// C 不在此写状态 (16536-16554): 当前反应播完 → 落地 44/45 → 死亡前置 78/79 → 80 消滅
 		battle.notifyKo(this);
 	}
 
@@ -1606,6 +1645,18 @@ class Fighter {
 		maxHitDamage = 0;
 		getupTimer = 0;
 		setStateHard(Aids.IDLE);
+	}
+
+	/** HP word 增减 (sub_41EE57 21367-21384): 下限 0 上限 MaxHP (word 含库存字节) */
+	public function healHp(n:Int) {
+		hp += n;
+		if( hp < 0 ) hp = 0;
+		if( hp > maxHp ) hp = maxHp;
+	}
+
+	/** 消滅判定 (sub_41BE56 20150-20154: 槽位存在 && AID∈{78,79,80}) — 终局/名次判定按此, hp==0 但尚在反应/倒地不算 */
+	public function gone():Bool {
+		return actionId == Aids.DEAD_PRONE || actionId == Aids.DEAD_SUPINE || actionId == Aids.DEAD_GONE;
 	}
 
 	// ================= 帧解析 =================

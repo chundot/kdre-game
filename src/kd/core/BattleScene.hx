@@ -16,6 +16,8 @@ import kd.ui.BattleHud;
 class BattleScene {
 
 	public var root:h2d.Object;
+	var itemsRoot:h2d.Object = null;              // KO 掉落道具层 (挂 charRoot 下, 角色绘制其上)
+	var itemSprites:Array<h2d.Bitmap> = [];
 	public var battle:Battle;
 	public var stage:kd.stage.StageView;
 	public var hud:BattleHud;
@@ -556,6 +558,12 @@ class BattleScene {
 			return a.playerIdx < b.playerIdx ? -1 : 1;
 		});
 		for( f in sorted ) {
+			// 消滅态不绘制 (sub_40230C 10110: +428==80 影子+本体全跳)
+			if( f.actionId == Aids.DEAD_GONE ) {
+				if( f.sprite != null ) f.sprite.visible = false;
+				continue;
+			}
+			if( f.sprite != null ) f.sprite.visible = true;
 			f.resolveFrame();
 			var sp = f.sprite;
 			var wantFlip = f.facing > 0; // 帧0原生朝左: 朝右时才镜像 (viewer 同源)
@@ -565,6 +573,9 @@ class BattleScene {
 				sp.patterns = pats; // 切库必须连切片表一起换 (specTp/misuzuTp/ddTp)
 				sp.setFrame(frame, wantFlip);
 			}
+			// 78/79 死亡受身闪烁 (+176=tick/5%2 本体隔帧跳绘, 15860/10151)
+			sp.applyBlink((f.actionId == Aids.DEAD_PRONE || f.actionId == Aids.DEAD_SUPINE)
+				&& Std.int(f.animTick / 5) % 2 == 1);
 			// Pixel Perfect: 锚点取整, 避免 8x8 切片落在半像素上产生细线缝隙
 			sp.x = Math.floor(f.wx / 100);
 			sp.y = Math.floor(footY(f));
@@ -587,6 +598,24 @@ class BattleScene {
 					sp.shadowGfx.y = worldY - sp.y;
 				}
 			}
+		}
+		// 道具绘制 (sub_47F0B1 62591-62596): tile = Item.bmp 第 type−1 格 (16×16×8 列);
+		// 世界位 = (x−8, anchorY+y−16−z), 无影子; ≥300 起闪烁 (sub_47F04A)
+		if( battle.items.length > 0 && Assets.itemBmp != null && stage != null && stage.charRoot != null && battle.map != null ) {
+			if( itemsRoot == null || itemsRoot.parent != stage.charRoot ) itemsRoot = new h2d.Object(stage.charRoot);
+			var base = Bmp2Tile.get("item", Assets.itemBmp, Assets.itemBmp.palette, 0);
+			while( itemSprites.length < battle.items.length ) itemSprites.push(new h2d.Bitmap(itemsRoot));
+			for( i in 0...itemSprites.length ) {
+				var b = itemSprites[i];
+				if( i >= battle.items.length ) { b.visible = false; continue; }
+				var it = battle.items[i];
+				b.tile = base.sub((it.type - 1) % 8 * 16, Std.int((it.type - 1) / 8) * 16, 16, 16);
+				b.x = Math.floor(it.x) - 8;
+				b.y = Math.floor(battle.map.anchorY() + it.y - 16 - it.z);
+				b.visible = it.age < 300 || Std.int(it.age / 4) % 2 == 0;
+			}
+		} else if( itemSprites.length > 0 ) {
+			for( b in itemSprites ) b.visible = false;
 		}
 		// 绘制顺序按纵深重排 (addChild 移到顶层: wy 最小者最先画 = 最远)
 		if( stage != null && stage.charRoot != null ) {

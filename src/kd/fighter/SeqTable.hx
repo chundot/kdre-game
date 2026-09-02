@@ -83,6 +83,11 @@ class SeqTable {
 			S(Aids.HELD_SIDE, "仰卧被压", true, base, [[10000, [27]]]),
 			S(Aids.HELD_BEHIND, "俯卧起身中", true, base, [[10000, [17]]]),
 			S(Aids.HELD_SIDE2, "仰卧起身中", true, base, [[10000, [28]]]),
+			// 78/79 死亡受身 (case 15853-15872): 18-tick/10%2 与 tick/10%2+27 交替, +176=tick/5%2 闪烁; tick≥80→80
+			S(Aids.DEAD_PRONE, "死亡俯卧受身", true, base, [[10, [18]], [10, [17]]]),
+			S(Aids.DEAD_SUPINE, "死亡仰卧受身", true, base, [[10, [27]], [10, [28]]]),
+			// 80 消滅 (case 16246-16301): tick==1 F27 (+176=1/+177=1+掉落); 无出口; 渲染层跳过
+			S(Aids.DEAD_GONE, "消滅", true, base, [[10000, [27]]]),
 			// 50/51 落地缓冲 (case 0x32/0x33, 13518-13558): <6:F6, ≥6:F25@SO0 (持物类型12 时 222/221)
 			S(Aids.GRAB1, "落地缓冲A", false, base, [[6, [6]], [9994, [25]]]),
 			S(Aids.GRAB2, "落地缓冲B", false, base, [[6, [6]], [9994, [25]]]),

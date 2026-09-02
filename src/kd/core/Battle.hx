@@ -19,6 +19,8 @@ class Battle {
 	public var fighters:Array<Fighter> = [];
 	/** 地形表 (StageView 载入完成后注入; null = 无地形 fallback) */
 	public var map:kd.stage.StageMap;
+	/** 战斗模式 (BattleScene 注入; 复刻编号: 0=对战 1=故事 2=生存 3=胜抜き 4=七面楚歌; C +116 中生存=3) */
+	public var mode:Int = 0;
 	public var stage:kd.stage.StageView;      // 渲染视图 (相机用)
 	public var tick:Int = 0;
 	public var finished:Bool = false;
@@ -119,9 +121,110 @@ class Battle {
 		}
 	}
 
+	// ================= KO 掉落道具 (C +10760 池 40×8; 唯一写入源 = 80 态入口 sub_456A74, 45180-45193) =================
+	public var items:Array<{ x:Float, y:Float, z:Int, type:Int, age:Int }> = [];
+
+	/**
+	 * 战士消滅 (AID 80 tick==1, sub_4097FE 16257-16298): mode 0/1/4 + UseItem + 非空中 → 22 类均匀随机掉落。
+	 * 排除门 (16266-16296): mode4 半数场次剔 8..14; 未开武器数剔 16/17; 无 ≥2 人队伍剔 21。
+	 */
+	public function onFighterGone(f:Fighter) {
+		if( mode != 0 && mode != 1 && mode != 4 ) return;
+		if( !kd.core.Config.itemSpawn || f.airborne ) return;
+		var noHeavy = mode == 4 && Std.random(2) == 0;
+		var noWeapon = kd.core.Config.weaponCount <= 0;
+		var hasDuo = false;
+		for( t in fighters ) {
+			var n = 0;
+			for( t2 in fighters ) if( t2.team == t.team ) n++;
+			if( n >= 2 ) hasDuo = true;
+		}
+		var cand:Array<Int> = [];
+		for( k in 0...22 ) {
+			var type = k + 1;
+			if( noHeavy && k >= 7 && k <= 13 ) continue;
+			if( noWeapon && (type == 16 || type == 17) ) continue;
+			if( !hasDuo && type == 21 ) continue;
+			cand.push(type);
+		}
+		if( cand.length == 0 ) return;
+		var xPx = Std.int(f.wx / 100), yPx = Std.int(f.wy / 100);
+		var gz = 0;
+		if( map != null && map.data != null ) {
+			var g = map.groundPx(xPx, yPx);
+			if( g != kd.stage.StageMap.PIT && g != kd.stage.StageMap.WALL ) gz = g;
+		}
+		items.push({ x: f.wx / 100.0, y: f.wy / 100.0, z: gz, type: cand[Std.random(cand.length)], age: 0 });
+	}
+
+	/** 近距索敌 (sub_456B0D a3=1, 45247-45250): |dx|≤16 |dy|≤5 |dz|≤4, 首个命中即返回 */
+	public function findItemNear(f:Fighter) {
+		var fx = f.wx / 100.0, fy = f.wy / 100.0, fz = -f.wz / 100.0;
+		for( it in items ) {
+			if( Math.abs(it.x - fx) <= 16 && Math.abs(it.y - fy) <= 5 && Math.abs(it.z - fz) <= 4 ) return it;
+		}
+		return null;
+	}
+
+	/**
+	 * 拾取结算 (sub_41E5C9 → 分派器 21036-21204): 效果立即生效 + Click 音 + 条目移除。
+	 * v5 = 持特技 0x88 → 效果量 ×2 (21053-21055)。属性字段名按 docs/logic.md §10 (+502 拳/+504 腿/+506 投/+508 武器/+512 防/+514 敏/+516 跳)。
+	 */
+	public function consumeItem(f:Fighter, it:{ x:Float, y:Float, z:Int, type:Int, age:Int }) {
+		var v5 = f.hasSkill(0x88) ? 2 : 1;
+		switch( it.type ) {
+			case 1: f.defense += 15 * v5;
+			case 2: f.agl += 5 * v5;
+			case 3: { f.kick += 20 * v5; f.agl -= 5 * v5; }
+			case 4: f.kick += 15 * v5;
+			case 5: f.punch += 15 * v5;
+			case 6: f.thw += 15 * v5;
+			case 7: f.healHp((Std.random(2) == 0 ? 64 : -64) * v5); // HP ±64 各 50% (21088-21097)
+			case 8, 9, 10, 11, 12, 13: f.healHp(Std.int(255 * 100 * (it.type - 7) / 7 / 100)); // 递增血瓶组 (21188)
+			case 14: // 新鲜度衰减; age<300 另 MaxHP+32 (21213-21234)
+				f.healHp(Std.int(255 * Std.int(10 * (480 - it.age) / 48) / 100));
+				if( it.age < 300 ) f.maxHp += 32;
+			case 15: f.invuln = 600 * v5; // +172 无敌计时 (10598-10612: +177 免索敌 + +176 闪烁)
+			case 16: f.weapon += 15 * v5;
+			case 17: {} // +510 武投: 复刻无字段 (武器系统未实装), 仅保留掉落
+			case 18: { f.punch += 10 * v5; f.kick += 10 * v5; f.thw += 10 * v5; f.weapon += 10 * v5; }
+			case 19: // 3(或开武器数 4)选一 +15 (LABEL_11/13/15/30/32)
+				var k = Std.random(kd.core.Config.weaponCount > 0 ? 4 : 3);
+				if( k == 0 ) f.punch += 15;
+				else if( k == 1 ) f.kick += 15;
+				else if( k == 2 ) f.thw += 15;
+				else f.weapon += 15;
+			case 20: f.jmp += 10 * v5;
+			case 21: { // 复活同队 AID==80 死体 (sub_4659A5 51183-51222 满状态重置)
+				var deads = fighters.filter(t -> t != f && t.dead && t.actionId == Aids.DEAD_GONE && t.team == f.team);
+				if( deads.length > 0 ) deads[Std.random(deads.length)].revive(deads[0].maxHp);
+			}
+			case 22: { // 全属性 ±(15/10) 毒/药双效 (21156-21182; +510/+518 复刻无字段略)
+				var good = Std.random(2) == 0;
+				var a = good ? 15 : -15;
+				var b = good ? 10 : -10;
+				f.punch += a; f.kick += a; f.thw += a; f.weapon += a; f.defense += a;
+				f.agl += b; f.jmp += b;
+			}
+		}
+		kd.res.SoundBank.playSe("Click"); // 21201
+		items.remove(it);                 // sub_47F14A (21202)
+	}
+
+	/** 道具逐 tick: 寿命 480, ≥300 起闪烁 (sub_47F04A 62563-62577) */
+	function updateItems() {
+		var i = items.length - 1;
+		while( i >= 0 ) {
+			var it = items[i];
+			it.age++;
+			if( it.age >= 480 ) items.splice(i, 1);
+			i--;
+		}
+	}
+
 	public function tickBattle() {
 		tick++;
-		if( finished ) return;
+		updateItems();
 
 		// 1. 输入采样 + 意图/状态逻辑 (CPU 的 input 由 CpuBrain 填充; sub_402C05)
 		for( f in fighters ) {
@@ -142,6 +245,10 @@ class Battle {
 			if( f.heldBy == null ) continue;
 			f.syncHeld();
 		}
+
+		// 终局后仍模拟死亡链 (C 78/79 闪烁 80 tick → 80 消滅 + 掉落期间战斗照常走 tick),
+		// 只停交互与胜负再判定 (C 结算前胜者仍可行动)
+		if( finished ) return;
 
 		// 4. 伤害地面结算 (sub_42455B 站立/倒卧路径: 触发掩码 bit0, 每 tick; 击飞弧线自然分隔)
 		if( map != null && map.data != null ) {
@@ -319,7 +426,7 @@ class Battle {
 	function trackElim() {
 		var alive = new Map<Int, Bool>();
 		for( f in fighters )
-			if( !f.dead ) alive.set(f.team, true);
+			if( !f.gone() ) alive.set(f.team, true);
 		if( !aliveInit ) {
 			aliveInit = true;
 			for( k in alive.keys() ) alivePrev.set(k, true);
@@ -354,27 +461,39 @@ class Battle {
 	}
 
 	/**
-	 * 击飞类型 (a3+4 = 攻方 +248, 命中时随攻击数据传给受害者分派表; 逐招锚点见 docs/logic.md §3.6):
-	 *   123/124/127/128 站立拳踢 =0 (26152/25795); 132/133/139/168/174/175 =0;
-	 *   131/134/140/141/146/150/151/154 =1; 129/130/135/164 =2;
-	 *   125/126 奔跑拳踢 =3 (27013/27177), 155/165 =3, BO2/3 → 0 (27016-27021/27178-27183);
-	 *   152 =17 (29730); 156 =5 (29915); 144/145 连打 =-1 (28668/29048); 166 tick22→2 其余 -1 (30947);
-	 *   170/176-179/181 =-1 (31328/31562-31619/32720); 84/85 =1 (28145/28304);
-	 *   其余特技招无 +248 记录, 近似 1。
+	 * 击飞类型 (a3+4 = 攻方 +248, 命中时随攻击数据传给受害者分派表; 逐招锚点见 docs/logic.md §3.6)。
+	 * C 机制 = 每个带攻击判定的招在自己 case 的 tick1 初始化段写自己的类型值 (123/127 每 tick 写 0,
+	 * 25779-25795/26150-26155), 提交层无复位 (2026-09 全量核查, 补齐 docs 391 行遗漏写点):
+	 *   0 = 123/124/127/128/132/133/139/142/157/162/174/175/176/178/179/181/198/200/88;
+	 *   1 = 131/134/140/141/146/147/149/150/151/154(BO2/3→12)/84/163/167/169;
+	 *   2 = 129/130/135/61/89/161/187, 159(TY3→3), 164(条件→3), 97(空中 2/地面 3);
+	 *   3 = 125/126(BO2/3→0)/155/165/158;
+	 *   4/14/15/16 = 受击态撞人 17/23/24/25 (15018-15030);
+	 *   5 = 156 (29915); 17 = 152 (29730); 7 = 201; 85 按 TY 1..4/0 → 10/7/8/9/6 (28367-28390);
+	 *  -1(=255 连打, 分级同 0) = 144/145/148/160/166(tick22→2)/168/170/177/188; 91 = 37/75/113 → 2/3/1。
 	 */
 	function hitType(atk:Fighter):Int {
 		return switch( atk.actionId ) {
-			case 123, 124, 127, 128, 132, 133, 139, 168, 174, 175: 0;
-			case 131, 134, 140, 141, 146, 150, 151, 154: 1;
-			case 129, 130, 135, 164: 2;
+			case 123, 124, 127, 128, 132, 133, 139, 142, 157, 162, 174, 175, 176, 178, 179, 181, 198, 200, 88: 0;
+			case 131, 134, 140, 141, 146, 147, 149, 150, 151, 84, 163, 167, 169: 1;
+			case 154: (atk.bossType == 2 || atk.bossType == 3) ? 12 : 1;
+			case 129, 130, 135, 61, 89, 161, 187: 2;
+			case 159: atk.type == 3 ? 3 : 2;
+			case 97: atk.airborne ? 2 : 3;
+			case 164: (atk.type == 3 && atk.airborne) ? 3 : 2;
 			case 125, 126, 155, 165: (atk.bossType == 2 || atk.bossType == 3) ? 0 : 3;
+			case 158: 3;
+			case 17: 4;
+			case 23: 14;
+			case 24: 15;
+			case 25: 16;
+			case 85: switch( atk.type ) { case 1: 10; case 2: 7; case 3: 8; case 4: 9; default: 6; }
 			case 152: 17;
 			case 156: 5;
-			case 144, 145: -1;
-			case 170, 176, 177, 178, 179, 181: -1;
+			case 201: 7;
+			case 144, 145, 148, 160, 168, 170, 177, 188: -1;
 			case 166: atk.animTick >= 22 ? 2 : -1;
-			case 84, 85: 1;
-			case 157, 159, 160, 161, 162, 163, 187, 97, 167, 200: 1;
+			case 91: atk.animTick >= 113 ? 1 : atk.animTick >= 75 ? 3 : 2;
 			default: 0;
 		}
 	}
@@ -383,7 +502,7 @@ class Battle {
 		if( stage == null || fighters.length == 0 ) return;
 		var minX = 999999.0, maxX = -999999.0;
 		for( f in fighters ) {
-			if( f.dead ) continue;
+			if( f.gone() ) continue;
 			if( f.x < minX ) minX = f.x;
 			if( f.x > maxX ) maxX = f.x;
 		}
@@ -441,7 +560,7 @@ class Battle {
 	public function checkFinish() {
 		if( survivalMode ) {
 			var playerAlive = false;
-			for( f in fighters ) if( f.team == 0 && !f.dead ) playerAlive = true;
+			for( f in fighters ) if( f.team == 0 && !f.gone() ) playerAlive = true;
 			if( !playerAlive ) {
 				finished = true;
 				winnerTeam = 1;
@@ -453,7 +572,7 @@ class Battle {
 		var aliveTeams = new Map<Int, Bool>();
 		for( f in fighters ) {
 			teams.set(f.team, true);
-			if( !f.dead ) aliveTeams.set(f.team, true);
+			if( !f.gone() ) aliveTeams.set(f.team, true);
 		}
 		if( Lambda.count(aliveTeams) == 1 && Lambda.count(teams) > 1 ) {
 			finished = true;
