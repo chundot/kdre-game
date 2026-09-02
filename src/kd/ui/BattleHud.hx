@@ -5,47 +5,47 @@ import kd.gfx.Bmp2Tile;
 import kd.res.Assets;
 
 /**
- * BattleHud — 原版战斗底部 HUD (1:1 严格复刻 KD.exe sub_443E80)。
+ * BattleHud — 原版战斗底部 HUD (1:1 严格复刻 KD.exe sub_443E80, L38357-38622)。
  *
- * 核心素材映射 (sub_47C5F0 / sub_443E80):
- * - System01.bmp (320x64): 底部完整窗框 (x=0, y=176)
- * - System02.bmp (144x40):
- *   - (0, 0, 48, 8): 白色底层 HP 条 (低于 50% 时的底色 / 空血底)
- *   - (48, 0, 48, 8): 橙色中层 HP 条 (高于 50% 时的底色 / 低于 50% 时的当前血量)
- *   - (96, 0, 48, 8): 紫色顶层 HP 条 (高于 50% 时的当前血量)
- *   - 头像底框 (16x16, y=8..23, L38505-38541 三类按优先级):
- *     - bossType==1 美铃: (64, 8, 16, 16) 整块专用脸, 不叠 Face.bmp
- *     - bossType 2/3 双截龙: (16, 8, 16, 16) 底框 + Face.bmp 23+(槽&1) 行 (DD 专用脸)
- *     - 普通角色: (0, 8, 16, 16) 底框 + Face.bmp faceId 行
- *     - (48, 8, 16, 16): 坠穴态 (ActionID==80, 无五官)
- *   - 标签 (y=24..31):
- *     - (0..56, 24, 8, 8): 数字 1..8
- *     - (64, 24, 8, 8): 'P'
- *     - (72, 24)+(80, 24) 各 8x8: 'CPU' 两块共 16px
+ * 每渲染帧全量重绘 (C 无状态); 槽位循环 i<8, 存活检查失败整槽跳过 (L38407, 此处 = dead 隐藏)。
+ * mode==3 (生存) 只画槽 0 且底图换 System01_S (L38395-38403; System01_S.bmp 资源缺失, 退化 System01)。
  *
- * 头像拼接机制:
- * - Face.bmp 每帧为 16x8 (包含眉毛/眼睛/发际);
- * - 底座由 System02.bmp (16x16) 提供紫色底框与下半部的嘴唇/下巴/衣领;
- * - sub_443E80 规定: Face.bmp 叠加在 (xLeft + 1, v28 + 9), 完美居中并与嘴巴无缝对齐!
- * - 头像整个战斗期间静态 (sub_420F74 变身时钉死原脸), 无受击/低血量换脸。
+ * 坐标公式: xLeft = 79*(i%4)+8 (8/87/166/245), v28 = 28*(i/4)+182 (182/210)。
+ * 绘制顺序 (L38411-38606): 标签 → 名字 → HP 条 → 库存数字 → 头像底框+五官 → 气条 → 状态文字。
  *
- * 血条逻辑 (sub_443E80 L38469-38504, packed HP = sub_474EB0 u16 @ fighter+214):
- * - v25 = value/256 (库存, >0 时血条右侧 (xLeft+64, v28+10) 右对齐显示数字);
- * - v26 = value%256 (当前血量 0..255 标度, sub_41D61F 初始 = min(255, maxHp));
- * - v26 >= 128: 先铺橙色条 (+2, 全宽), 再叠紫色条 (+3, 宽 48*(v26-128)/128);
- *   v26 == 255 时只画全宽紫色 (48x8);
- * - v26 < 128: 底为 v25<=0 ? 白色 (+1) : 紫色 (+3), 全宽; 再叠橙色 (+2, 宽 48*v26/128)。
+ * 素材 (sub_47C5F0 注册表):
+ * - System01.bmp (320x64) @ (0,176): 底部窗框
+ * - System02 (0,24) 8x8 ×11: 数字 1..8 (+0..+7) / 'Ｐ' (+8) / CPU 两块 (+9,+10)
+ * - System02 (0,0)/(48,0)/(96,0) 48x8: HP 条白/橙/紫
+ * - 底框条带 System02 (0,8,64,16) 按肤色组重映射调色板逐组注册 (sub_466A41 L51757-51800):
+ *   普通 (+0,8) / 双截龙 (+16,8) / 坠穴 (+48,8); 美铃整块脸 (64,8,16,16) 只注册一份原调色板
+ * - Face.bmp 每行 8px 一脸 16x8 (两个 8x8 cell), 不参与肤色重映射
+ * - 气条 System02 (0,32) 48x8 ×2 (底/填充) + (96,32) 8x8 ×5 (标记+3..+6 等级字)
  *
- * 坐标公式 (sub_443E80):
- * - 槽位 i (0..7):
- *   - xLeft = 79 * (i % 4) + 8  (8, 87, 166, 245)
- *   - v28   = 28 * (i / 4) + 182 (182, 210)
+ * HP 条逻辑 (L38469-38504, packed HP = u16 @ fighter+214, sub_474EB0):
+ * - v25 = value/256 (库存, >0 时数字右对齐 x=xLeft+64-8*len, y=v28+10, sub_47B7ED ASCII 8x8);
+ * - v26 = value%256: v26>=128 → 橙底全宽 + 紫条宽 48*(v26-128)/128 (v26==255 免橙底整宽紫);
+ *   v26<128 → 底 (v25<=0 ? 白 : 紫) 全宽 + 橙条宽 48*v26/128。
+ *
+ * 头像三类 (L38505-38541 按优先级):
+ *   bossType(+188)==1 美铃 → (64,8,16,16) 整块专用脸, 无五官;
+ *   双截龙 (C: bodyType +195==4; remake 以 bossType 2/3 标记) → 底框 (16,8,16,16) + Face.bmp 行 23+(槽位&1) @ (xLeft, v28+9) 无 +1;
+ *   坠穴 (ActionID==80) → 底框 (48,8,16,16), 无五官;
+ *   普通 → 底框 (0,8,16,16) + Face.bmp 行 faceId @ (xLeft+1, v28+9)。
+ * 头像整个战斗期间静态 (sub_420F74: +524 变身时钉死 +528 原脸), 无受击/低血换脸。
+ *
+ * 气条 (L38543-38564, 仅 DD 类 +188==2/3): 值 word +600 (0..300, Fighter.kiValue),
+ *   底 (0,32,48,8) @ (xLeft+17, v28+18) + 填充宽 48*v/300 + 标记 (96,32,8,8) @ (xLeft+49, v28+14)
+ *   + 等级字 (+3..+6)=(104..128,32) 按 v/100 选, @ (xLeft+57, v28+14)。
  */
 class BattleHud extends h2d.Object {
 
 	var bgFrame:h2d.Bitmap;
 	var hudRoot:h2d.Object;
 	var fighters:Array<Fighter> = [];
+
+	/** C mode==3 (生存): 底图 System01_S + 仅画槽 0 (L38395-38403) */
+	public var survivalMode:Bool = false;
 
 	var hpFills:Array<h2d.Bitmap> = [];
 	var hpBgs:Array<h2d.Bitmap> = [];
@@ -54,13 +54,32 @@ class BattleHud extends h2d.Object {
 	var slotObjs:Array<h2d.Object> = [];
 	var baseTilesNormal:Array<h2d.Tile> = [];   // 各槽默认底框 (供坠穴态还原)
 
-	var koTextObj:h2d.Object;
-	var koTimer = 0;
+	// 库存数字 (v25>0 时血条右端内侧右对齐, L38497-38503) — 每槽独立对象
+	var stockOwner:h2d.Object;
+	var stockTexts:Array<h2d.Object> = [];
+	var stockShown:Array<Int> = [];
+
+	// 气条 (DD, L38543-38564)
+	var kiObjs:Array<h2d.Bitmap> = [];   // [base, fill, mark, lv] ×槽
+
+	// 挑衅/回应气泡 (L38565-38574): 涂黑 (xLeft+16,v28+14)-(xLeft+64,v28+24) + 大字型 @ (xLeft+16,v28+16)
+	var tauntBgs:Array<h2d.Graphics> = [];
+	var tauntTexts:Array<h2d.Object> = [];
+	var tauntIds:Array<Int> = [];
+
+	static var TAUNT_PLAYER = ["", "あたまにのれ", "くみにこい", "やっぱやめ"];
+	static var TAUNT_CPU = ["ＯＫ", "りょうかい", "ムリ", "ヤダ", "あわてんな", "わかってる"];
+
+	// 生存统计块 (L38610-38619, C mode==3): 数字 %3d 变化时重画
+	public var survivalCur:Int = 0;
+	public var survivalBest:Int = 0;
+	var survNumTexts:Array<h2d.Object> = [];
+	var survNumShown:Array<Int> = [];
 
 	public function new(?parent:h2d.Object) {
 		super(parent);
 
-		// 1. 底框 (System01.bmp, 320x64 @ Y=176)
+		// 底框 (System01.bmp 320x64 @ (0,176); C mode==3 用 System01_S.bmp — 资源缺失退化)
 		var sys1 = Assets.system01;
 		if( sys1 != null ) {
 			bgFrame = new h2d.Bitmap(sys1, this);
@@ -84,6 +103,11 @@ class BattleHud extends h2d.Object {
 		rebuild();
 	}
 
+	static function skinIdOf(f:Fighter):Int {
+		var chars = Assets.chars;
+		return f.charId >= 0 && f.charId < chars.length && chars[f.charId] != null ? chars[f.charId].skinId : 0;
+	}
+
 	public function rebuild() {
 		hudRoot.removeChildren();
 		hpFills = [];
@@ -92,11 +116,20 @@ class BattleHud extends h2d.Object {
 		faceUppers = [];
 		slotObjs = [];
 		baseTilesNormal = [];
+		kiObjs = [];
+		stockTexts = [];
+		stockShown = [];
+		tauntBgs = [];
+		tauntTexts = [];
+		tauntIds = [];
+		survNumTexts = [];
+		survNumShown = [];
 
 		var sys2 = Assets.system02;
 
 		for( i in 0...fighters.length ) {
 			if( i >= 8 ) break;
+			if( survivalMode && i > 0 ) continue; // C mode==3 只画槽 0 (L38403)
 			var f = fighters[i];
 			var xLeft = 79 * (i % 4) + 8;
 			var v28 = 28 * Std.int(i / 4) + 182;
@@ -104,7 +137,10 @@ class BattleHud extends h2d.Object {
 			var slotObj = new h2d.Object(hudRoot);
 			slotObjs.push(slotObj);
 
-			// 1. 玩家/CPU 标签: 真人 = 数字1..8+'Ｐ', CPU = 两块 (72,24)+(80,24) 共 16px (L38411-38427)
+			var isMisuzu = f.bossType == 1;
+			var isDD = f.bossType == 2 || f.bossType == 3;
+
+			// 1. 标签 (L38411-38429): CPU 两块 (72,24)+(80,24) / 数字 (pNum*8,24) + 'Ｐ' (64,24)
 			var isCpu = f.brain != null || f.playerIdx < 0;
 			if( sys2 != null ) {
 				if( isCpu ) {
@@ -128,39 +164,57 @@ class BattleHud extends h2d.Object {
 				KFont.drawText(slotObj, xLeft, v28, tag);
 			}
 
-			// 2. 角色名字 (KFont 绘制于 xLeft + 18, v28)
+			// 2. 名字 (xLeft+18, v28; C sub_47B91A 双字节字型)
 			KFont.drawText(slotObj, xLeft + 18, v28, f.name);
 
-			// 3. 头像底框 (L38505-38541 三类, 按优先级):
-			//    bossType==1 美铃 → 整块 (64,8,16,16) 无五官;
-			//    bossType 2/3 双截龙 → (16,8,16,16) + Face.bmp 23+(槽&1) 行;
-			//    普通角色 → (0,8,16,16) + Face.bmp faceId 行
-			var baseTile:h2d.Tile = null;
-			var isMisuzu = f.bossType == 1;
-			var isDD = f.bossType == 2 || f.bossType == 3;
-			if( sys2 != null && !isMisuzu ) {
-				baseTile = sys2.sub(isDD ? 16 : 0, 8, 16, 16);
+			// 3. HP 条三层 (xLeft+17, v28+10, 48x8; 分支见 refresh)
+			if( sys2 != null ) {
+				var bgBm = new h2d.Bitmap(sys2.sub(48, 0, 48, 8), slotObj);
+				bgBm.x = xLeft + 17;
+				bgBm.y = v28 + 10;
+				hpBgs.push(bgBm);
+
+				var fillBm = new h2d.Bitmap(sys2.sub(96, 0, 48, 8), slotObj);
+				fillBm.x = xLeft + 17;
+				fillBm.y = v28 + 10;
+				hpFills.push(fillBm);
+			} else {
+				var bgBm = new h2d.Bitmap(h2d.Tile.fromColor(0xFFDE6E21, 48, 8), slotObj);
+				bgBm.x = xLeft + 17;
+				bgBm.y = v28 + 10;
+				hpBgs.push(bgBm);
+				var fillBm = new h2d.Bitmap(h2d.Tile.fromColor(0xFF9E8CE6, 48, 8), slotObj);
+				fillBm.x = xLeft + 17;
+				fillBm.y = v28 + 10;
+				hpFills.push(fillBm);
 			}
 
-			if( sys2 != null && baseTile != null ) {
-				var baseBm = new h2d.Bitmap(baseTile, slotObj);
+			// 4. 头像底框 + 五官 (L38505-38541; 底框条带按肤色组重映射)
+			var strip = Assets.system02SkinStrip(skinIdOf(f));
+			if( sys2 != null && !isMisuzu ) {
+				var baseBm = new h2d.Bitmap(strip.sub(isDD ? 16 : 0, 8, 16, 16), slotObj);
 				baseBm.x = xLeft;
 				baseBm.y = v28 + 8;
 				faceBases.push(baseBm);
-				baseTilesNormal.push(baseTile);
+				baseTilesNormal.push(baseBm.tile);
 			} else {
-				faceBases.push(null);
+				if( sys2 != null && isMisuzu ) {
+					// 美铃: 整块专用脸 (64,8,16,16) 原调色板, 无五官 (L38508-38512)
+					var mzBm = new h2d.Bitmap(sys2.sub(64, 8, 16, 16), slotObj);
+					mzBm.x = xLeft;
+					mzBm.y = v28 + 8;
+					faceBases.push(mzBm);
+				} else {
+					faceBases.push(null);
+				}
 				baseTilesNormal.push(null);
 			}
 
-			// 4. 头像五官 (Face.bmp 16x8): 普通 @(xLeft+1, v28+9) 行=faceId;
-			//    DD @ (xLeft, v28+9) 行 = 23+(槽位&1); 美铃无五官
-			var fid = f.faceId; // Fighter.setChar 注入 (自创角色带 profile 脸)
+			var fid = f.faceId;
 			if( isDD ) fid = 23 + (i & 1);
 			if( Assets.faceBmp != null && !isMisuzu ) {
 				var faceT = Bmp2Tile.get('face_hud_', Assets.faceBmp, Assets.faceBmp.palette, 0);
-				var iconT = faceT.sub(0, fid * 8, 16, 8);
-				var upperBm = new h2d.Bitmap(iconT, slotObj);
+				var upperBm = new h2d.Bitmap(faceT.sub(0, fid * 8, 16, 8), slotObj);
 				upperBm.x = isDD ? xLeft : xLeft + 1;
 				upperBm.y = v28 + 9;
 				faceUppers.push(upperBm);
@@ -168,33 +222,49 @@ class BattleHud extends h2d.Object {
 				faceUppers.push(null);
 			}
 
-			// 5. 三层 HP 条 (xLeft + 17, v28 + 10, 48x8)
-			if( sys2 != null ) {
-				// 底层条 (Orange / White)
-				var bgBm = new h2d.Bitmap(sys2.sub(48, 0, 48, 8), slotObj);
-				bgBm.x = xLeft + 17;
-				bgBm.y = v28 + 10;
-				hpBgs.push(bgBm);
-
-				// 顶层条 (Purple / Orange)
-				var fillBm = new h2d.Bitmap(sys2.sub(96, 0, 48, 8), slotObj);
-				fillBm.x = xLeft + 17;
-				fillBm.y = v28 + 10;
-				hpFills.push(fillBm);
+			// 5. 气条 (L38543-38564, 仅 DD 类): 底/填充 @ (xLeft+17, v28+18), 标记/等级字 @ v28+14
+			if( sys2 != null && isDD ) {
+				var kiBase = new h2d.Bitmap(sys2.sub(0, 32, 48, 8), slotObj);
+				kiBase.x = xLeft + 17;
+				kiBase.y = v28 + 18;
+				var kiFill = new h2d.Bitmap(sys2.sub(48, 32, 48, 8), slotObj);
+				kiFill.x = xLeft + 17;
+				kiFill.y = v28 + 18;
+				var kiMark = new h2d.Bitmap(sys2.sub(96, 32, 8, 8), slotObj);
+				kiMark.x = xLeft + 49;
+				kiMark.y = v28 + 14;
+				var kiLv = new h2d.Bitmap(sys2.sub(104, 32, 8, 8), slotObj);
+				kiLv.x = xLeft + 57;
+				kiLv.y = v28 + 14;
+				kiObjs.push(kiBase);
+				kiObjs.push(kiFill);
+				kiObjs.push(kiMark);
+				kiObjs.push(kiLv);
 			} else {
-				var bgTile = h2d.Tile.fromColor(0xFFDE6E21, 48, 8);
-				var bgBm = new h2d.Bitmap(bgTile, slotObj);
-				bgBm.x = xLeft + 17;
-				bgBm.y = v28 + 10;
-				hpBgs.push(bgBm);
-
-				var fillTile = h2d.Tile.fromColor(0xFF9E8CE6, 48, 8);
-				var fillBm = new h2d.Bitmap(fillTile, slotObj);
-				fillBm.x = xLeft + 17;
-				fillBm.y = v28 + 10;
-				hpFills.push(fillBm);
+				for( k in 0...4 ) kiObjs.push(null);
 			}
+
+			// 6. 挑衅/回应气泡底板 (C 槽内最后绘制; 文本见 refresh)
+			var tb = new h2d.Graphics(slotObj);
+			tb.beginFill(0x000000, 0x20 / 255.0);
+			tb.drawRect(xLeft + 16, v28 + 14, 48, 10);
+			tb.endFill();
+			tb.visible = false;
+			tauntBgs.push(tb);
+			tauntTexts.push(null);
+			tauntIds.push(0);
 		}
+
+		// 生存统计块标签 (C mode==3 尾部 L38610-38619)
+		if( survivalMode ) {
+			KFont.drawText(hudRoot, 105, 190, "ただいまのきろく");
+			KFont.drawText(hudRoot, 209, 190, "人");
+			KFont.drawText(hudRoot, 105, 206, "さいこうきろく");
+			KFont.drawText(hudRoot, 209, 206, "人");
+		}
+
+		// 库存数字最后挂载 (C 在血条之后绘制, 叠于条右端内侧之上)
+		stockOwner = new h2d.Object(hudRoot);
 	}
 
 	public function refresh(list:Array<Fighter>, ?screenXs:Array<Int>) {
@@ -204,75 +274,134 @@ class BattleHud extends h2d.Object {
 		}
 
 		var sys2 = Assets.system02;
+		var slotIdx = 0; // 实际建了对象的槽位下标 (生存模式下只有槽 0)
 
 		for( i in 0...fighters.length ) {
-			if( i >= hpFills.length ) break;
+			if( i >= 8 ) break;
+			if( survivalMode && i > 0 ) continue;
+			if( slotIdx >= hpFills.length ) break;
 			var f = fighters[i];
 
-			// sub_443E80 packed HP 分支 (严格复刻):
-			//   v25 = value/256 (库存), v26 = value%256 (当前血量 0..255)
-			//   v26 >= 128: 橙色底 (+2, 全宽) + 紫色顶条 (+3, 48*(v26-128)/128); v26==255 时全宽紫色
-			//   v26 <  128: v25<=0 ? 白色底 (+1) : 紫色底 (+3), 全宽 + 橙色条 (+2, 48*v26/128)
-			//   v25 > 0: 血条右侧 (xLeft+64, v28+10 右对齐) 显示库存数字
+			// HP 条三分支 (L38469-38496):
+			//   v26>=128: 橙底全宽 (v26==255 免) + 紫条宽 48*(v26-128)/128;
+			//   v26<128: 底 = v25<=0?白:紫 全宽 + 橙条宽 48*v26/128
 			var value = f.packedHp();
 			var v25 = value >> 8;
 			var v26 = value & 0xFF;
 			if( sys2 != null ) {
 				if( v26 >= 128 ) {
-					if( v26 < 255 ) hpBgs[i].tile = sys2.sub(48, 0, 48, 8);
+					if( v26 < 255 ) hpBgs[slotIdx].tile = sys2.sub(48, 0, 48, 8);
 					var w = v26 == 255 ? 48 : Std.int(48 * (v26 - 128) / 128);
-					hpFills[i].visible = true;
-					hpFills[i].tile = sys2.sub(96, 0, w, 8);
+					hpFills[slotIdx].visible = true;
+					hpFills[slotIdx].tile = sys2.sub(96, 0, w, 8);
 				} else {
-					hpBgs[i].tile = sys2.sub(v25 <= 0 ? 0 : 96, 0, 48, 8);
+					hpBgs[slotIdx].tile = sys2.sub(v25 <= 0 ? 0 : 96, 0, 48, 8);
 					var w = Std.int(48 * v26 / 128);
 					if( w <= 0 ) {
-						hpFills[i].visible = false;
+						hpFills[slotIdx].visible = false;
 					} else {
-						hpFills[i].visible = true;
-						hpFills[i].tile = sys2.sub(48, 0, w, 8);
+						hpFills[slotIdx].visible = true;
+						hpFills[slotIdx].tile = sys2.sub(48, 0, w, 8);
 					}
 				}
 			} else {
-				var pct = v26 / 255.0;
-				var curW = Std.int(48 * pct);
+				var curW = Std.int(48 * (v26 / 255.0));
 				if( curW <= 0 ) {
-					hpFills[i].visible = false;
+					hpFills[slotIdx].visible = false;
 				} else {
-					hpFills[i].visible = true;
-					hpFills[i].tile = h2d.Tile.fromColor(0xFF9E8CE6, curW, 8);
+					hpFills[slotIdx].visible = true;
+					hpFills[slotIdx].tile = h2d.Tile.fromColor(0xFF9E8CE6, curW, 8);
 				}
 			}
 
-			// 头像状态 (L38505-38541 严格对齐): 原版无"受击/濒死换脸" —
-			// 唯二动态: 坠穴 (ActionID==80) 底框换 (48,8) 且无五官; KO → 整槽消失 (L38409)
-			if( i < faceBases.length && sys2 != null && faceBases[i] != null ) {
-				var isPit = f.actionId == 80;
-				if( isPit ) {
-					faceBases[i].tile = sys2.sub(48, 8, 16, 16);
-					if( i < faceUppers.length && faceUppers[i] != null ) faceUppers[i].visible = false;
+			// 库存数字 (L38497-38503): v25>0 时右对齐 x = xLeft+64-8*len, y = v28+10
+			while( stockTexts.length <= slotIdx ) { stockTexts.push(null); stockShown.push(-1); }
+			if( v25 > 0 ) {
+				var s = Std.string(v25);
+				if( stockTexts[slotIdx] == null || stockShown[slotIdx] != v25 ) {
+					if( stockTexts[slotIdx] != null ) stockTexts[slotIdx].remove();
+					stockTexts[slotIdx] = KFont.drawText(stockOwner, 0, 0, s);
+					stockShown[slotIdx] = v25;
+				}
+				var xLeft = 79 * (i % 4) + 8;
+				var v28 = 28 * Std.int(i / 4) + 182;
+				stockTexts[slotIdx].x = xLeft + 64 - 8 * s.length;
+				stockTexts[slotIdx].y = v28 + 10;
+				stockTexts[slotIdx].visible = true;
+			} else if( stockTexts[slotIdx] != null ) {
+				stockTexts[slotIdx].visible = false;
+			}
+
+			// 头像状态 (L38505-38541): 坠穴 (ActionID==80) 底框换 (48,8) 无五官; KO 整槽消失 (L38407)
+			if( sys2 != null && faceBases[slotIdx] != null && f.bossType != 1 ) {
+				var strip = Assets.system02SkinStrip(skinIdOf(f));
+				if( f.actionId == 80 ) {
+					faceBases[slotIdx].tile = strip.sub(48, 8, 16, 16);
+					if( faceUppers[slotIdx] != null ) faceUppers[slotIdx].visible = false;
 				} else {
-					if( baseTilesNormal[i] != null ) faceBases[i].tile = baseTilesNormal[i];
-					if( i < faceUppers.length && faceUppers[i] != null && f.bossType != 1 ) faceUppers[i].visible = !f.dead;
+					if( baseTilesNormal[slotIdx] != null ) faceBases[slotIdx].tile = baseTilesNormal[slotIdx];
+					if( faceUppers[slotIdx] != null ) faceUppers[slotIdx].visible = !f.dead;
 				}
 			}
-			// KO: 整槽隐藏 (存活检查 unknown_libname_7 L38409)
-			if( i < slotObjs.length ) slotObjs[i].visible = !f.dead;
+			if( slotIdx < slotObjs.length ) slotObjs[slotIdx].visible = !f.dead;
+
+			// 气条 (L38543-38564): 填充宽 48*v/300, 等级字 (+3..+6) 按 v/100
+			var kiBase = kiObjs[slotIdx * 4];
+			if( kiBase != null ) {
+				var ki = f.kiValue;
+				if( ki < 0 ) ki = 0;
+				if( ki > 300 ) ki = 300;
+				var w = Std.int(48 * ki / 300);
+				var kiFill = kiObjs[slotIdx * 4 + 1];
+				if( w <= 0 ) {
+					kiFill.visible = false;
+				} else {
+					kiFill.visible = true;
+					kiFill.tile = sys2.sub(48, 32, w, 8);
+				}
+				var lv = Std.int(ki / 100);
+				if( lv > 3 ) lv = 3;
+				kiObjs[slotIdx * 4 + 3].tile = sys2.sub(104 + lv * 8, 32, 8, 8);
+			}
+
+			// 挑衅/回应气泡 (L38565-38574): id 非 0 且计时中 → 涂黑底板 + 台词
+			var tb = tauntBgs[slotIdx];
+			if( tb != null ) {
+				var tid = f.tauntTimer > 0 ? f.tauntId : 0;
+				if( tid != 0 ) {
+					if( tauntIds[slotIdx] != tid ) {
+						if( tauntTexts[slotIdx] != null ) tauntTexts[slotIdx].remove();
+						var s = tid < 128 ? TAUNT_PLAYER[tid] : TAUNT_CPU[tid - 128];
+						tauntTexts[slotIdx] = KFont.drawText(hudRoot, 79 * (i % 4) + 24, 28 * Std.int(i / 4) + 198, s);
+						tauntIds[slotIdx] = tid;
+					}
+					if( tauntTexts[slotIdx] != null ) tauntTexts[slotIdx].visible = true;
+					tb.visible = true;
+				} else {
+					if( tauntTexts[slotIdx] != null ) tauntTexts[slotIdx].visible = false;
+					tb.visible = false;
+					tauntIds[slotIdx] = 0;
+				}
+			}
+
+			slotIdx++;
 		}
 
-		if( koTimer > 0 ) {
-			koTimer--;
-			if( koTimer <= 0 && koTextObj != null ) {
-				koTextObj.remove();
-				koTextObj = null;
-			}
+		// 生存统计数字 (L38610-38619): ただいまのきろく N 人 / さいこうきろく M 人
+		if( survivalMode ) {
+			if( survivalCur > survivalBest ) survivalBest = survivalCur;
+			setSurvNum(0, survivalCur, 190);
+			setSurvNum(1, survivalBest, 206);
 		}
 	}
 
-	public function showKo(name:String) {
-		if( koTextObj != null ) koTextObj.remove();
-		koTextObj = new h2d.Object(this);
-		KFont.drawText(koTextObj, 120, 60, name + " KO!");
-		koTimer = 120;
+	function setSurvNum(k:Int, v:Int, y:Int) {
+		while( survNumTexts.length <= k ) { survNumTexts.push(null); survNumShown.push(-1); }
+		if( survNumShown[k] != v ) {
+			if( survNumTexts[k] != null ) survNumTexts[k].remove();
+			// C "%3d" 左对齐 @185: 1-2 位时数字右缘同样落在 201..209
+			survNumTexts[k] = KFont.drawText(hudRoot, 209 - 8 * Std.string(v).length, y, Std.string(v));
+			survNumShown[k] = v;
+		}
 	}
 }

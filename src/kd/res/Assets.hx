@@ -46,6 +46,7 @@ class Assets {
 	// ---- 系统界面素材 (System*.bmp 等) ----
 	public static var system01:h2d.Tile = null;   // 320x64 窗口皮肤 (黑底白框)
 	public static var system02:h2d.Tile = null;   // 144x40 战斗 HUD (HP 条/脸图标/标签)
+	public static var system02Bmp:Null<BMPImage> = null; // 原始索引图 (HUD 底框肤色组重映射用, sub_466A41)
 	public static var damageFont:h2d.Tile = null; // 80x8 伤害数字 0-9
 	public static var effect01:h2d.Tile = null;   // 32x152 打击火花/状态文字
 	public static var system04:h2d.Tile = null;   // 40x32 KUNIO・RIKI 标志(背景平铺) + 5帧光标
@@ -59,6 +60,20 @@ class Assets {
 	public static var charSelBody:Null<BMPImage> = null; // CharSelBody.bmp 120x24 选人剪影 (8 流派列)
 
 	public static var onLoaded:Void->Void = null;
+
+	/**
+	 * HUD 头像底框条带 System02 (0,8,64,16) 按肤色组重映射调色板 (sub_466A41 L51757-51800):
+	 * C 侧对每个上场角色的肤色组 (char+498, SkinColor.txt 条目 id) 注册一份重映射条带,
+	 * 普通/双截龙/坠穴底框 (x=0/16/48) 都从该条带取; 美铃整块脸 (64,8,16,16) 只注册一份
+	 * 原调色板 (句柄 dword_4B9204+0), 不随组变。Face.bmp 五官不参与重映射。
+	 */
+	public static function system02SkinStrip(skinId:Int):h2d.Tile {
+		var bmp = system02Bmp;
+		if( bmp == null ) return system02;
+		var entries = skinColors.get(skinId);
+		if( entries == null ) return system02;
+		return kd.gfx.Bmp2Tile.get('sys02skin$skinId', bmp, Palette.applySkin(bmp.palette, entries), 0);
+	}
 
 	static function p2(s:Int):String {
 		return StringTools.lpad(Std.string(s), "0", 2);
@@ -101,7 +116,10 @@ class Assets {
 		Kd.load("Data/Double_Dragon_TP.dat", b -> TilePat.parse(b), tp -> { ddTp = tp; log('Double_Dragon_TP.dat ${tp.length} 模式'); });
 
 		Kd.load("Graphic/System01.bmp", b -> Bmp.parse(b), bmp -> { system01 = kd.gfx.Bmp2Tile.get("sys01", bmp, bmp.palette, -1); log('System01.bmp'); });
-		Kd.load("Graphic/System02.bmp", b -> Bmp.parse(b), bmp -> { system02 = kd.gfx.Bmp2Tile.get("sys02", bmp, bmp.palette, 0); log('System02.bmp'); });
+		Kd.load("Graphic/System02.bmp", b -> Bmp.parse(b), bmp -> {
+			system02Bmp = bmp;
+			system02 = kd.gfx.Bmp2Tile.get("sys02", bmp, bmp.palette, 0); log('System02.bmp');
+		});
 		Kd.load("Graphic/DamageFont.bmp", b -> Bmp.parse(b), bmp -> { damageFont = kd.gfx.Bmp2Tile.get("dmgfont", bmp, bmp.palette, 0); log('DamageFont.bmp'); });
 		Kd.load("Graphic/Effect01.bmp", b -> Bmp.parse(b), bmp -> { effect01 = kd.gfx.Bmp2Tile.get("eff01", bmp, bmp.palette, 0); log('Effect01.bmp'); });
 		Kd.load("Graphic/System04.bmp", b -> Bmp.parse(b), bmp -> { system04 = kd.gfx.Bmp2Tile.get("sys04", bmp, bmp.palette, -1); log('System04.bmp'); });

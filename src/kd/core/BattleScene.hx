@@ -165,12 +165,27 @@ class BattleScene {
 				}
 			}
 			battle.updateCamera();
-			hud.setFighters(battle.fighters);
-			// ?seek=N: 载入后同步推进 N tick (自动化截图用)
 			#if js
+			// HUD 调试: &boss=1|2 强制 bossType (美铃/双截龙专用脸), &ki=N 强制气条值
+			var q = js.Browser.location.search;
+			var mb = ~/[?&]boss=([0-9]+)/;
+			if( mb.match(q) && battle.fighters.length > 0 ) battle.fighters[0].bossType = Std.parseInt(mb.matched(1));
+			var mk = ~/[?&]ki=([0-9]+)/;
+			if( mk.match(q) && battle.fighters.length > 0 ) battle.fighters[0].kiValue = Std.parseInt(mk.matched(1));
+			var mst = ~/[?&]stock=([0-9]+)/;
+			if( mst.match(q) && battle.fighters.length > 0 ) battle.fighters[0].stock = Std.parseInt(mst.matched(1));
+			var mt = ~/[?&]taunt=([0-9]+)/;
+			if( mt.match(q) && battle.fighters.length > 0 ) battle.fighters[0].taunt(Std.parseInt(mt.matched(1)));
+			#end
+			hud.survivalMode = battle.survivalMode; // C mode==3: System01_S 底 + 仅槽 0 (sub_443E80 L38403)
+			hud.setFighters(battle.fighters);
+			// ?seek=N: 载入后同步推进 N tick (自动化截图用); &pause=1: seek 后冻结逻辑 (瞬态 HUD 验证)
+			#if js
+			if( js.Browser.location.search.indexOf("pause=1") >= 0 ) pauseLogic = true;
 			if( seekTicks > 0 ) {
 				pauseLogic = false;
 				for( i in 0...seekTicks ) tick(1 / 60);
+				if( js.Browser.location.search.indexOf("pause=1") >= 0 ) pauseLogic = true;
 			}
 			#end
 		});
@@ -179,8 +194,8 @@ class BattleScene {
 		battle.onHit = (atk, tgt) -> spawnHitFx(tgt);
 		battle.onKo = f -> {
 			trace('KO: ${f.name}');
-			hud.showKo(f.name);
 			koShown = true;
+			// 原版 KO 无横幅: 该槽 HUD 直接消失 (sub_443E80 L38407 存活检查), 结束时走 WIN 文本
 		};
 		if( mode == 1 ) battle.onFall = f -> { if( f.team == 0 ) kd.core.StoryData.pitCount++; };
 		battle.onFinish = team -> {
@@ -595,6 +610,7 @@ class BattleScene {
 				}
 			}
 		}
+		hud.survivalCur = battle.survivalStreak; // 生存统计块 (C mode==3, HUD L38610-38619)
 		hud.refresh(battle.fighters, null);
 
 		// 结束处理

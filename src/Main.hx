@@ -60,6 +60,9 @@ class Main extends hxd.App {
 				// &stage=N: 指定场地 (调试地图读取/伤害地面)
 				var ms = ~/[?&]stage=([0-9]+)/;
 				if( ms.match(q) ) game.stageId = Std.parseInt(ms.matched(1));
+				// &mode=N: 强制子模式 (2=生存 — 验证 HUD 生存统计块/仅槽0)
+				var mm = ~/[?&]mode=([0-9]+)/;
+				if( mm.match(q) ) game.mode = Std.parseInt(mm.matched(1));
 				game.gotoBattle();
 				return;
 			}

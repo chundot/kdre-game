@@ -69,6 +69,9 @@ class Fighter {
 	public var hp:Int;
 	public var maxHp:Int;
 	public var stock:Int = 0;                  // HP 库存 (packed 高位, 原版显示于血条右侧)
+	public var kiValue:Int = 0;                // word +600: DD 气条 0..300 (HUD 气条+等级字, sub_443E80 L38543)
+	public var tauntId:Int = 0;                // byte +556: 挑衅/回应台词 id (1..3 玩家, 128..133 CPU)
+	public var tauntTimer:Int = 0;             // byte +557: 台词 60 帧显示计时
 	public var punch:Int = 0;
 	public var kick:Int = 0;
 	public var thw:Int = 0;
@@ -213,7 +216,11 @@ class Fighter {
 				else if( hasSkill(0x81) ) { armorHits = 8; armorDamage = 50; }
 			}
 		}
+		if( tauntTimer > 0 ) tauntTimer--;
 		if( input == null ) return;
+
+		// 挑衅台词 (写点 L10563-10571): SELECT 按下 → 随机一句 (remake 近似; 台词显示 60 帧)
+		if( input.pressedSelect && brain == null ) taunt(Std.random(3) + 1);
 
 		switch( actionId ) {
 			case Aids.IDLE, Aids.IDLE_WINK, Aids.IDLE_LOOK:
@@ -1243,6 +1250,9 @@ class Fighter {
 	}
 
 	public function hurtFull(dmg:Int, from:Fighter, type:Int, ?se:String) {
+		// 气条 (sub_41261C L16543/16547): 受伤时攻守双方 +dmg/5+1
+		addKi(Std.int(dmg / 5) + 1);
+		if( from != null && from != this ) from.addKi(Std.int(dmg / 5) + 1);
 		// 霸体 (+558/+560, 12000-12008): 消耗次数/伤害阈值, 任一归零霸碎; 未破不进受击状态
 		if( armorHits > 0 || armorDamage > 0 ) {
 			armorHits--;
@@ -1612,8 +1622,32 @@ class Fighter {
 
 	public function setState(aid:Int) {
 		if( subActionId == aid ) return;
+		// 气条 (L13094-13098): 必杀行动 id>83 +5; 超必杀 id>203 另 -100 (发动门 ki>=100, L10888)
+		if( aid > 83 ) addKi(5);
+		if( aid > 203 ) addKi(-100);
 		subActionId = aid;
 		actionSerial++;
+	}
+
+	/**
+	 * 气条增减 (sub_4239D3 L23631-23659): 仅气功型 (bossType 2/3), clamp 0..300;
+	 * 等级 (值/100) 跨越时播 SE — 3 级 dword_4B9A00=表1 Click, 1/2 级 dword_4B9AB4=表46 Command01。
+	 */
+	public function addKi(delta:Int) {
+		if( bossType != 2 && bossType != 3 ) return;
+		var oldLv = Std.int(kiValue / 100);
+		kiValue += delta;
+		if( kiValue < 0 ) kiValue = 0;
+		if( kiValue > 300 ) kiValue = 300;
+		var lv = Std.int(kiValue / 100);
+		if( lv > oldLv ) kd.res.SoundBank.playSe(lv >= 3 ? "Click" : "Command01");
+	}
+
+	/** 挑衅/回应台词 (sub_4210A8 L22586-22591: +556=id, +557=60, 播 Command01) */
+	public function taunt(id:Int) {
+		tauntId = id;
+		tauntTimer = 60;
+		kd.res.SoundBank.playSe("Command01");
 	}
 
 	public function setStateHard(aid:Int) {

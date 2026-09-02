@@ -30,6 +30,7 @@ class BattleState extends h2d.Object {
 	var callout:h2d.Bitmap = null;
 	var calloutTile:h2d.Tile = null;
 	var winText:h2d.Object = null;
+	var winVeil:h2d.Graphics = null;
 	var winTeam = 0;
 	var knockoutRecorded = false;
 
@@ -87,6 +88,13 @@ class BattleState extends h2d.Object {
 		if( game.mode == 4 ) msg = team == 0 ? "1P WIN!!" : "CPU TEAM WIN!!";
 		winText = new h2d.Object(battle.root);
 		KFont.drawText(winText, 160, 168, msg, 4);
+		// 结算压暗 (sub_44B63F L41323-41326): +2520<240 且 mode!=3 → (0,168,320,176) alpha 0x20 恒显
+		if( game.mode != 2 ) {
+			winVeil = new h2d.Graphics(battle.root);
+			winVeil.beginFill(0x000000, 0x20 / 255.0);
+			winVeil.drawRect(0, 168, 320, 72);
+			winVeil.endFill();
+		}
 	}
 
 	public function tick() {
@@ -108,6 +116,7 @@ class BattleState extends h2d.Object {
 			if( winText != null ) winText.visible = Std.int(winTick / 10) % 2 == 0;
 			if( winTick >= WIN_LEN ) {
 				phase = 3;
+				if( winVeil != null ) winVeil.visible = false;
 				if( game.mode == 2 ) {
 					game.survivalStreak = battle.survivalStreak;
 					var d = game.survivalDifficulty;
