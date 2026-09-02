@@ -53,6 +53,11 @@ class Aids {
 	public static inline var HELD_AIR = 59;     // 被抓·正面 (57 配对; +324=攻方流派; 简化 tick28 结局→44)
 	public static inline var HOLD_WAIT = 75;    // 被持释放待机 (54/55 超时去向; F59/F60; >120→3)
 	public static inline var THROW_HOLDON = 58; // 投技/背后抓 (A+C 背后; TY 计时退出 64/56/20/16; TY3 tick16 释放受害)
+	public static inline var HOLD_FRONT = 52;   // 持人·正面抱 (空手按前命中弯腰者 15; A→57 骑乘, B→62 摇耍; >120→4)
+	public static inline var HOLD_BACK = 53;    // 持人·背后抱 (A→58 投技, B→63 摇耍, 方向→56; >120→4)
+	public static inline var HELD_FRONT2 = 54;  // 被持·正面 (52 配对; 无挣脱, tick>120→75; 被击不换态名单外)
+	public static inline var HELD_BACK2 = 55;   // 被持·背后 (53/56 配对; tick>120→75; 换态免役只扣血)
+	public static inline var HOLD_CARRY = 56;   // 举人头顶搬运 (53/56+方向进入; 松方向→53; 目标须 55)
 	public static inline var HIT_GUARD = 61;
 	public static inline var SHOCK1 = 62;
 	public static inline var SHOCK2 = 63;
@@ -64,7 +69,6 @@ class Aids {
 	public static inline var GUARD = 77;
 	public static inline var BOSS_COMBO = 97;    // Boss 系二段击 (奔跑/助跑跳 特技 0x28)
 	public static inline var CAROUSEL = 85;
-	public static inline var SPIN_LAUNCH = 89;
 	public static inline var ATK_BASE = 123;     // 123..143 攻击状态
 	public static inline var GROUND_KICK = 123;  // 地面踢默认 (踢树 default)
 	public static inline var AIR_KICK = 127;     // 空中踢 (普通跳 7 / 下落 50/51)
@@ -93,5 +97,6 @@ class Aids {
 	public static inline var QUAD_COMBO = 181;   // 四段连击 (踢侧特技 0x2E)
 	public static inline var HEAVY_KICK = 182;   // 指令抓投 (拳侧特技 0x2F マッハパンチII; 0xB6 无 case, 哨兵 else 35224)
 	public static inline var RUN_ROLL_CRASH = 187; // 冲刺翻滚撞墙 (特技 0x35)
-	public static inline var SPIN_LAUNCH_BOSS = 135;
+	public static inline var CONVULSE = 135;    // 痉挛 (被 62 摇耍强制进入; ±180 走动, tick>240→42; 27990-28043)
+	public static inline var CONVULSE2 = 89;    // 痉挛短 (被 63 摇耍强制进入; tick>120→42)
 }

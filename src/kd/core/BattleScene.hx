@@ -169,11 +169,15 @@ class BattleScene {
 			// HUD 调试: &boss=1|2 强制 bossType (美铃/双截龙专用脸), &ki=N 强制气条值
 			var q = js.Browser.location.search;
 			var mb = ~/[?&]boss=([0-9]+)/;
-			if( mb.match(q) && battle.fighters.length > 0 ) battle.fighters[0].bossType = Std.parseInt(mb.matched(1));
+			if( mb.match(q) && battle.fighters.length > 0 ) {
+				battle.fighters[0].bossType = Std.parseInt(mb.matched(1));
+				battle.fighters[0].applyBossBonus();
+			}
 			var mk = ~/[?&]ki=([0-9]+)/;
 			if( mk.match(q) && battle.fighters.length > 0 ) battle.fighters[0].kiValue = Std.parseInt(mk.matched(1));
 			var mst = ~/[?&]stock=([0-9]+)/;
-			if( mst.match(q) && battle.fighters.length > 0 ) battle.fighters[0].stock = Std.parseInt(mst.matched(1));
+			// HP word 模型: 库存 = word/256 → 注入 hp = N*256+200 (当前血 200)
+			if( mst.match(q) && battle.fighters.length > 0 ) battle.fighters[0].hp = Std.parseInt(mst.matched(1)) * 256 + 200;
 			var mt = ~/[?&]taunt=([0-9]+)/;
 			if( mt.match(q) && battle.fighters.length > 0 ) battle.fighters[0].taunt(Std.parseInt(mt.matched(1)));
 			#end
@@ -325,9 +329,9 @@ class BattleScene {
 		var f = new Fighter();
 		f.playerIdx = idx;
 		f.input = input;
-		// 故事模式自创角色: profile 数值直灌 (原版 sub_41D84A 经 +168 从 +11816 profile 装配)
+		// 故事模式自创角色: profile 数值直灌 (原版 sub_41D84A 经 +168 从 +11816 profile 装配; 不做流派补正)
 		if( mode == 1 && idx == 0 && kd.core.StoryData.playerDef != null ) {
-			f.setChar(kd.core.StoryData.playerDef, charId);
+			f.setChar(kd.core.StoryData.playerDef, charId, false);
 		} else {
 			f.setChar(def, charId);
 		}
@@ -420,6 +424,7 @@ class BattleScene {
 			f.setChar(def, cid);
 			var cBoss = e < S.finalBossTypes.length ? S.finalBossTypes[e] : 0;
 			f.bossType = S.finalDisplayBossType(cBoss);
+			f.applyBossBonus(); // BT3/4 → P/K/T+20, 防+10 (sub_41D84A 20922-20928)
 			f.playerIdx = -1;
 			f.brain = new kd.fighter.CpuBrain(f, S.difficulty + 1);
 			f.team = 1;

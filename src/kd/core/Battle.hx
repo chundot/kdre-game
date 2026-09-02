@@ -152,8 +152,9 @@ class Battle {
 			}
 		}
 
-		// 5. 攻击判定 (抓持释放已内置于 Fighter.tickState)
+		// 5. 攻击判定 (抓持释放已内置于 Fighter.tickState) + 抱持待命结算
 		detectAttacks();
+		resolveHolds();
 
 		// 6. 相机
 		updateCamera();
@@ -212,7 +213,41 @@ class Battle {
 		tgt.hurt(dmg, atk, type);
 		// 攻方命中停顿 (sub_407756 攻方调用): 受害霸体 → 7; 连打(255)不停; 其余 = a3+28 (攻方 +256 默认 6)
 		atk.hitStop = Config.hitStop ? (type == -1 ? 0 : (armored ? 7 : 6)) : 0;
+		// 空手按前命中 (+248==0) → 抱持待命 (12405-12417): 徒手/地面/未持人/按前方向
+		if( type == 0 && !atk.holdWeapon && !atk.airborne && atk.holding == null && atk.heldBy == null
+			&& atk.holdPending == null && tgt.heldBy == null && atk.input != null
+			&& ((atk.facing > 0 && atk.input.right) || (atk.facing < 0 && atk.input.left)) ) {
+			atk.holdPending = tgt;
+			atk.holdPendingTicks = 40;
+		}
 		if( onHurt != null ) onHurt(tgt);
+	}
+
+	/**
+	 * 抱持待命结算 (战斗循环 40969-40976 + sub_41242D/sub_412502 16475-16533):
+	 * 目标进入弯腰态 15 → 攻 52/53 (朝向相同=背后抱 53, 美铃体格强制正面 52), 受害 54/55。
+	 */
+	function resolveHolds() {
+		for( f in fighters ) {
+			var t = f.holdPending;
+			if( t == null ) continue;
+			if( f.dead || t.dead || t.heldBy != null || t.team == f.team || f.holding != null
+				|| --f.holdPendingTicks <= 0 ) {
+				f.holdPending = null;
+				continue;
+			}
+			var st = t.subActionId != t.actionId ? t.subActionId : t.actionId;
+			if( st != Aids.HIT_BEND ) continue; // 目标未弯腰 → 仅清 +304, 待命继续 (16480-16486)
+			f.holdPending = null;
+			var front = f.facing != t.facing || f.bossType == 1;
+			// C 直接写 +432 (sub_41242D/412502), 不经受击管线 — 必须立即落状态:
+			// 受害者带 hitStop 时 pending 提交不了, 持人者配对检查 (52↔54) 会立刻超时解散
+			f.setStateHard(front ? Aids.HOLD_FRONT : Aids.HOLD_BACK);
+			t.setStateHard(front ? Aids.HELD_FRONT2 : Aids.HELD_BACK2);
+			t.heldBy = f;
+			f.holding = t;
+			kd.res.SoundBank.playSe("Tsukami");
+		}
 	}
 
 	/**
@@ -245,8 +280,8 @@ class Battle {
 			case 124, 128: air ? f.punch + Std.int(f.punch * f.jmp / 200) : f.punch;
 			case 129: f.kick + Std.int(f.kick * f.agl * f.jmp / 10000);
 			case 130: f.punch + Std.int(f.punch * f.agl * f.jmp / 10000);
-			case 125: f.kick;  // 奔跑踢无独立 +240 记录, 按站立踢 (近似)
-			case 126: f.punch; // 奔跑拳同上
+			case 125: f.kick + Std.int(f.kick * f.agl / 200);  // 125 奔跑踢 tick1 (27009-27012)
+			case 126: f.punch + Std.int(f.punch * f.agl / 200); // 126 奔跑拳 tick1 (27165-27175); 体格1 减半分支未接
 			case 134: Std.int((f.stateArg0 == 1 ? f.kick : f.punch) * 3 / 2);
 			case 144: air ? Std.int(f.kick * f.jmp / 200) + Std.int(f.kick / 2) : Std.int(f.kick / 2);
 			case 145: air ? Std.int(f.punch * f.jmp / 200) + Std.int(f.punch / 2) : Std.int(f.punch / 2);
@@ -255,6 +290,9 @@ class Battle {
 			case 165: air ? Std.int(f.punch * f.jmp / 100) + Std.int(f.punch * 7 / 5)
 				: Std.int(f.punch * 7 / 5) + Std.int(f.punch * f.agl / 200);
 			case 166: Std.int(f.punch * f.agl / 200) + Std.int(f.punch / 3);
+			// 57 骑乘/58 投技 tick1 伤害基数 ×投/100 (13809-13813/14444 区): TY0→28/38, 1→27/35, 2→26/30, 3→30/40
+			case 57: Std.int((switch( f.type ) { case 1: 27; case 2: 26; case 3: 30; default: 28; }) * f.thw / 100);
+			case 58: Std.int((switch( f.type ) { case 1: 35; case 2: 30; case 3: 40; default: 38; }) * f.thw / 100);
 			// 其余特技招: 无 +240 记录, 拳系按拳/踢系按踢 (近似)
 			case 97, 160, 161, 162, 163, 179, 187, 200: f.punch;
 			case 152, 157, 159, 177, 181: f.kick;
@@ -310,25 +348,33 @@ class Battle {
 	function hitCooldown(aid:Int):Int {
 		return switch( aid ) {
 			case 144, 145, 166: 8;
+			case 57, 58: 12; // 骑乘/投技多段重拳 (C 每 12..15 tick 再命中, 13809-14149)
 			default: 600;
 		};
 	}
 
 	/**
-	 * 击飞类型 (a3+4 = 攻方 +248, 命中时随攻击数据传给受害者分派表):
-	 *   123/124/127/128 站立拳踢 +248=0 (26152/25795) → 轻击硬直;
-	 *   134 抓投 +248=1 (26435); 129/130 助跑跳 +248=2 (26896); 144/145/166 连打 +248=-1 (166 tick22→2);
-	 *   146 滑铲 +248=1; 155/165 +248=3; 其余特技/奔跑/空中/武器招按击飞 1 (近似)。
+	 * 击飞类型 (a3+4 = 攻方 +248, 命中时随攻击数据传给受害者分派表; 逐招锚点见 docs/logic.md §3.6):
+	 *   123/124/127/128 站立拳踢 =0 (26152/25795); 132/133/139/168/174/175 =0;
+	 *   131/134/140/141/146/150/151/154 =1; 129/130/135/164 =2;
+	 *   125/126 奔跑拳踢 =3 (27013/27177), 155/165 =3, BO2/3 → 0 (27016-27021/27178-27183);
+	 *   152 =17 (29730); 156 =5 (29915); 144/145 连打 =-1 (28668/29048); 166 tick22→2 其余 -1 (30947);
+	 *   170/176-179/181 =-1 (31328/31562-31619/32720); 84/85 =1 (28145/28304);
+	 *   其余特技招无 +248 记录, 近似 1。
 	 */
 	function hitType(atk:Fighter):Int {
 		return switch( atk.actionId ) {
-			case 123, 124, 127, 128: 0;
-			case 134, 146: 1;
-			case 129, 130: 2;
-			case 155, 165: 3;
+			case 123, 124, 127, 128, 132, 133, 139, 168, 174, 175: 0;
+			case 131, 134, 140, 141, 146, 150, 151, 154: 1;
+			case 129, 130, 135, 164: 2;
+			case 125, 126, 155, 165: (atk.bossType == 2 || atk.bossType == 3) ? 0 : 3;
+			case 152: 17;
+			case 156: 5;
 			case 144, 145: -1;
+			case 170, 176, 177, 178, 179, 181: -1;
 			case 166: atk.animTick >= 22 ? 2 : -1;
-			case 125, 126, 152, 157, 159, 160, 161, 162, 163, 177, 179, 181, 187, 97, 167, 170, 174, 175, 176, 200: 1;
+			case 84, 85: 1;
+			case 157, 159, 160, 161, 162, 163, 187, 97, 167, 200: 1;
 			default: 0;
 		}
 	}
