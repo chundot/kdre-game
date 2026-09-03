@@ -300,7 +300,11 @@ class Fighter {
 			case Aids.GUARD:
 				var holdGuard = input.cDown
 					|| ((input.aDown || input.bDown) && kd.core.Config.attackButtonGuard);
-				if( !holdGuard ) setState(Aids.IDLE);
+				// 10790-10800: 退出 = 防御键计时器≤0 且 vx==0 (滑行/移动中松键维持防御);
+				// AttackButtonGuard 开启时另需 +444>18 最短驻留。去向 4/50, 复刻就近回待机
+				if( !holdGuard && velX == 0
+					&& (!kd.core.Config.attackButtonGuard || animTick > 18) )
+					setState(Aids.IDLE);
 			case Aids.GRAB1, Aids.GRAB2: // 50/51 落地缓冲: tick≥5 输入使能 (C tick==5 置 +412/+404)
 				if( animTick >= 5 && !airborne ) handleGroundInput(true);
 			case Aids.HOLD_FRONT, Aids.HOLD_BACK, Aids.HOLD_CARRY:
@@ -717,9 +721,12 @@ class Fighter {
 	function attackFromButtons(groundOnly:Bool = false) {
 		var inp = input;
 		if( inp == null ) return;
+		// AI 虚拟键无新按窗口 (10411-10412: v48=v53=+153 直取, 按住期间恒视为新按)
+		// → CPU 按住 cDown 即可入/重回防御; 人类仍走 pressedC 边沿 (10498-10505 的 0<x<5 窗口)
+		var cPress = inp.pressedC || (brain != null && inp.cDown);
 		if( inp.pressedA && inp.cDown ) { grab(); return; }
 		if( inp.pressedC && inp.aDown ) { grab(); return; }
-		if( inp.pressedC ) { setState(Aids.GUARD); return; }
+		if( cPress ) { setState(Aids.GUARD); return; }
 		if( inp.pressedA && (!inp.bDown || groundOnly) ) { punchAttack(); return; }
 		if( inp.pressedB && (!inp.aDown || groundOnly) ) { kickAttack(); return; }
 	}

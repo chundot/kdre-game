@@ -103,7 +103,11 @@ class StoryConfigState extends h2d.Object {
 		cursorIcon.y = 68 + (sel - scrollOffset) * 16;
 		upArrow.y = 56;
 		downArrow.y = 173;   // 8*byte7+8*byte5-11 (63311-63319)
-		// ▲▼ 闪烁 (原版 L63301-63319: tick/5%2==0 才画); 滚动箭头仅在可滚动方向显示
+		updateArrows();
+	}
+
+	/** ▲▼ 滚动条件 + tick/5%2 闪烁门 (sub_4805DF L63301-63319) — 原版随光标绘制每帧求值, 须逐 tick 刷新 */
+	function updateArrows() {
 		var blink = (Std.int(tickCount / 5) % 2) == 0;
 		upArrow.visible = (scrollOffset > 0) && blink;
 		downArrow.visible = (scrollOffset < ITEMS.length - 7) && blink;

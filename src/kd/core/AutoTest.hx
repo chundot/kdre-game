@@ -79,6 +79,13 @@ class AutoTest {
 		var hitCount = 0;
 		var koCount = 0;
 		var koTick = -1;
+		// 防御回合统计 (CpuBrain 对峙块: 按住应成段, 短回合占比高 = 闪烁)
+		var guardEpisodes = 0;
+		var guardShort = 0;
+		var guardTicks = 0;
+		var guardMax = 0;
+		var guardPrev = [false, false];
+		var guardLen = [0, 0];
 		battle.onHurt = f -> hitCount++;
 		battle.onKo = f -> {
 			koCount++;
@@ -95,6 +102,19 @@ class AutoTest {
 		var started = false;
 		while( battle.tick < maxTick && !battle.finished ) {
 			battle.tickBattle();
+			for( fi in 0...2 ) {
+				var ff = fi == 0 ? f1 : f2;
+				var g = ff.actionId == Aids.GUARD;
+				if( g ) {
+					if( !guardPrev[fi] ) { guardEpisodes++; guardLen[fi] = 0; }
+					guardLen[fi]++;
+					guardTicks++;
+					if( guardLen[fi] > guardMax ) guardMax = guardLen[fi];
+				} else if( guardPrev[fi] && guardLen[fi] <= 2 ) {
+					guardShort++;
+				}
+				guardPrev[fi] = g;
+			}
 			if( !started && battle.tick > 0 ) {
 				started = true;
 				trace('[AUTOTEST] 战斗开始 tick=${battle.tick} f1(${f1.name}) vs f2(${f2.name})');
@@ -111,6 +131,7 @@ class AutoTest {
 		var dxs = Std.int(Math.abs(f1.x - f2.x));
 		var dys = Std.int(Math.abs(f1.y - f2.y));
 		trace('间距 dx=$dxs 纵深差 dy=$dys | f1 aid=${f1.actionId} aidT=${f1.animTick} | f2 aid=${f2.actionId}');
+		trace('防御回合: episodes=$guardEpisodes short(≤2tick)=$guardShort ticks=$guardTicks max=$guardMax');
 		var battleOk = hitCount > 3 && (koCount >= 1 || f1.hp < f1.maxHp || f2.hp < f2.maxHp);
 		var ok = battleOk && statePhysics.ok && storyFlow.ok;
 		trace('[AUTOTEST] ' + (ok ? 'PASS ✓ (战斗闭环: 出拳→受击→扣血→OK)' : 'FAIL ✗ (战斗未交互)'));
@@ -119,6 +140,7 @@ class AutoTest {
 		js.Syntax.code("window.__kdTest = {0}", {
 			ok: ok, battleOk: battleOk, statePhysics: statePhysics, storyFlow: storyFlow,
 			ticks: battle.tick, hits: hitCount, ko: koCount, finished: battle.finished,
+			guard: { episodes: guardEpisodes, short: guardShort, ticks: guardTicks, max: guardMax },
 			dx: dxs, dy: dys, hp1: f1.hp, hp2: f2.hp
 		});
 		#end
