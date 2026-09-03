@@ -1,20 +1,26 @@
 package kd.ui;
 
 /**
- * MatchupState — くみあわせひょう (复刻 KD.exe 状态 15: init sub_45B8F5 / 帧 sub_45BDE8 / 渲染 sub_45B98A)。
- * 每章对战表: 一行 = 一场比赛 = いちどにたたかうチームすう (2..4) 支队伍, 每队 2 名成员;
- * 2 队场画「成员＆成员 ＶＳ 成员＆成员」, 3-4 队场因窗宽所限每队只画 1 号成员 (复刻简化);
- * 玩家所在场的玩家队名字按 tick/5%2 闪烁 (L47339-47347); 每队名下显示 POINT;
- * ↑↓ 滚动 (Cursour SE), 确认 → sub_45C064 装配 → 状态 11 开战 (Click SE)。
+ * MatchupState — くみあわせひょう (复刻 KD.exe 状态 15: init sub_45B8F5 / 帧 sub_45BDE8 / 渲染 sub_45B98A L47250-47317)。
+ * 布局 (sub_45B98A):
+ * - 标题窗 tile(5,1,30,3) → px(40,8) 240×24; 标题 "$1だい　　かいせん$1　くみあわせ　ひょう" @ (80,16)
+ *   ($1 = ♥ 字形), 回合数 "%2d" 半宽叠画在「だい」后的留白 @ (104,16);
+ * - 面板 = 每场一块: いちどに==2 → 3 块 tile(5,6+6i,30,5) → px(40,48+48i) 240×40 (1 行条目);
+ *   3/4 队 → 2 块 tile(5,6+9i,30,8) → px(40,48+72i) 240×64 (2 行条目);
+ * - 条目 (j 队): x = 112*(j%2)+56, 名 y = 面板顶+28*(j/2)+12; 「名＆名」= 名@x + ＆@x+40 + 名@x+48;
+ *   POINT "%3d POINT" 半宽 @ (x+16, 名y+10); "ＶＳ" @ (148, 面板顶+28) (1 行面板时 y=顶+12);
+ * - 玩家队条目名由帧闪烁补画 (tick/5%2, L47339-47347); POINT 常显;
+ * - ↑↓ 字形 199/200 @ (156,48)/(156,172) 闪烁滚动 (Cursour SE); 确认 (Click) → sub_45C064 装配 → 状态 11;
+ * - 底部 (16,208)「たいせん　あいては　こうなりました」/ (16,224)「それでは　がんばってください」。
  */
 class MatchupState extends h2d.Object {
 
-	static final ARROW_UP = 198;
-	static final ARROW_DOWN = 200;
+	static final ARROW_UP = 199;   // ▲ (字形 198 是 "ＶＳ" 二字对)
+	static final ARROW_DOWN = 200; // ▼
 
 	var game:kd.core.Game;
 	var listRoot:h2d.Object;
-	var heroRoot:h2d.Object;
+	var panelRoot:h2d.Object;
 	var upArrow:h2d.Bitmap;
 	var downArrow:h2d.Bitmap;
 	var scrollOffset:Int = 0;
@@ -27,6 +33,12 @@ class MatchupState extends h2d.Object {
 		// 章抽签在首个 tick 进行 (battleIdx 指向玩家所在场); 16 章打完回模式菜单
 		KFont.ensure(() -> build());
 	}
+
+	/** 面板高瓦片数 (いちどに==2 → 5 / 其余 8, sub_45B98A) */
+	function panelTiles():Int return kd.core.StoryData.battleTeams == 2 ? 5 : 8;
+
+	/** 同屏面板数 */
+	function visCount():Int return kd.core.StoryData.battleTeams == 2 ? 3 : 2;
 
 	function heroPairNames():Array<String> {
 		// 玩家队名 = profile 名字 (自创) 或基础角色名 (点阵字体无 ASCII, 禁用英文回退)
@@ -49,32 +61,29 @@ class MatchupState extends h2d.Object {
 
 		UiKit.menuBackground(this);
 
-		// 标题窗 (5,1 / 30x3): 「だい○かいせん　くみあわせ　ひょう」 单串居中 (数字嵌在だい/かいせん之间)
+		// 标题窗 (40,8) 240×24; ♥だい○○かいせん♥ くみあわせ ひょう @ (80,16), 回合数半宽 @ (104,16)
 		UiKit.menuWindowTiles(this, 5, 1, 30, 3, true);
-		KFont.drawText(this, 160, 16, "だい" + KFont.fw(kd.core.StoryData.round) + "かいせん　くみあわせ　ひょう", 4);
+		KFont.drawText(this, 80, 16, "$1だい　　かいせん$1　くみあわせ　ひょう");
+		KFont.drawHalf(this, 104, 16, KFont.half2(kd.core.StoryData.round));
 
-		UiKit.menuWindowTiles(this, 4, 5, 32, 16, true);
+		// 面板窗 (静态): 每场一块, y=48+(高+1瓦片)*8*i
+		panelRoot = new h2d.Object(this);
+		var ph = panelTiles();
+		for( i in 0...visCount() )
+			UiKit.menuWindowTiles(panelRoot, 5, 6 + (ph + 1) * i, 30, ph, true);
 
-		upArrow = new h2d.Bitmap(KFont.sheet.sub(8 * (ARROW_UP % 16), 8 * Std.int(ARROW_UP / 16), 8, 8), this);
-		downArrow = new h2d.Bitmap(KFont.sheet.sub(8 * (ARROW_DOWN % 16), 8 * Std.int(ARROW_DOWN / 16), 8, 8), this);
+		upArrow = new h2d.Bitmap(KFont.glyphTile(ARROW_UP), this);
+		downArrow = new h2d.Bitmap(KFont.glyphTile(ARROW_DOWN), this);
 		upArrow.x = 156;
 		downArrow.x = 156;
+		upArrow.y = 48;
+		downArrow.y = 172;
 
 		listRoot = new h2d.Object(this);
-		heroRoot = new h2d.Object(this);
-		// 底部说明 (静态, 只画一次)
-		KFont.drawText(this, 16, 192, "たいせん　あいては　こうなりました");
-		KFont.drawText(this, 16, 208, "それでは　がんばってください");
+		// 底部说明 (静态, 只画一次; 黑底区 y200..240)
+		KFont.drawText(this, 16, 208, "たいせん　あいては　こうなりました");
+		KFont.drawText(this, 16, 224, "それでは　がんばってください");
 		refreshList();
-	}
-
-	/** 每场队伍块 x 坐标与 ＶＳ 分隔位置 (窗内沿 x≈40..248) */
-	static function layout(n:Int):{ xs:Array<Int>, vs:Array<Int> } {
-		return switch( n ) {
-			case 2: { xs: [40, 176], vs: [152] };
-			case 3: { xs: [40, 116, 192], vs: [92, 168] };
-			default: { xs: [40, 94, 148, 202], vs: [76, 130, 184] };
-		};
 	}
 
 	function refreshList() {
@@ -82,52 +91,38 @@ class MatchupState extends h2d.Object {
 		listRoot.removeChildren();
 		var S = kd.core.StoryData;
 		var bs = S.battles;
+		var vis = visCount();
+		var ph = panelTiles();
 		var blink = (Std.int(tickCount / 5) % 2) == 0;
 		upArrow.visible = (scrollOffset > 0) && blink;
-		downArrow.visible = (scrollOffset < bs.length - 3) && blink;
+		downArrow.visible = (scrollOffset + vis < bs.length) && blink;
 
-		// 每场占 40px 两行 (名字行 + POINT 行), 可见 3 场
-		for( i in 0...3 ) {
+		for( i in 0...vis ) {
 			var idx = scrollOffset + i;
 			if( idx >= bs.length ) break;
-			var y = 52 + i * 40;
+			var top = 48 + (ph + 1) * 8 * i;
 			var g = bs[idx];
 			var isHero = idx == S.battleIdx;
-			var lay = layout(g.length);
 			for( s in 0...g.length ) {
 				var teamIdx = g[s];
-				var x = lay.xs[s];
+				var x = 112 * (s % 2) + 56;           // 56 / 168 (sub_45B98A 条目列)
+				var y = top + 28 * Std.int(s / 2) + 12;
 				var mem = S.teams[teamIdx];
 				var heroBlock = isHero && teamIdx == 0;
-				// 玩家队名字组由闪烁层绘制 (原版 L47339-47347)
+				// 玩家队名字组由闪烁层绘制 (原版 L47339-47347); POINT 常显
 				if( !heroBlock ) {
 					KFont.drawText(listRoot, x, y, matchName(mem[0]));
-					if( g.length == 2 ) {
-						KFont.drawText(listRoot, x + 48, y, "＆");
-						KFont.drawText(listRoot, x + 64, y, matchName(mem[1]));
-					}
+					KFont.drawText(listRoot, x + 40, y, "＆");
+					KFont.drawText(listRoot, x + 48, y, matchName(mem[1]));
+				} else if( blink ) {
+					var names = heroPairNames();
+					KFont.drawText(listRoot, x, y, names[0]);
+					KFont.drawText(listRoot, x + 40, y, "＆");
+					KFont.drawText(listRoot, x + 48, y, names[1]);
 				}
-				// POINT (每队名下一行)
-				if( g.length == 2 ) KFont.drawText(listRoot, x, y + 12, KFont.fw(S.points[teamIdx]) + "　ＰＯＩＮＴ");
-				else KFont.drawText(listRoot, x, y + 12, KFont.fw(S.points[teamIdx]));
+				KFont.drawHalf(listRoot, x + 16, y + 10, KFont.half3(S.points[teamIdx]) + " POINT");
 			}
-			for( vi in 0...lay.vs.length ) KFont.drawText(listRoot, lay.vs[vi], y, "ＶＳ");
-
-			// 玩家队闪烁层 (tick/5%2)
-			if( isHero && blink ) {
-				var names = heroPairNames();
-				var hi = 0;
-				for( s in 0...g.length ) {
-					if( g[s] != 0 ) continue;
-					var x = lay.xs[s];
-					KFont.drawText(heroRoot, x, y, names[0]);
-					if( g.length == 2 ) {
-						KFont.drawText(heroRoot, x + 48, y, "＆");
-						KFont.drawText(heroRoot, x + 64, y, names[1]);
-					}
-					hi++;
-				}
-			}
+			KFont.drawText(listRoot, 148, top + 4 * ph - 4, "ＶＳ"); // v11+4*v14-4: 8 瓦片→顶+28 / 5 瓦片→顶+16
 		}
 	}
 
@@ -163,12 +158,13 @@ class MatchupState extends h2d.Object {
 		if( S.battles.length == 0 ) S.newChapter();
 
 		var bs = S.battles;
+		var vis = visCount();
 		var moved = false;
 		if( kd.core.InputEdge.pressed(hxd.Key.UP) || kd.core.InputEdge.pressed(hxd.Key.W) ) {
 			if( scrollOffset > 0 ) { scrollOffset--; moved = true; }
 		}
 		if( kd.core.InputEdge.pressed(hxd.Key.DOWN) || kd.core.InputEdge.pressed(hxd.Key.S) ) {
-			if( scrollOffset < bs.length - 3 ) { scrollOffset++; moved = true; }
+			if( scrollOffset < bs.length - vis ) { scrollOffset++; moved = true; }
 		}
 		if( moved ) kd.res.SoundBank.playSe("Cursour");
 		// 闪烁层每 tick 重画

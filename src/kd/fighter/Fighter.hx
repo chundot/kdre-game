@@ -1157,7 +1157,8 @@ class Fighter {
 				// 站立点消失 (坑): 转入下坠 (LABEL_565)
 				startFreeFall();
 			} else if( g != kd.stage.StageMap.WALL ) {
-				if( groundRefPx - g >= DROP_TOL ) {
+				// groundRefPx/g 均为 px, DROP_TOL=800 为 1/100 像素: 换算后比较 (C 17850-17852 脚底离地 ≥800=8px 转下落)
+				if( (groundRefPx - g) * 100 >= DROP_TOL ) {
 					// 脚底离地 ≥8px: 转下落 (C <800 吸附, 17850-17852)
 					startFreeFall();
 				} else {
@@ -1538,6 +1539,11 @@ class Fighter {
 				return;
 			default:
 		}
+		// 倒地压回短路 (sub_407756 12133-12142, 先于击飞类型分派): 受害 AID∈{44,46}→46 / {45,47}→47,
+		// 完全绕过击飞类型 switch; 46/47 不在命中描述符发射名单 → 无速度写入, 只扣血压回倒地循环
+		// (追打不击飞, 只能靠 132/133 追打加时 +470)。攻方 +259==3 升级旁路复刻未建模, 恒走压回。
+		if( actionId == Aids.HELD_FRONT || actionId == Aids.HELD_BEHIND ) aid = Aids.HELD_BEHIND;
+		else if( actionId == Aids.HELD_SIDE || actionId == Aids.HELD_SIDE2 ) aid = Aids.HELD_SIDE2;
 		if( actionId > 31 && actionId < 43 && actionId >= aid ) return;
 		if( aid == Aids.S30 ) { // 类型 12 表里反转: 受害朝向与击退方向同时取反 (12181-12183)
 			facing = -facing;

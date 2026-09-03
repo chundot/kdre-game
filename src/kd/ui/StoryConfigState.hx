@@ -7,8 +7,11 @@ package kd.ui;
  *   ＣＰＵチームのくみあわせ(ファイル/ランダム) ぶきのかず(0..8) さんかするチームすう(2..16)
  *   いちどにたたかうチームすう(2..4, 总队伍数强制为其倍数) がったいわざのしよう(OFF/ON)
  *   ちけいダメージ(なし/あり) そくしちけい(あり/なし)
- * - 光标 `>>` 实心 (sub_4805DF); 滚动箭头 ▲▼ 按 tick/5%2 闪烁 (L63301-63319, 10 帧周期);
- * - 任意项上确认 → 自创编辑流程 (+112==3 → +108=13, L57271-57289); 取消 → 模式菜单。
+ * - 光标 `>>` 实心 (sub_4805DF): x=76, y=68+16×(光标−滚动); 滚动箭头 ▲▼ 字形 199/200 @ x=164,
+ *   ▲ y=56 / ▼ y=173, tick/5%2 闪烁 (L63301-63319);
+ * - 布局 (sub_4803D8 63223-63265): 项名 x=88 / 值 x=216 (均左对齐, 数值走半宽 Font01 sub_47BC5A) /
+ *   行 y=68+16i, 可见 7 行逐行滚动; 标题左锚定 (112,28) (63235-63239);
+ * - 任意项上确认 → 自创编辑流程 (+112==3 → +108=13, L57271-57289); **原版无取消出口** (57271-57301 无取消分支)。
  */
 class StoryConfigState extends h2d.Object {
 
@@ -62,18 +65,18 @@ class StoryConfigState extends h2d.Object {
 
 		UiKit.menuBackground(this);
 
-		// 标题窗 (sub_47482E: 0x4B3E50 ストーリーモードコンフィグ)
+		// 标题窗 (sub_47482E: 0x4B3E50 ストーリーモードコンフィグ; 左锚定 (112,28) 63235-63239)
 		UiKit.menuWindowTiles(this, 12, 2, 17, 4, true);
-		KFont.drawText(this, 160, 26, "ストーリーモードコンフィグ", 4);
+		KFont.drawText(this, 112, 28, "ストーリーモードコンフィグ");
 
 		// 主窗 (25x16 → 可见 7 行 + 滚动)
 		UiKit.menuWindowTiles(this, 8, 7, 25, 16, true);
 
 		cursorIcon = new h2d.Bitmap(KFont.pairGlyphTile(">>"), this);
-		upArrow = new h2d.Bitmap(KFont.glyphTile(198), this);
+		upArrow = new h2d.Bitmap(KFont.glyphTile(199), this);  // ▲ (SJIS 0x81AA → 字形 199; 198 是 "ＶＳ")
 		downArrow = new h2d.Bitmap(KFont.glyphTile(200), this);
-		upArrow.x = 156;
-		downArrow.x = 156;
+		upArrow.x = 164;   // 4*byte6+8*byte4 (63305-63310)
+		downArrow.x = 164;
 
 		itemRoot = new h2d.Object(this);
 		refreshItems();
@@ -87,15 +90,19 @@ class StoryConfigState extends h2d.Object {
 		for( i in 0...7 ) {
 			var idx = scrollOffset + i;
 			if( idx >= ITEMS.length ) break;
-			var y = 66 + i * 16;
+			var y = 68 + i * 16;   // 8*byte5+12=68, 行距 16 (63236-63240)
 			KFont.drawText(itemRoot, 88, y, ITEMS[idx]);
-			var valStr = getValueString(idx);
-			if( valStr != "" ) KFont.drawRight(itemRoot, 240, y, valStr);
+			// 值列 x=216 左对齐 (byte29=19); 数字走半宽 Font01 (sub_47BC5A), 文本值走全角 (sub_47B91A)
+			if( idx >= 3 && idx <= 5 ) KFont.drawHalf(itemRoot, 216, y, getValueString(idx));
+			else {
+				var valStr = getValueString(idx);
+				if( valStr != "" ) KFont.drawText(itemRoot, 216, y, valStr);
+			}
 		}
 		cursorIcon.x = 76;   // 项目文本 x=88 左侧 (原版 `>>` 实心光标 sub_4805DF)
-		cursorIcon.y = 66 + (sel - scrollOffset) * 16;
+		cursorIcon.y = 68 + (sel - scrollOffset) * 16;
 		upArrow.y = 56;
-		downArrow.y = 186;
+		downArrow.y = 173;   // 8*byte7+8*byte5-11 (63311-63319)
 		// ▲▼ 闪烁 (原版 L63301-63319: tick/5%2==0 才画); 滚动箭头仅在可滚动方向显示
 		var blink = (Std.int(tickCount / 5) % 2) == 0;
 		upArrow.visible = (scrollOffset > 0) && blink;
@@ -107,9 +114,9 @@ class StoryConfigState extends h2d.Object {
 			case 0: DIFFICULTIES[kd.core.StoryData.difficulty % DIFFICULTIES.length];
 			case 1: kd.core.StoryData.friendlyFire ? "ＯＮ" : "ＯＦＦ";
 			case 2: CPU_COMBOS[kd.core.StoryData.cpuCombo % CPU_COMBOS.length];
-			case 3: KFont.fw(kd.core.StoryData.weaponCount);
-			case 4: KFont.fw(kd.core.StoryData.totalTeams);
-			case 5: KFont.fw(kd.core.StoryData.battleTeams);
+			case 3: Std.string(kd.core.StoryData.weaponCount);
+			case 4: Std.string(kd.core.StoryData.totalTeams);
+			case 5: Std.string(kd.core.StoryData.battleTeams);
 			case 6: kd.core.StoryData.combineMove ? "ＯＮ" : "ＯＦＦ";
 			case 7: kd.core.StoryData.groundDamage ? "あり" : "なし";
 			case 8: kd.core.StoryData.instantKillGround ? "あり" : "なし";
@@ -181,9 +188,6 @@ class StoryConfigState extends h2d.Object {
 			kd.core.StoryData.editIdx = 0;
 			game.gotoStoryEdit(0);
 		}
-
-		if( kd.core.InputEdge.pressed(hxd.Key.K) || kd.core.InputEdge.pressed(hxd.Key.ESCAPE) ) {
-			game.gotoMenu();
-		}
+		// 原版此画面无取消出口 (57271-57301 v6==2 无分支): 只能确认进入编辑流程
 	}
 }

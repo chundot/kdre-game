@@ -16,6 +16,8 @@ import kd.res.Kd;
 class KFont {
 
 	public static var sheet:h2d.Tile = null;
+	/** 半宽 ASCII 字体 (原版 dword_4B9218 = Graphic/Font01.bmp, 256×24 = 32 列×3 行 8x8, 索引 c-32; sub_47B7ED) */
+	public static var halfSheet:h2d.Tile = null;
 
 	static var one:Map<String, Int> = new Map();
 	static var two:Map<String, Int> = new Map();
@@ -114,11 +116,22 @@ class KFont {
 			han.set(HANDAKUTEN.charAt(i), HANDAKUTEN.charAt(i + 1));
 			i += 2;
 		}
+		var pending = 2;
+		function oneDone() {
+			pending--;
+			if( pending <= 0 ) {
+				loaded = true;
+				var ws = waiters; waiters = [];
+				for( w in ws ) w();
+			}
+		}
+		Kd.load("Graphic/Font01.bmp", b -> Bmp.parse(b), bmp -> {
+			if( bmp != null ) halfSheet = Bmp2Tile.get("font01", bmp, bmp.palette, 0);
+			oneDone(); // 缺文件也放行, drawHalf 回退全角
+		});
 		Kd.load("Graphic/Font00.bmp", b -> Bmp.parse(b), bmp -> {
 			if( bmp != null ) sheet = Bmp2Tile.get("font00", bmp, bmp.palette, 0);
-			loaded = true;
-			var ws = waiters; waiters = [];
-			for( w in ws ) w();
+			oneDone();
 		});
 	}
 
@@ -217,6 +230,53 @@ class KFont {
 	public static function drawRight(parent:h2d.Object, rightX:Float, y:Float, text:String,
 			?shadow:Bool = false, ?color:Null<Int> = null):h2d.Object {
 		return drawText(parent, rightX, y, text, 8, shadow, color);
+	}
+
+	/**
+	 * 半宽 ASCII 一行 (原版 sub_47B7ED: Font01 字形, 8px/字符, 空格跳绘只进位)。
+	 * align: 0=左 / 2=半居中 / 4=居中 / 8=右对齐(x 为右缘)。非 ASCII 字符回退全角字形。
+	 */
+	public static function drawHalf(parent:h2d.Object, x:Float, y:Float, text:String, ?align:Int = 0):h2d.Object {
+		var root = new h2d.Object(parent);
+		if( sheet == null ) return root;
+		var startX = x;
+		if( align == 8 ) startX -= 8 * text.length;
+		else if( align & 2 != 0 ) startX -= 4 * text.length;
+		else if( align & 4 != 0 ) startX -= 8 * text.length;
+		var cx = startX;
+		for( i in 0...text.length ) {
+			var c = text.charCodeAt(i);
+			if( c >= 32 && c < 128 && c != " ".code ) {
+				if( halfSheet != null ) {
+					// Font01.bmp 实测 256×24 = 32 列 × 3 行 8x8: row0=0x20..0x3F, row1=@A-Z, row2=a-z
+					var g = c - 32;
+					var b = new h2d.Bitmap(halfSheet.sub(8 * (g % 32), 8 * Std.int(g / 32), 8, 8), root);
+					b.x = cx;
+					b.y = y;
+				} else {
+					var g2 = one.get(text.charAt(i));
+					if( g2 != null ) emit(root, g2, cx, y, 1.0, null);
+				}
+			} else if( c < 32 || c >= 128 ) {
+				var g3 = one.get(text.charAt(i));
+				if( g3 != null ) emit(root, g3, cx, y, 1.0, null);
+			}
+			cx += 8;
+		}
+		return root;
+	}
+
+	/** C "%2d": 半宽右对齐两位 (不足补空格, 空格跳绘只进位) */
+	public static function half2(n:Int):String {
+		var s = Std.string(n);
+		return s.length >= 2 ? s : " " + s;
+	}
+
+	/** C "%3d": 半宽右对齐三位 */
+	public static function half3(n:Int):String {
+		var s = Std.string(n);
+		while( s.length < 3 ) s = " " + s;
+		return s;
 	}
 
 	static function emitLine(parent:h2d.Object, x:Float, y:Float, text:String, align:Int, alpha:Float, color:Null<Int>) {

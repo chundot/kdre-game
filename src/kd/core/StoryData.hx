@@ -55,7 +55,7 @@ class StoryData {
 	public static var difficulty:Int = 2;        // +11805 0=ちょやさ 1=やさしい 2=ふつう 3=むずかしい 4=ちょむず
 	public static var friendlyFire:Bool = false; // +11664 みかたどうしのあたりはんてい
 	public static var cpuCombo:Int = 0;          // +11807 0=ファイル 1=ランダム
-	public static var weaponCount:Int = 1;       // +11614 0..8
+	public static var weaponCount:Int = 4;       // +11614 0..8 (ctor 初值 4, 69804-69812)
 	public static var totalTeams:Int = 8;        // +11688 2..16 (いちどにたたかうチームすう 的倍数)
 	public static var battleTeams:Int = 4;       // +11812 2..4
 	public static var combineMove:Bool = true;   // +11660 がったいわざのしよう
@@ -184,13 +184,20 @@ class StoryData {
 		finalSetup = 0;
 	}
 
-	/** 建队 (totalTeams 支, 每队 2 人; roster 跳过 16..21 号 L46884-46897) */
+	/** 建队 (totalTeams 支, 每队 2 人; sub_45B65A L47192-47218: 跳过 16..21 号 + 玩家/同伴已选角色 + 跨队不重复) */
 	static function buildTeams() {
 		teams = [];
 		points = [];
 		var roster = [for( i in 0...Assets.chars.length ) i];
 		roster = roster.filter(function(i) return i < 16 || i > 21);
-		var pool = roster.copy();
+		// L47194-47200: 候选池排除玩家 (profile0+18) 与同伴/2P (profile1+18) 已选角色
+		var excl:Array<Int> = [];
+		for( m in 0...2 ) {
+			var b = profiles[m].baseCharId;
+			if( b > 0 ) excl.push(b - 1);
+		}
+		var legal = roster.filter(function(i) return excl.indexOf(i) < 0);
+		var pool = legal.copy();
 		for( t in 0...totalTeams ) {
 			var mem:Array<Int> = [];
 			for( m in 0...2 ) {
@@ -198,7 +205,8 @@ class StoryData {
 					var p = profiles[m];
 					mem.push(p.baseCharId > 0 ? p.baseCharId - 1 : 0);
 				} else {
-					if( pool.length == 0 ) pool = roster.copy();
+					// C 池耗尽无防护 (16 队×2 人 > 池上限时会死循环); 复刻兜底重装, 放行跨队重复
+					if( pool.length == 0 ) pool = legal.copy();
 					var pick = pool[Std.int(Math.random() * pool.length)];
 					pool.remove(pick);
 					mem.push(pick);
@@ -610,7 +618,7 @@ class StoryData {
 		if( o == null ) return false;
 		round = intField(o, "round", 0); pitCount = intField(o, "pitCount", 0); clearCount = intField(o, "clearCount", 0);
 		enemyBaseLevel = intField(o, "enemyBaseLevel", 0); difficulty = intField(o, "difficulty", 2);
-		friendlyFire = boolField(o, "friendlyFire", false); cpuCombo = intField(o, "cpuCombo", 0); weaponCount = intField(o, "weaponCount", 1);
+		friendlyFire = boolField(o, "friendlyFire", false); cpuCombo = intField(o, "cpuCombo", 0); weaponCount = intField(o, "weaponCount", 4);
 		totalTeams = intField(o, "totalTeams", 8); battleTeams = intField(o, "battleTeams", 4);
 		combineMove = boolField(o, "combineMove", true); groundDamage = boolField(o, "groundDamage", true);
 		instantKillGround = boolField(o, "instantKillGround", true); editMode = intField(o, "editMode", 1);

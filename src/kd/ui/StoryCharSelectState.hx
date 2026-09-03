@@ -39,7 +39,10 @@ class StoryCharSelectState extends h2d.Object {
 		this.game = game;
 		browseId = 0;
 		confirmSel = 0;
-		KFont.ensure(() -> build());
+		KFont.ensure(() -> {
+			normalizeBrowse();
+			build();
+		});
 	}
 
 	/** 当前显示的角色定义: 相位 0 = 自创 profile, 相位 1/3 = roster 档案值预览, legacy = 双选 */
@@ -55,11 +58,23 @@ class StoryCharSelectState extends h2d.Object {
 		return { def: Assets.chars[id % Assets.chars.length], palId: (currentSelectingPlayer == 0) ? game.p1Pal : game.p2Pal };
 	}
 
-	/** roster 浏览跳过 16..21 号 (原版 L46884-46897) */
+	/**
+	 * roster 浏览跳过 16..21 号 + profile0 已选角色 (原版 L46884-46898:
+	 * do-while 双条件 — Boss 段与 sub_475850(+11816)-1, 即玩家已选 ID 不再出现在后续扫描;
+	 * 2P 第二人因此不可能等于第一人, 1P 同伴不可能等于本人)。
+	 */
 	function stepBrowse(dir:Int) {
 		var n = Assets.chars.length;
-		browseId = (browseId + n + dir) % n;
-		while( browseId >= 16 && browseId <= 21 ) browseId = (browseId + n + dir) % n;
+		var taken = kd.core.StoryData.profiles[0].baseCharId; // +18 编码: >0=已选(角色 ID+1)
+		do {
+			browseId = (browseId + n + dir) % n;
+		} while( browseId >= 16 && browseId <= 21 || (taken > 0 && browseId == taken - 1) );
+	}
+
+	/** 进入相位 1/3 时光标避让已选角色 (原版 L46546-46549 的通用化) */
+	function normalizeBrowse() {
+		var taken = kd.core.StoryData.profiles[0].baseCharId;
+		if( taken > 0 && browseId == taken - 1 ) stepBrowse(1);
 	}
 
 	function build() {
@@ -208,6 +223,7 @@ class StoryCharSelectState extends h2d.Object {
 			game.storySelectPhase = 1;
 			browseId = 0;
 			confirmSel = 0;
+			normalizeBrowse();
 			refresh();
 		} else {
 			game.gotoMatchup();
