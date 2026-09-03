@@ -34,7 +34,6 @@ class BattleScene {
 
 	var koShown = false;
 	var finishTimer = 0;
-	var cameraInit = false;
 	public var onDone:(Int)->Void = null;
 	public var pauseLogic:Bool = false;
 	/** ?debugbox=1: 判定框调试覆盖 (攻击框红 / 受击框绿; 与 detectAttacks 同源) */
@@ -145,11 +144,14 @@ class BattleScene {
 			// 相机可视窗口 = 屏幕宽 320 (原版逻辑屏), 窄场景取场景宽
 			battle.viewW = stage.stageW < 320 ? stage.stageW : 320;
 			battle.map = stage.map;
+			// 镜头初值居中 (sub_488CCB L67274: scroll = 场宽/2−160); 原版先定镜头再出生,
+			// 角色按屏幕锚点相对镜头落位 (sub_452E9A 锚点 → sub_48655E screen→world)
+			battle.initCamera();
 			// 地图就绪后设置初始站位 (落到所在纵深的真实地面高度)
 			if( storyMulti || battleMulti || survivalMulti ) {
 				for( ps in pendingSpawn ) {
 					var pos = storySpawnPos(ps.slot, battle.fighters.length);
-					battle.placeFighterRow(ps.f, pos.x, pos.row);
+					battle.placeFighterRow(ps.f, pos.x + battle.cameraX, pos.row);
 					ps.f.facing = pos.facing;
 				}
 			} else {
@@ -166,7 +168,6 @@ class BattleScene {
 					if( f.sprite != null ) f.sprite.setShadow(stage.shadowTile);
 				}
 			}
-			battle.updateCamera();
 			#if js
 			// HUD 调试: &boss=1|2 强制 bossType (美铃/双截龙专用脸), &ki=N 强制气条值
 			var q = js.Browser.location.search;
@@ -540,10 +541,6 @@ class BattleScene {
 
 		// 逻辑 60fps 定步
 		if( !pauseLogic ) {
-			if( !cameraInit && stage.mapReady() ) {
-				cameraInit = true;
-				battle.updateCamera();
-			}
 			battle.tickBattle();
 			stage.tickObjs();
 		}

@@ -93,6 +93,9 @@ class Fighter {
 	// ---- 运行时状态 ----
 	public var dead:Bool = false;
 	public var hitStop:Int = 0;                // +474 硬直 (冻结提交+物理)
+	public var hitSlide:Bool = false;          // +475 冻结源于被击 (受害侧隔 tick 滑动标记, L12629/L12634)
+	public var hitThisTick:Bool = false;       // +268 本 tick 被打过 (L12097 置/L10375 清, 交换判定用)
+	public var machineRan:Bool = false;        // 本 tick 提交机是否推进 (冻结停机 L12652; memset/帧机随之停)
 	public var invuln:Int = 0;                 // 无敌帧
 	public var guardHits:Int = 0;              // +221 防御累计 (阈值 def/8+5)
 	public var koTick:Int = 0;
@@ -343,16 +346,27 @@ class Fighter {
 	 */
 	public function commitState() {
 		// 死亡跳过输入阶段 (tick() 提前返回) 但状态机照常推进: 78/79 闪烁 80 tick → 80 消滅 (15853-15872)
-		if( hitStop > 0 ) {
+		// +474 倒数在计时任务每 tick 无条件 -- (sub_40230C L10378-10384, 归 0 清 +475);
+		// 冻结只停「无 pending 时的 tick 前进」(sub_408F50 L12652) — pending 提交在 else 支 (L12672) 不受冻:
+		// 命中当 tick 受击态即提交并停在 tick1, 冻结束再推进
+		var frozen = hitStop > 0;
+		// 受击冻结滑动 (sub_40230C L10113-10114): +475 且 +474 为偶数 (判定先于 --) → 顺击退方向瞬移 100px
+		if( frozen && hitSlide && (hitStop & 1) == 0 ) wx += stateArg0 == 1 ? 100 : -100;
+		if( frozen ) {
 			hitStop--;
-			return;   // +474: 冻结提交 (animTick/状态) — 物理同 tick 冻结 (physics 检查)
+			if( hitStop == 0 ) hitSlide = false;
 		}
+		hitThisTick = false; // +268 单 tick 标记 (L10375 清, L12097 置) — 本 tick 命中阶段再置位
+		machineRan = false;
 		if( subActionId != actionId ) {
 			actionId = subActionId;
 			animTick = 1;   // 原版提交置 +444=1 (非 0), 同 tick 重入帧索引器
 			onEnterState();
+			machineRan = true; // 提交当 tick 段机/帧机照跑 (L12672-12676)
 		} else {
+			if( frozen ) return; // +474: 冻结帧推进 — 物理同 tick 冻结 (physics 检查)
 			animTick++;
+			machineRan = true;
 		}
 		applyTurns();
 		tickState();
@@ -403,7 +417,7 @@ class Fighter {
 				if( stateArg0 == 1 && animTick == 2 ) {
 					var src = battle != null && stateArg1 >= 0 && stateArg1 < battle.fighters.length
 						? battle.fighters[stateArg1] : null;
-					if( src != null ) scriptDamage(Std.int(4 * src.thw / Math.max(1, defense)), src, "Hit03");
+					if( src != null ) scriptDamage(throwDamage(src.thw, defense), src, "Hit03");
 					else kd.res.SoundBank.playSe("Hit03");
 				}
 				if( animTick >= 10 ) setState(Aids.HELD_SIDE);
@@ -480,7 +494,7 @@ class Fighter {
 					var h = heldBy;
 					// 摔击 (14745/14887): 编排直扣血 — +324==1 tick24 → Hit02, ==0 → Hit03; 324==2 无伤害
 					if( animTick == 24 && h.type != 2 )
-						scriptDamage(Std.int(4 * h.thw / Math.max(1, defense)), h, h.type == 1 ? "Hit02" : "Hit03");
+						scriptDamage(throwDamage(h.thw, defense), h, h.type == 1 ? "Hit02" : "Hit03");
 					// 释放 (无音效): TY0 ≥54 / TY1 ≥35 / TY2 >34
 					if( !dead && animTick >= (h.type == 0 ? 54 : h.type == 2 ? 34 : 35) ) {
 						heldBy.holding = null;
@@ -493,7 +507,7 @@ class Fighter {
 					setState(Aids.HELD_FRONT);
 				} else {
 					var h = heldBy;
-					var dmg = Std.int(4 * h.thw / Math.max(1, defense));
+					var dmg = throwDamage(h.thw, defense);
 					switch( stateArg1 ) {
 						case 1: // TY1 拳击 (14233-14270): tick5/tick24 摔伤 (+242/3, 2×+242/3); tick28 → 44
 							if( animTick == 5 || animTick == 24 )
@@ -591,7 +605,7 @@ class Fighter {
 					var t = holding;
 					dropHeld();
 					var fdir = facing > 0 ? 1 : -1;
-					t.hurtFull(Std.int(4 * thw / Math.max(1, t.defense)), this, 3);
+					t.hurtFull(throwDamage(thw, t.defense), this, 3);
 					t.velX = 340 * fdir; // hurtFull 按相对位置取向(背后→向后), 抛体应飞攻方正面, 校正
 					t.decX = -Std.int(340 / 30) * fdir;
 				}
@@ -1392,6 +1406,11 @@ class Fighter {
 	 * 编排直扣血 (sub_41261C 16536-16554): 投技链/骑乘续伤/摇耍/反弹等脚本伤害。
 	 * 与 hurtFull 的区别: 不走受击反应分派 (受害者保持被持态)、无命中停顿、不动霸体/连击计量。
 	 */
+	/** 摔投/脚本伤害: 4×投掷力/防御 (防御下限 1) — 原版各脚本伤害点内联同一式, 收拢避免多份互拷 */
+	public static function throwDamage(thw:Int, def:Int):Int {
+		return Std.int(4 * thw / Math.max(1, def));
+	}
+
 	public function scriptDamage(dmg:Int, from:Fighter, ?se:String) {
 		addKi(Std.int(dmg / 5) + 1);
 		if( from != null && from != this ) from.addKi(Std.int(dmg / 5) + 1);
@@ -1407,6 +1426,7 @@ class Fighter {
 
 	public function hurt(dmg:Int, from:Fighter, type:Int) {
 		if( invuln > 0 || dead ) return;
+		hitThisTick = true; // +268 本 tick 被击 (L12097; 交换时攻方调用保滑动用)
 		if( actionId == Aids.GUARD ) {
 			guardHits++;
 			// 破防阈值 = def/8 + 5 (+特技 0xA 再 +5) (sub_417924/8+5, 12015-12034); 超过 → 破防 +474=6
@@ -1440,6 +1460,7 @@ class Fighter {
 			if( breaking ) {
 				guardHits = 0;
 				hitStop = 6;
+				hitSlide = true; // 破防冻结同为受击侧 (破防 +474=6)
 			}
 			if( hp <= 0 ) ko();
 			return;
@@ -1464,6 +1485,7 @@ class Fighter {
 			if( hp <= 0 ) { hp = 0; ko(); return; }
 			// v26 霸体受害: +474=7 (12619; 美铃自身非连打 → 11, 12614)
 			hitStop = bossType == 1 ? (type == -1 ? 7 : 11) : 7;
+			hitSlide = true;
 			if( battle != null ) battle.onHurt(this);
 			return;
 		}
@@ -1492,8 +1514,19 @@ class Fighter {
 		kd.res.SoundBank.playSe(se != null ? se : (type == 1 ? "Hit02" : "Hit01"));
 		var lethal = hp <= 0;
 		if( lethal ) hp = 0; // sub_41261C (16536-16554): 只钳 0 不写状态
-		// +474 命中停顿 (12589-12629): 美铃受害 连打→7/其余→11; 美铃攻方→7; 常规 = a3+28(攻方+256 默认 6); 连打(255)不停
-		hitStop = bossType == 1 ? (type == -1 ? 7 : 11) : (from.bossType == 1 ? 7 : (type == -1 ? 0 : 6));
+		// +474 命中停顿 (12589-12629): 美铃受害 连打→7/其余→11; 美铃攻方→7; 常规 = 攻方 +256 默认 6。
+		// 连打(v27=255) 常规支不进块 → +474 不重写 (旧冻结继续倒数, 补刀不续杯); 进块者 +475=1 (L12629);
+		// v26 两支不受 KD.ini HitStop 门控, 常规支受 (byte_4B99C9, L12600)
+		if( bossType == 1 ) {
+			hitStop = type == -1 ? 7 : 11;
+			hitSlide = true;
+		} else if( from.bossType == 1 ) {
+			hitStop = 7;
+			hitSlide = true;
+		} else if( kd.core.Config.hitStop && type != -1 ) {
+			hitStop = 6;
+			hitSlide = true;
+		}
 		var dir = wx >= from.wx ? 1 : -1;
 		reactTo(reactionStateOf(type), type, dir); // 致死伤同样分派反应 (12145-12238 无 hp 分支; 站立死亡为原版边缘态)
 		if( lethal ) ko(); // 只置旗标/掉人/通知; 78/79 由死亡前置路由
@@ -1618,6 +1651,9 @@ class Fighter {
 				airborne = true;
 			default:
 		}
+		// C L12273-12321: 反应门通过即写 +432/+436/+444=0 — 同态反应也重启动画 (+444=0,
+		// 下次前进 ++→1 重播帧序, 不重跑入口表/速度); setState 对同态 no-op, 须手动置 0
+		if( subActionId == aid && actionId == aid ) animTick = 0;
 		setState(aid);
 	}
 

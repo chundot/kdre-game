@@ -30,8 +30,9 @@ class Battle {
 	public var onHit:(Fighter, Fighter)->Void = null;
 	public var onKo:(Fighter)->Void = null;
 	public var onFall:(Fighter)->Void = null;
-	/** attacker/target 槽对最近结算 {动作序号, 冷却截止} (C +453..460 命中冷却槽的等价模型)。 */
-	var lastHit:Map<String, { serial:Int, until:Int }> = new Map();
+	/** attacker/target 槽对最近结算 {动作序号, 冷却截止, 再击资格, 攻方槽号} (C +453..460 命中冷却槽等价模型)。
+	 * armed = 自上次命中后段首 memset 是否扫过 (+453 槽清零态); 命中即消耗, 下段 memset 重置。 */
+	var lastHit:Map<String, { serial:Int, until:Int, armed:Bool, atkIdx:Int }> = new Map();
 	/** 本场队伍全灭顺序 (先灭在前; 故事模式积分用, 原版 +13044 名次) */
 	public var elimOrder:Array<Int> = [];
 	/** みかたどうしのあたりはんてい (故事配置 +11664): ON 时攻击可命中同队 */
@@ -61,7 +62,7 @@ class Battle {
 	}
 	public var onLand:(Fighter)->Void = null;
 
-	public var cameraX:Float = 0;
+	public var cameraX:Int = 0; // 场景+28 卷动值 (整数像素; 投影 sub_48977D L67666: ScreenX = X/100 − 此值)
 	public var viewW = 320;
 	public var survivalMode:Bool = false;
 	public var survivalDifficulty:Int = 0;
@@ -223,6 +224,8 @@ class Battle {
 	}
 
 	public function tickBattle() {
+		// 镜头块位于 C 逻辑 tick 体前部 (sub_448929 L40313, 角色更新前); 结算期冻结 (状态机离开 case 11 后不再进 sub_448929)
+		if( !finished ) updateCamera();
 		tick++;
 		updateItems();
 
@@ -260,13 +263,17 @@ class Battle {
 		}
 
 		// 5. 攻击判定 (抓持释放已内置于 Fighter.tickState) + 抱持待命结算
+		// 段首 memset 扫描: 机推进且段首 tick → 该攻方所有旧命中条目重获再击资格 (C +453[8] 全清)
+		for( i in 0...fighters.length ) {
+			var mf = fighters[i];
+			if( mf.machineRan && isMemsetTick(mf) )
+				for( e in lastHit )
+					if( e.atkIdx == i ) e.armed = true;
+		}
 		detectAttacks();
 		resolveHolds();
 
-		// 6. 相机
-		updateCamera();
-
-		// 7. 队伍全灭顺序 (先灭先记) + 生存模式 CPU 延迟换人
+		// 6. 队伍全灭顺序 (先灭先记) + 生存模式 CPU 延迟换人
 		trackElim();
 		for( i in 0...respawnQueue.length ) respawnQueue[i].ticks--;
 		var i = respawnQueue.length - 1;
@@ -318,8 +325,15 @@ class Battle {
 		var armored = tgt.armorHits > 0 || tgt.armorDamage > 0;
 		var dmg = computeDamage(atk, tgt, attackPower(atk));
 		tgt.hurt(dmg, atk, type);
-		// 攻方命中停顿 (sub_407756 攻方调用): 受害霸体 → 7; 连打(255)不停; 其余 = a3+28 (攻方 +256 默认 6)
-		atk.hitStop = Config.hitStop ? (type == -1 ? 0 : (armored ? 7 : 6)) : 0;
+		// 攻方命中停顿 (sub_407756 攻方调用): 受害霸体(v26) → 7 不受 ini 门控 (L12619);
+		// 其余 HitStop 开且非连打(255) → +474=攻方+256 默认 6 (L12600/12625); 连打不停
+		if( armored ) {
+			atk.hitStop = 7;
+			atk.hitSlide = atk.hitThisTick; // +475: 攻方清滑动, 本 tick 也被击中(交换)则保留 (L12634/L12629)
+		} else if( Config.hitStop && type != -1 ) {
+			atk.hitStop = 6;
+			atk.hitSlide = atk.hitThisTick;
+		}
 		// 空手按前命中 (+248==0) → 抱持待命 (12405-12417): 徒手/地面/未持人/按前方向
 		if( type == 0 && !atk.holdWeapon && !atk.airborne && atk.holding == null && atk.heldBy == null
 			&& atk.holdPending == null && tgt.heldBy == null && atk.input != null
@@ -456,19 +470,23 @@ class Battle {
 		var e = lastHit.get(key);
 		if( e != null && e.serial == atk.actionSerial ) {
 			if( e.until > tick ) return false;
-			if( e.until <= 0 && !rehitClear(atk) ) return false;
+			// 同动作再击: 冷却 0 的多段招须等段首 memset 重发资格 (armed; C +453 槽清零后保持到再命中)
+			if( e.until <= 0 && !e.armed ) return false;
 		}
 		var cd = cooldownOf(atk);
-		lastHit.set(key, { serial: atk.actionSerial, until: cd > 0 ? tick + cd : 0 });
+		lastHit.set(key, { serial: atk.actionSerial, until: cd > 0 ? tick + cd : 0, armed: false, atkIdx: fighters.indexOf(atk) });
 		return true;
 	}
 
-	/** 连打系周期清槽表: 攻方本 tick 是否解除对当前目标的命中封锁 (145 变体差近似取默认周期) */
-	function rehitClear(atk:Fighter):Bool {
+	/** 连打/多段系段首 memset 判定 (145 变体差近似取默认周期)。仅当本 tick 提交机推进过
+	 * (冻结中段机停 L12652, memset 不执行); 置 armed 的时点在 tickBattle 统一扫, 命中时消耗。 */
+	function isMemsetTick(atk:Fighter):Bool {
 		var t = atk.animTick;
 		return switch( atk.actionId ) {
 			case 144, 145: t % 4 == 0;
 			case 166: t == 2 || t == 8 || t == 16 || t == 22;
+			// 181 四段连击: tick%4 (L32976; TY2 三段各 7 tick → 仅 4/11/18, L32816)
+			case 181: atk.type == 2 ? (t == 4 || t == 11 || t == 18) : t % 4 == 0;
 			default: false;
 		};
 	}
@@ -502,7 +520,7 @@ class Battle {
 	 */
 	function hitType(atk:Fighter):Int {
 		return switch( atk.actionId ) {
-			case 123, 124, 127, 128, 132, 133, 139, 142, 157, 162, 174, 175, 176, 178, 179, 181, 198, 200, 88: 0;
+			case 123, 124, 127, 128, 132, 133, 139, 142, 157, 162, 174, 175, 176, 178, 179, 198, 200, 88: 0;
 			case 131, 134, 140, 141, 146, 147, 149, 150, 151, 84, 163, 167, 169: 1;
 			case 154: (atk.bossType == 2 || atk.bossType == 3) ? 12 : 1;
 			case 129, 130, 135, 61, 89, 161, 187: 2;
@@ -521,27 +539,61 @@ class Battle {
 			case 201: 7;
 			case 144, 145, 148, 160, 168, 170, 177, 188: -1;
 			case 166: atk.animTick >= 22 ? 2 : -1;
+			// 四段连击: tick1 写 +248=255(连打) → 前段无停顿/轻击分级; 末段窗起写 0 (L32728/L33005,
+			// TY1 L32764=25, TY2 L32840=23, TY3 L32922=25) → 只有收尾重踢有停顿与击飞
+			case 181: atk.animTick >= [22, 25, 23, 25, 22][atk.type] ? 0 : -1;
 			case 91: atk.animTick >= 113 ? 1 : atk.animTick >= 75 ? 3 : 2;
 			default: 0;
 		}
 	}
 
+	/**
+	 * 镜头每逻辑 tick 更新 (C sub_448929 L40313-40365): 无目标点/无插值——统计屏幕左右 80px
+	 * 带内 (sx<80 / sx>240) 朝外侧移动者的平均 X 速度 (×100 定点, |vx| 钳 8000=80px/tick),
+	 * avg=v107/n 与 avg/100 均向零截断后直接平移; 有人贴死边 (sx≤8 → 左 / sx≥311 → 右,
+	 * L40330-40338) 时该向禁动 (L40362 旗标门)。消滅态(+432==80)除外, 78/79 濒死飞行仍计入。
+	 * 生存模式 (原版 +116==3 = 3=生存, 复刻 mode==2) 仅 0 号槽驱动 (L40323 循环条件)。
+	 */
 	public function updateCamera() {
-		if( stage == null || fighters.length == 0 ) return;
-		var minX = 999999.0, maxX = -999999.0;
-		for( f in fighters ) {
+		if( stage == null || stage.stageW <= 0 || fighters.length == 0 ) return;
+		var sum = 0, n = 0, hitL = false, hitR = false;
+		for( i in 0...fighters.length ) {
+			if( mode == 2 && i > 0 ) break;
+			var f = fighters[i];
 			if( f.gone() ) continue;
-			if( f.x < minX ) minX = f.x;
-			if( f.x > maxX ) maxX = f.x;
+			var sx = Std.int(f.wx / 100) - cameraX;
+			if( sx <= 8 ) hitL = true;
+			else if( sx >= 311 ) hitR = true;
+			var vx = f.velX;
+			if( (sx < 80 && vx < 0) || (sx > 240 && vx > 0) ) {
+				if( vx > 8000 ) vx = 8000;
+				else if( vx < -8000 ) vx = -8000;
+				sum += vx;
+				n++;
+			}
 		}
-		if( minX > maxX ) return;
-		var mid = (minX + maxX) / 2;
-		var w = stage.stageW;
-		var half = viewW / 2;
-		cameraX = mid - half;
-		if( cameraX < 0 ) cameraX = 0;
-		if( cameraX > w - viewW ) cameraX = w - viewW;
-		if( stage != null ) stage.scrollX = cameraX;
+		if( n > 0 ) {
+			var avg = Std.int(sum / n);
+			if( (avg >= 0 || !hitR) && (avg <= 0 || !hitL) )
+				setScroll(cameraX + Std.int(avg / 100) + Std.int(viewW / 2));
+		}
+		stage.scrollX = cameraX;
+	}
+
+	/** 卷动写入钳位 (sub_486947 66276 模式 1): [0, 场宽−viewW]; a3=0 的无钳位路径是剧情脚本专用 */
+	function setScroll(centerPlus:Int) {
+		var half = Std.int(viewW / 2);
+		if( centerPlus <= half ) cameraX = 0;
+		else if( centerPlus + half < stage.stageW ) cameraX = centerPlus - half;
+		else cameraX = stage.stageW - viewW;
+	}
+
+	/** 开打初值: 居中 (sub_488CCB L67274 scroll = 场宽/2 − 160), 角色出生按屏幕锚点相对镜头反解 */
+	public function initCamera() {
+		if( stage == null || stage.stageW <= 0 ) return;
+		cameraX = 0;
+		setScroll(Std.int(stage.stageW / 2)); // 写入器收屏幕中心坐标, 自减 half → W/2 − 160
+		stage.scrollX = cameraX;
 	}
 
 	/**
