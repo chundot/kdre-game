@@ -238,13 +238,12 @@ class StoryCharSelectState extends h2d.Object {
 
 		if( phase == 0 ) {
 			// ステータス確認: いいです/いやです
-			if( kd.core.InputEdge.pressed(hxd.Key.LEFT) || kd.core.InputEdge.pressed(hxd.Key.RIGHT)
-				|| kd.core.InputEdge.pressed(hxd.Key.A) || kd.core.InputEdge.pressed(hxd.Key.D) ) {
+			if( kd.core.UiInput.left() || kd.core.UiInput.right() ) {
 				confirmSel = (confirmSel + 1) % 2;
 				se.playSe("Cursour");
 				refresh();
 			}
-			if( kd.core.InputEdge.pressed(hxd.Key.J) || kd.core.InputEdge.pressed(hxd.Key.ENTER) ) {
+			if( kd.core.UiInput.ok() ) {
 				se.playSe("Click");
 				if( confirmSel == 0 ) {
 					nextFlow();
@@ -253,7 +252,7 @@ class StoryCharSelectState extends h2d.Object {
 					game.gotoStoryEdit(kd.core.StoryData.editIdx);
 				}
 			}
-			if( kd.core.InputEdge.pressed(hxd.Key.K) || kd.core.InputEdge.pressed(hxd.Key.ESCAPE) ) {
+			if( kd.core.UiInput.cancel() ) {
 				game.gotoStoryEdit(kd.core.StoryData.editIdx);
 			}
 			return;
@@ -261,17 +260,17 @@ class StoryCharSelectState extends h2d.Object {
 
 		if( phase == 1 || phase == 3 ) {
 			// roster 浏览
-			if( kd.core.InputEdge.pressed(hxd.Key.LEFT) || kd.core.InputEdge.pressed(hxd.Key.A) ) {
+			if( kd.core.UiInput.left() ) {
 				stepBrowse(-1);
 				se.playSe("Cursour");
 				refresh();
 			}
-			if( kd.core.InputEdge.pressed(hxd.Key.RIGHT) || kd.core.InputEdge.pressed(hxd.Key.D) ) {
+			if( kd.core.UiInput.right() ) {
 				stepBrowse(1);
 				se.playSe("Cursour");
 				refresh();
 			}
-			if( kd.core.InputEdge.pressed(hxd.Key.J) || kd.core.InputEdge.pressed(hxd.Key.ENTER) ) {
+			if( kd.core.UiInput.ok() ) {
 				se.playSe("Click");
 				if( phase == 1 ) {
 					// パートナー → profile1 (sub_475730 记 id+1) → 状态 15
@@ -284,14 +283,14 @@ class StoryCharSelectState extends h2d.Object {
 					if( game.storySelectPhase == 3 ) browseId = 0;
 				}
 			}
-			if( kd.core.InputEdge.pressed(hxd.Key.K) || kd.core.InputEdge.pressed(hxd.Key.ESCAPE) ) {
+			if( kd.core.UiInput.cancel() ) {
 				game.gotoStoryEdit(kd.core.StoryData.editIdx);
 			}
 			return;
 		}
 
 		// ---------- legacy 相位 (-1): かちぬき等直入 ----------
-		if( kd.core.InputEdge.pressed(hxd.Key.LEFT) || kd.core.InputEdge.pressed(hxd.Key.A) ) {
+		if( kd.core.UiInput.left() ) {
 			if( currentSelectingPlayer == 0 ) {
 				p1CharId = (p1CharId + Assets.chars.length - 1) % Assets.chars.length;
 			} else {
@@ -300,7 +299,7 @@ class StoryCharSelectState extends h2d.Object {
 			se.playSe("Cursour");
 			refresh();
 		}
-		if( kd.core.InputEdge.pressed(hxd.Key.RIGHT) || kd.core.InputEdge.pressed(hxd.Key.D) ) {
+		if( kd.core.UiInput.right() ) {
 			if( currentSelectingPlayer == 0 ) {
 				p1CharId = (p1CharId + 1) % Assets.chars.length;
 			} else {
@@ -310,7 +309,7 @@ class StoryCharSelectState extends h2d.Object {
 			refresh();
 		}
 
-		if( kd.core.InputEdge.pressed(hxd.Key.J) || kd.core.InputEdge.pressed(hxd.Key.ENTER) ) {
+		if( kd.core.UiInput.ok() ) {
 			se.playSe("Click");
 			if( currentSelectingPlayer == 0 && !game.p2Cpu ) {
 				currentSelectingPlayer = 1;
@@ -323,7 +322,7 @@ class StoryCharSelectState extends h2d.Object {
 			}
 		}
 
-		if( kd.core.InputEdge.pressed(hxd.Key.K) || kd.core.InputEdge.pressed(hxd.Key.ESCAPE) ) {
+		if( kd.core.UiInput.cancel() ) {
 			if( currentSelectingPlayer == 1 ) {
 				currentSelectingPlayer = 0;
 				refresh();

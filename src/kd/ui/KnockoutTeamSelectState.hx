@@ -42,10 +42,10 @@ class KnockoutTeamSelectState extends h2d.Object {
 
 	public function tick() {
 		if( !built || game.inTransition() ) return;
-		var ok = kd.core.InputEdge.pressed(hxd.Key.J) || kd.core.InputEdge.pressed(hxd.Key.ENTER);
-		var cancel = kd.core.InputEdge.pressed(hxd.Key.K) || kd.core.InputEdge.pressed(hxd.Key.ESCAPE);
-		var reroll = kd.core.InputEdge.pressed(hxd.Key.L);
-		var start = kd.core.InputEdge.pressed(hxd.Key.SPACE) || kd.core.InputEdge.pressed(hxd.Key.SHIFT);
+		var ok = kd.core.UiInput.ok();
+		var cancel = kd.core.UiInput.cancel();
+		var reroll = kd.core.InputEdge.pressed(kd.core.Config.keyBindings[0][6]); // 再抽选 = 防御键 (默认 L)
+		var start = kd.core.UiInput.start();
 		if( reroll && teamIdx < 4 ) {
 			game.knockout.randomizeTeam(teamIdx);
 			kd.res.SoundBank.playSe("Cursour"); refresh();

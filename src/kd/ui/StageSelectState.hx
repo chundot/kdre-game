@@ -159,23 +159,23 @@ class StageSelectState extends h2d.Object {
 			return;
 		}
 
-		if( kd.core.InputEdge.pressed(hxd.Key.LEFT) || kd.core.InputEdge.pressed(hxd.Key.A) ) {
+		if( kd.core.UiInput.left() ) {
 			slideDir = -1; slideT = 1;
 			kd.res.SoundBank.playSe("Cursour"); // L43525/43532
 			renderStrip();
-		} else if( kd.core.InputEdge.pressed(hxd.Key.RIGHT) || kd.core.InputEdge.pressed(hxd.Key.D) ) {
+		} else if( kd.core.UiInput.right() ) {
 			slideDir = 1; slideT = 1;
 			kd.res.SoundBank.playSe("Cursour");
 			renderStrip();
-		} else if( kd.core.InputEdge.pressed(hxd.Key.UP) || kd.core.InputEdge.pressed(hxd.Key.W) ) {
+		} else if( kd.core.UiInput.up() ) {
 			bounceDir = -1; bounceT = 1;
 			kd.res.SoundBank.playSe("Cursour");
 			renderStrip();
-		} else if( kd.core.InputEdge.pressed(hxd.Key.DOWN) || kd.core.InputEdge.pressed(hxd.Key.S) ) {
+		} else if( kd.core.UiInput.down() ) {
 			bounceDir = 1; bounceT = 1;
 			kd.res.SoundBank.playSe("Cursour");
 			renderStrip();
-		} else if( kd.core.InputEdge.pressed(hxd.Key.J) || kd.core.InputEdge.pressed(hxd.Key.ENTER) ) {
+		} else if( kd.core.UiInput.ok() ) {
 			// 确认 (L43724: 播 Click → 状态 11); 「?」= 0 → 战斗装载随机 1..13 (sub_44508E L38877)
 			kd.res.SoundBank.playSe("Click");
 			game.stageId = selected == 0 ? Std.random(13) + 1 : selected;

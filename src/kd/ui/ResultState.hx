@@ -57,16 +57,16 @@ class ResultState extends h2d.Object {
 	public function tick() {
 		tickCount++;
 		if( game.mode == 2 ) {
-			if( kd.core.InputEdge.pressed(hxd.Key.J) || kd.core.InputEdge.pressed(hxd.Key.ENTER)
-				|| kd.core.InputEdge.pressed(hxd.Key.K) || kd.core.InputEdge.pressed(hxd.Key.ESCAPE) ) game.gotoMenu();
+			if( kd.core.UiInput.ok()
+				|| kd.core.UiInput.cancel() ) game.gotoMenu();
 			return;
 		}
-		if( kd.core.InputEdge.pressed(hxd.Key.J) || kd.core.InputEdge.pressed(hxd.Key.ENTER) ) {
+		if( kd.core.UiInput.ok() ) {
 			game.winHistory.push(winTeam);
 			// 再来一局 (同一配置)
 			game.gotoBattle();
 		}
-		if( kd.core.InputEdge.pressed(hxd.Key.K) || kd.core.InputEdge.pressed(hxd.Key.ESCAPE) ) {
+		if( kd.core.UiInput.cancel() ) {
 			game.gotoMenu();
 		}
 	}

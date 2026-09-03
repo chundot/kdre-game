@@ -40,7 +40,7 @@ class KnockoutFinalState extends h2d.Object {
 
 	public function tick() {
 		if( !built || game.inTransition() ) return;
-		if( kd.core.InputEdge.pressed(hxd.Key.J) || kd.core.InputEdge.pressed(hxd.Key.ENTER) ) {
+		if( kd.core.UiInput.ok() ) {
 			kd.res.SoundBank.playSe("Click");
 			if( phase == 0 ) { phase = 1; refresh(); }
 			else game.playKnockoutEnd();

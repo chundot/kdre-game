@@ -160,17 +160,17 @@ class MatchupState extends h2d.Object {
 		var bs = S.battles;
 		var vis = visCount();
 		var moved = false;
-		if( kd.core.InputEdge.pressed(hxd.Key.UP) || kd.core.InputEdge.pressed(hxd.Key.W) ) {
+		if( kd.core.UiInput.up() ) {
 			if( scrollOffset > 0 ) { scrollOffset--; moved = true; }
 		}
-		if( kd.core.InputEdge.pressed(hxd.Key.DOWN) || kd.core.InputEdge.pressed(hxd.Key.S) ) {
+		if( kd.core.UiInput.down() ) {
 			if( scrollOffset < bs.length - vis ) { scrollOffset++; moved = true; }
 		}
 		if( moved ) kd.res.SoundBank.playSe("Cursour");
 		// 闪烁层每 tick 重画
 		refreshList();
 
-		if( kd.core.InputEdge.pressed(hxd.Key.J) || kd.core.InputEdge.pressed(hxd.Key.ENTER) ) {
+		if( kd.core.UiInput.ok() ) {
 			kd.res.SoundBank.playSe("Click");
 			startBattle();
 		}

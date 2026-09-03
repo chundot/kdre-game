@@ -13,14 +13,18 @@ class Kd {
 	static var queue : Array<(Void->Void)->Void> = [];
 	static var running = false;
 	public static var root = "/KD/";
+	/** 加载/解析失败的文件 (Assets.checkDone 汇总报错, 避免 404 时白屏无限轮询) */
+	public static var failures:Array<String> = [];
 
 	public static function load<T>(path:String, parse:Bytes->T, cb:T->Void) {
 		queue.push((done:Void->Void) -> {
 			fetch(path, bytes -> {
+				if( bytes == null ) fail(path);
 				var r : T = try parse(bytes) catch(e:Dynamic) {
-					trace('[KD] PARSE FAIL $path : $e');
+					fail(path, e);
 					null;
 				}
+				// 失败也回调 null: 完成计数型调用方 (StageView.load 的 remain) 依赖回调必达
 				cb(r);
 				done();
 			});
@@ -31,11 +35,17 @@ class Kd {
 	public static function loadText(path:String, cb:String->Void) {
 		queue.push((done:Void->Void) -> {
 			fetch(path, bytes -> {
+				if( bytes == null ) fail(path);
 				cb(bytes == null ? null : bytesToSjis(bytes));
 				done();
 			});
 		});
 		pump();
+	}
+
+	static function fail(path:String, ?e:Dynamic) {
+		if( failures.indexOf(path) < 0 ) failures.push(path);
+		trace('[KD] FAIL $path : $e');
 	}
 
 	public static function fetch(path:String, cb:Bytes->Void) {

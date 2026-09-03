@@ -191,12 +191,12 @@ class CharCreateState extends h2d.Object {
 		var grid = isKatakana ? KATAKANA_GRID : HIRAGANA_GRID;
 		var se = kd.res.SoundBank;
 
-		var up = kd.core.InputEdge.pressed(hxd.Key.UP) || kd.core.InputEdge.pressed(hxd.Key.W);
-		var down = kd.core.InputEdge.pressed(hxd.Key.DOWN) || kd.core.InputEdge.pressed(hxd.Key.S);
-		var left = kd.core.InputEdge.pressed(hxd.Key.LEFT) || kd.core.InputEdge.pressed(hxd.Key.A);
-		var right = kd.core.InputEdge.pressed(hxd.Key.RIGHT) || kd.core.InputEdge.pressed(hxd.Key.D);
-		var ok = kd.core.InputEdge.pressed(hxd.Key.J) || kd.core.InputEdge.pressed(hxd.Key.ENTER);
-		var cancel = kd.core.InputEdge.pressed(hxd.Key.K) || kd.core.InputEdge.pressed(hxd.Key.ESCAPE);
+		var up = kd.core.UiInput.up();
+		var down = kd.core.UiInput.down();
+		var left = kd.core.UiInput.left();
+		var right = kd.core.UiInput.right();
+		var ok = kd.core.UiInput.ok();
+		var cancel = kd.core.UiInput.cancel();
 
 		if( row == 4 ) {
 			// エディットしますか？ します/しません

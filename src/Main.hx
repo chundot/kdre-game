@@ -87,6 +87,29 @@ class Main extends hxd.App {
 			}
 			#end
 		};
+		// 资源加载失败屏: 默认字体绘制 (KFont 依赖的字体资源可能同样失败), 黑底列出缺失文件
+		Assets.onLoadFail = files -> {
+			var o = new h2d.Object(s2d);
+			var bg = new h2d.Graphics(o);
+			bg.beginFill(0x000000);
+			bg.drawRect(0, 0, 320, 240);
+			bg.endFill();
+			var title = new h2d.Text(hxd.res.DefaultFont.get(), o);
+			title.scale(0.5);
+			title.x = 8; title.y = 8;
+			title.textColor = 0xFF6060;
+			title.text = "ASSET LOAD FAILED";
+			var list = new h2d.Text(hxd.res.DefaultFont.get(), o);
+			list.scale(0.5);
+			list.x = 8; list.y = 24;
+			list.textColor = 0xFFFFFF;
+			list.text = files.slice(0, 8).join("\n") + (files.length > 8 ? "\n..." : "");
+			var hint = new h2d.Text(hxd.res.DefaultFont.get(), o);
+			hint.scale(0.5);
+			hint.x = 8; hint.y = 214;
+			hint.textColor = 0xB0B0B0;
+			hint.text = "serve via http://localhost:1234/game/ (not file://)";
+		};
 		Assets.loadAll();
 	}
 

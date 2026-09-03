@@ -137,7 +137,7 @@ class StoryConfigState extends h2d.Object {
 		tickCount++;
 		if( !built || game.inTransition() ) return;
 
-		if( kd.core.InputEdge.pressed(hxd.Key.UP) || kd.core.InputEdge.pressed(hxd.Key.W) ) {
+		if( kd.core.UiInput.up() ) {
 			sel = (sel + ITEMS.length - 1) % ITEMS.length;
 			if( sel < scrollOffset ) scrollOffset = sel;
 			else if( sel >= scrollOffset + 7 ) scrollOffset = sel - 6;
@@ -145,7 +145,7 @@ class StoryConfigState extends h2d.Object {
 			refreshItems();
 			updateDesc();
 		}
-		if( kd.core.InputEdge.pressed(hxd.Key.DOWN) || kd.core.InputEdge.pressed(hxd.Key.S) ) {
+		if( kd.core.UiInput.down() ) {
 			sel = (sel + 1) % ITEMS.length;
 			if( sel >= scrollOffset + 7 ) scrollOffset = sel - 6;
 			else if( sel < scrollOffset ) scrollOffset = sel;
@@ -155,8 +155,8 @@ class StoryConfigState extends h2d.Object {
 		}
 
 		var change = 0;
-		if( kd.core.InputEdge.pressed(hxd.Key.LEFT) || kd.core.InputEdge.pressed(hxd.Key.A) ) change = -1;
-		if( kd.core.InputEdge.pressed(hxd.Key.RIGHT) || kd.core.InputEdge.pressed(hxd.Key.D) ) change = 1;
+		if( kd.core.UiInput.left() ) change = -1;
+		if( kd.core.UiInput.right() ) change = 1;
 
 		if( change != 0 ) {
 			var S = kd.core.StoryData;
@@ -183,7 +183,7 @@ class StoryConfigState extends h2d.Object {
 			refreshItems();
 		}
 
-		if( kd.core.InputEdge.pressed(hxd.Key.J) || kd.core.InputEdge.pressed(hxd.Key.ENTER) ) {
+		if( kd.core.UiInput.ok() ) {
 			// 任意项确认 → 自创编辑流程 (原版 L57271-57289: +112==3 → +108=13)
 			kd.res.SoundBank.playSe("Click");
 			var players = game.storyPlayerCount;

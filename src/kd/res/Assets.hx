@@ -61,6 +61,9 @@ class Assets {
 	public static var charSelBody:Null<BMPImage> = null; // CharSelBody.bmp 120x24 选人剪影 (8 流派列)
 
 	public static var onLoaded:Void->Void = null;
+	/** 加载失败/超时回调 (参数=失败文件列表); 注册后失败时不再无限轮询白屏 */
+	public static var onLoadFail:Array<String>->Void = null;
+	static var startStamp = 0.0;
 
 	/**
 	 * HUD 头像底框条带 System02 (0,8,64,16) 按肤色组重映射调色板 (sub_466A41 L51757-51800):
@@ -81,6 +84,7 @@ class Assets {
 	}
 
 	public static function loadAll() {
+		startStamp = haxe.Timer.stamp();
 		Kd.loadText("CharData.txt", t -> { chars = CharData.parse(t); log('CharData ${chars.length} 角色'); });
 		Kd.loadText("Graphic/SkinColor.txt", t -> { skinColors = CharData.parseSkinColors(t); log('SkinColor ${Lambda.count(skinColors)} 条目'); });
 		Kd.loadText("Graphic/SpCharGraphic01.txt", t -> { spGraphic1 = CharData.parseSpCharGraphic(t); log('SpCharGraphic01(Misuzu) ${spGraphic1.length} 条'); });
@@ -164,6 +168,17 @@ class Assets {
 				var cb = onLoaded;
 				onLoaded = null;
 				cb();
+			}
+			return;
+		}
+		// 有失败文件或整体超时 →报错收场 (404/解析失败时不再无限轮询白屏)
+		if( Kd.failures.length > 0 || haxe.Timer.stamp() - startStamp > 20 ) {
+			var files = Kd.failures.length > 0 ? Kd.failures.copy() : ["(20s 超时, 部分资源未就位)"];
+			trace('[ASSETS] 加载失败: ${files.join(", ")}');
+			if( onLoadFail != null ) {
+				var cb = onLoadFail;
+				onLoadFail = null;
+				cb(files);
 			}
 			return;
 		}

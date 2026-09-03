@@ -105,16 +105,16 @@ class StoryRankingState extends h2d.Object {
 		tickCount++;
 		if( !built || game.inTransition() ) return;
 		var moved = false;
-		if( kd.core.InputEdge.pressed(hxd.Key.LEFT) || kd.core.InputEdge.pressed(hxd.Key.A) ) {
+		if( kd.core.UiInput.left() ) {
 			if( page > 0 ) { page--; moved = true; }
 		}
-		if( kd.core.InputEdge.pressed(hxd.Key.RIGHT) || kd.core.InputEdge.pressed(hxd.Key.D) ) {
+		if( kd.core.UiInput.right() ) {
 			if( page < pageMax() ) { page++; moved = true; }
 		}
 		if( moved ) kd.res.SoundBank.playSe("Cursour");
 		refresh();
 
-		if( kd.core.InputEdge.pressed(hxd.Key.J) || kd.core.InputEdge.pressed(hxd.Key.ENTER) ) {
+		if( kd.core.UiInput.ok() ) {
 			kd.res.SoundBank.playSe("Click");
 			if( viewOnly ) game.gotoAnteroom(game.lastRoundWinTeam, false);
 			else if( kd.core.StoryData.calculateExperience() ) game.gotoStoryLevelUp();

@@ -36,7 +36,7 @@ class StoryLevelUpState extends h2d.Object {
 
 	public function tick() {
 		if( !built || game.inTransition() ) return;
-		if( kd.core.InputEdge.pressed(hxd.Key.J) || kd.core.InputEdge.pressed(hxd.Key.ENTER) ) {
+		if( kd.core.UiInput.ok() ) {
 			kd.res.SoundBank.playSe("Click");
 			game.gotoAnteroom(game.lastRoundWinTeam);
 		}

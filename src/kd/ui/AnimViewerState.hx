@@ -150,23 +150,23 @@ class AnimViewerState extends h2d.Object {
 		var dirtyInfo = false;
 
 		// ←/→ 或 A/D: 切人物
-		if( kd.core.InputEdge.pressed(hxd.Key.LEFT) || kd.core.InputEdge.pressed(hxd.Key.A) ) {
+		if( kd.core.UiInput.left() ) {
 			charId = (charId + Assets.chars.length - 1) % Assets.chars.length;
 			applyGfx(); dirtyInfo = true;
 		}
-		if( kd.core.InputEdge.pressed(hxd.Key.RIGHT) || kd.core.InputEdge.pressed(hxd.Key.D) ) {
+		if( kd.core.UiInput.right() ) {
 			charId = (charId + 1) % Assets.chars.length;
 			applyGfx(); dirtyInfo = true;
 		}
 		// ↑/↓ 或 W/S: 切状态码
-		if( kd.core.InputEdge.pressed(hxd.Key.UP) || kd.core.InputEdge.pressed(hxd.Key.W) ) {
+		if( kd.core.UiInput.up() ) {
 			seqIdx--; tickInSeq = 0; dirtyInfo = true;
 		}
-		if( kd.core.InputEdge.pressed(hxd.Key.DOWN) || kd.core.InputEdge.pressed(hxd.Key.S) ) {
+		if( kd.core.UiInput.down() ) {
 			seqIdx++; tickInSeq = 0; dirtyInfo = true;
 		}
 		// J/Enter: 播放暂停; K: 单帧步进
-		if( kd.core.InputEdge.pressed(hxd.Key.J) || kd.core.InputEdge.pressed(hxd.Key.ENTER) ) {
+		if( kd.core.UiInput.ok() ) {
 			playing = !playing; dirtyInfo = true;
 		}
 		if( kd.core.InputEdge.pressed(hxd.Key.K) ) {

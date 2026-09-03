@@ -254,7 +254,7 @@ class CharSelectState extends h2d.Object {
 		var se = kd.res.SoundBank;
 
 		// 左右=换角色 (L39820/39845: Cursour)
-		if( kd.core.InputEdge.pressed(hxd.Key.LEFT) || kd.core.InputEdge.pressed(hxd.Key.A) ) {
+		if( kd.core.UiInput.left() ) {
 			if( !confirmed[activeSlot] ) {
 				charIds[activeSlot] = findNextChar(charIds[activeSlot], -1);
 				types[activeSlot] = Assets.chars[charIds[activeSlot]].typeId;
@@ -262,7 +262,7 @@ class CharSelectState extends h2d.Object {
 				refreshAllSlots();
 			}
 		}
-		if( kd.core.InputEdge.pressed(hxd.Key.RIGHT) || kd.core.InputEdge.pressed(hxd.Key.D) ) {
+		if( kd.core.UiInput.right() ) {
 			if( !confirmed[activeSlot] ) {
 				charIds[activeSlot] = findNextChar(charIds[activeSlot], 1);
 				types[activeSlot] = Assets.chars[charIds[activeSlot]].typeId;
@@ -272,14 +272,14 @@ class CharSelectState extends h2d.Object {
 		}
 
 		// 上下=换かくとうタイプ (L39847-39868: (type+方向+4)%4, Cursour)
-		if( kd.core.InputEdge.pressed(hxd.Key.UP) || kd.core.InputEdge.pressed(hxd.Key.W) ) {
+		if( kd.core.UiInput.up() ) {
 			if( !confirmed[activeSlot] ) {
 				types[activeSlot] = (types[activeSlot] + 3) % 4;
 				se.playSe("Cursour");
 				refreshAllSlots();
 			}
 		}
-		if( kd.core.InputEdge.pressed(hxd.Key.DOWN) || kd.core.InputEdge.pressed(hxd.Key.S) ) {
+		if( kd.core.UiInput.down() ) {
 			if( !confirmed[activeSlot] ) {
 				types[activeSlot] = (types[activeSlot] + 1) % 4;
 				se.playSe("Cursour");
@@ -288,7 +288,7 @@ class CharSelectState extends h2d.Object {
 		}
 
 		// J=锁定 (+2588=1, 光标前进到下一个未决槽; L39872-39874: Click)
-		if( kd.core.InputEdge.pressed(hxd.Key.J) || kd.core.InputEdge.pressed(hxd.Key.ENTER) ) {
+		if( kd.core.UiInput.ok() ) {
 			if( !confirmed[activeSlot] ) {
 				confirmed[activeSlot] = true;
 				se.playSe("Click");
@@ -309,7 +309,7 @@ class CharSelectState extends h2d.Object {
 		}
 
 		// K=解锁回退 (L39903/40059-40063: 无 SE; 复刻: 槽0 未决时退回菜单便于操作)
-		if( kd.core.InputEdge.pressed(hxd.Key.K) || kd.core.InputEdge.pressed(hxd.Key.ESCAPE) ) {
+		if( kd.core.UiInput.cancel() ) {
 			if( confirmed[activeSlot] ) {
 				confirmed[activeSlot] = false;
 				refreshAllSlots();

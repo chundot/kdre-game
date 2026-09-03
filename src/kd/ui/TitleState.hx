@@ -26,9 +26,8 @@ class TitleState extends h2d.Object {
 
 	public function tick() {
 		if( game.inTransition() ) return;
-		// 原版: P1 拳/踢/防御 (按钮 0/1/2); 复刻版映射 J/K/L + Enter/Space
-		if( kd.core.InputEdge.pressed(hxd.Key.J) || kd.core.InputEdge.pressed(hxd.Key.K) || kd.core.InputEdge.pressed(hxd.Key.L)
-			|| kd.core.InputEdge.pressed(hxd.Key.ENTER) || kd.core.InputEdge.pressed(hxd.Key.SPACE) ) {
+		// 原版: P1 任一动作键 (拳/踢/防御) 推进; 走键位表 (默认 J/K/L + Enter/Space)
+		if( kd.core.UiInput.any() ) {
 			// 确认音 (sub_453AAA L44168: 任意确认键播 Click 后转菜单)
 			kd.res.SoundBank.playSe("Click");
 			game.gotoMenu();

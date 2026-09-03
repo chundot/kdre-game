@@ -407,7 +407,7 @@ class ConfigState extends h2d.Object {
 			upArrow.visible = (scrollOffset > 0) && blink;
 			downArrow.visible = (scrollOffset < (ITEMS.length - 7)) && blink;
 
-			if( kd.core.InputEdge.pressed(hxd.Key.UP) || kd.core.InputEdge.pressed(hxd.Key.W) ) {
+			if( kd.core.UiInput.up() ) {
 				sel = (sel + ITEMS.length - 1) % ITEMS.length;
 				if( sel < scrollOffset ) scrollOffset = sel;
 				else if( sel >= scrollOffset + 7 ) scrollOffset = sel - 6;
@@ -416,7 +416,7 @@ class ConfigState extends h2d.Object {
 				refreshMainItems();
 				updateDesc();
 			}
-			if( kd.core.InputEdge.pressed(hxd.Key.DOWN) || kd.core.InputEdge.pressed(hxd.Key.S) ) {
+			if( kd.core.UiInput.down() ) {
 				sel = (sel + 1) % ITEMS.length;
 				if( sel >= scrollOffset + 7 ) scrollOffset = sel - 6;
 				else if( sel < scrollOffset ) scrollOffset = sel;
@@ -426,8 +426,8 @@ class ConfigState extends h2d.Object {
 			}
 
 			var change = 0;
-			if( kd.core.InputEdge.pressed(hxd.Key.LEFT) || kd.core.InputEdge.pressed(hxd.Key.A) ) change = -1;
-			if( kd.core.InputEdge.pressed(hxd.Key.RIGHT) || kd.core.InputEdge.pressed(hxd.Key.D) ) change = 1;
+			if( kd.core.UiInput.left() ) change = -1;
+			if( kd.core.UiInput.right() ) change = 1;
 			if( change != 0 ) {
 				switch( sel ) {
 					case 0: fpsDisplay = !fpsDisplay;
@@ -443,7 +443,7 @@ class ConfigState extends h2d.Object {
 				refreshMainItems();
 			}
 
-			if( kd.core.InputEdge.pressed(hxd.Key.J) || kd.core.InputEdge.pressed(hxd.Key.ENTER) ) {
+			if( kd.core.UiInput.ok() ) {
 				switch( sel ) {
 					case 0: fpsDisplay = !fpsDisplay; refreshMainItems();
 					case 1: speedIndex = (speedIndex + 1) % SPEEDS.length; refreshMainItems();
@@ -471,7 +471,7 @@ class ConfigState extends h2d.Object {
 				}
 			}
 
-			if( kd.core.InputEdge.pressed(hxd.Key.K) || kd.core.InputEdge.pressed(hxd.Key.ESCAPE) ) {
+			if( kd.core.UiInput.cancel() ) {
 				game.gotoMenu();
 			}
 		} else if( mode == 1 ) {
@@ -479,21 +479,21 @@ class ConfigState extends h2d.Object {
 			weaponUpArrow.visible = (weaponScrollRow > 0) && blink;
 			weaponDownArrow.visible = (weaponScrollRow < 3) && blink;
 
-			if( kd.core.InputEdge.pressed(hxd.Key.UP) || kd.core.InputEdge.pressed(hxd.Key.W) ) {
+			if( kd.core.UiInput.up() ) {
 				if( weaponSel >= 2 ) weaponSel -= 2;
 				if( Std.int(weaponSel / 2) < weaponScrollRow ) weaponScrollRow = Std.int(weaponSel / 2);
 				refreshWeaponMenu();
 			}
-			if( kd.core.InputEdge.pressed(hxd.Key.DOWN) || kd.core.InputEdge.pressed(hxd.Key.S) ) {
+			if( kd.core.UiInput.down() ) {
 				if( weaponSel + 2 < 14 ) weaponSel += 2;
 				if( Std.int(weaponSel / 2) >= weaponScrollRow + 4 ) weaponScrollRow = Std.int(weaponSel / 2) - 3;
 				refreshWeaponMenu();
 			}
-			if( kd.core.InputEdge.pressed(hxd.Key.LEFT) || kd.core.InputEdge.pressed(hxd.Key.A) ) {
+			if( kd.core.UiInput.left() ) {
 				if( weaponSel % 2 == 1 ) weaponSel -= 1;
 				refreshWeaponMenu();
 			}
-			if( kd.core.InputEdge.pressed(hxd.Key.RIGHT) || kd.core.InputEdge.pressed(hxd.Key.D) ) {
+			if( kd.core.UiInput.right() ) {
 				if( weaponSel % 2 == 0 && weaponSel + 1 < 14 ) weaponSel += 1;
 				refreshWeaponMenu();
 			}
@@ -509,7 +509,7 @@ class ConfigState extends h2d.Object {
 				refreshWeaponMenu();
 			}
 
-			if( kd.core.InputEdge.pressed(hxd.Key.K) || kd.core.InputEdge.pressed(hxd.Key.ESCAPE) ) {
+			if( kd.core.UiInput.cancel() ) {
 				mode = 0;
 				weaponRoot.visible = false;
 				mainRoot.visible = true;
@@ -547,19 +547,19 @@ class ConfigState extends h2d.Object {
 					updateDesc();
 				}
 			} else {
-				if( kd.core.InputEdge.pressed(hxd.Key.LEFT) || kd.core.InputEdge.pressed(hxd.Key.A) ) {
+				if( kd.core.UiInput.left() ) {
 					keyPlayerSel = (keyPlayerSel + kd.core.Config.keyBindings.length - 1) % kd.core.Config.keyBindings.length;
 					// 玩家列表切换音 (sub_44ED4D L42535: 列表滚动播 Cursour)
 					kd.res.SoundBank.playSe("Cursour");
 					refreshKeyMenu();
 				}
-				if( kd.core.InputEdge.pressed(hxd.Key.RIGHT) || kd.core.InputEdge.pressed(hxd.Key.D) ) {
+				if( kd.core.UiInput.right() ) {
 					keyPlayerSel = (keyPlayerSel + 1) % kd.core.Config.keyBindings.length;
 					kd.res.SoundBank.playSe("Cursour");
 					refreshKeyMenu();
 				}
 
-				if( kd.core.InputEdge.pressed(hxd.Key.J) || kd.core.InputEdge.pressed(hxd.Key.ENTER) ) {
+				if( kd.core.UiInput.ok() ) {
 					// 进入顺序捕获 (原版相位 1 设备选择 KB 固定, 直接相位 2)
 					kd.res.SoundBank.playSe("Click");
 					keyCaptureSlot = 0;
@@ -567,7 +567,7 @@ class ConfigState extends h2d.Object {
 					refreshKeyMenu();
 					updateDesc();
 				}
-				if( kd.core.InputEdge.pressed(hxd.Key.K) || kd.core.InputEdge.pressed(hxd.Key.ESCAPE) ) {
+				if( kd.core.UiInput.cancel() ) {
 					mode = 0;
 					keyRoot.visible = false;
 					mainRoot.visible = true;

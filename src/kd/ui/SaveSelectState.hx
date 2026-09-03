@@ -102,16 +102,16 @@ class SaveSelectState extends h2d.Object {
 	public function tick() {
 		tickCount++;
 		if( !built || game.inTransition() ) return;
-		var ok = kd.core.InputEdge.pressed(hxd.Key.J) || kd.core.InputEdge.pressed(hxd.Key.ENTER);
-		var cancel = kd.core.InputEdge.pressed(hxd.Key.K) || kd.core.InputEdge.pressed(hxd.Key.ESCAPE);
+		var ok = kd.core.UiInput.ok();
+		var cancel = kd.core.UiInput.cancel();
 
 		if( mode == 3 ) {
 			if( ok ) finishSave();
 			return;
 		}
 		if( mode == 2 ) {
-			if( kd.core.InputEdge.pressed(hxd.Key.LEFT) || kd.core.InputEdge.pressed(hxd.Key.A)
-				|| kd.core.InputEdge.pressed(hxd.Key.RIGHT) || kd.core.InputEdge.pressed(hxd.Key.D) ) {
+			if( kd.core.UiInput.left()
+				|| kd.core.UiInput.right() ) {
 				confirmYes = !confirmYes;
 				kd.res.SoundBank.playSe("Cursour");
 				refreshDescription();
@@ -128,22 +128,22 @@ class SaveSelectState extends h2d.Object {
 		}
 
 		// 光标音 (原版故事菜单态同模式: 光标移动播 Cursour)
-		if( kd.core.InputEdge.pressed(hxd.Key.UP) || kd.core.InputEdge.pressed(hxd.Key.W) ) {
+		if( kd.core.UiInput.up() ) {
 			var col = Std.int(sel / 3);
 			var row = (sel % 3 + 3 - 1) % 3;
 			sel = col * 3 + row;
 			kd.res.SoundBank.playSe("Cursour");
 			refreshCursor();
 		}
-		if( kd.core.InputEdge.pressed(hxd.Key.DOWN) || kd.core.InputEdge.pressed(hxd.Key.S) ) {
+		if( kd.core.UiInput.down() ) {
 			var col = Std.int(sel / 3);
 			var row = (sel % 3 + 1) % 3;
 			sel = col * 3 + row;
 			kd.res.SoundBank.playSe("Cursour");
 			refreshCursor();
 		}
-		if( kd.core.InputEdge.pressed(hxd.Key.LEFT) || kd.core.InputEdge.pressed(hxd.Key.A) ||
-			kd.core.InputEdge.pressed(hxd.Key.RIGHT) || kd.core.InputEdge.pressed(hxd.Key.D) ) {
+		if( kd.core.UiInput.left() ||
+			kd.core.UiInput.right() ) {
 			sel = (sel + 3) % 6;
 			kd.res.SoundBank.playSe("Cursour");
 			refreshCursor();

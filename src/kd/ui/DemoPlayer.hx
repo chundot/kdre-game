@@ -423,7 +423,7 @@ class DemoPlayer extends h2d.Object {
 		if( finished || !started ) return;
 
 		// 确认键跳过 (原版 sub_476DC7(0,0) → sub_4571BB)
-		if( kd.core.InputEdge.pressed(hxd.Key.J) || kd.core.InputEdge.pressed(hxd.Key.ENTER) || kd.core.InputEdge.pressed(hxd.Key.ESCAPE) ) {
+		if( kd.core.UiInput.ok() || kd.core.InputEdge.pressed(hxd.Key.ESCAPE) ) {
 			finish();
 			return;
 		}
