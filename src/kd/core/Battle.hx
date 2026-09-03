@@ -441,22 +441,50 @@ class Battle {
 	}
 
 	/**
-	 * 命中冷却 (C +453..460 8 槽模型的等价): 同一动作对同一目标在冷却期内只结算一次。
-	 * 连打系 (144/145/166) 冷却 8 tick (可再命中); 常规招 600 tick (一次动作一回, 动作切换换 serial)。
+	 * 命中冷却 (C +453..460/+461..468 槽, 2026-09 逐行核实):
+	 * 普通招 = 动作域封锁 — 命中写槽 +452 (每招 tick1 重置 255 哨兵 13090), 255 被递减环显式跳过
+	 * (11908-11912) = 本动作内永久封锁, 直到该招 case tick1 memset 清槽 (等效: 换动作 serial 解封)。
+	 * 连打系无冷却概念, 靠 case 周期 memset 破封锁 — 复刻按攻方 animTick 落在清槽表即解封:
+	 *   144 每 4 tick (28697); 145 默认/变体2/3 每 4 tick (29158/29229/29367; 变体1 周期7/变体4 周期6 近似取默认);
+	 *   166 tick 2/8/16/22 (30936-30942, 间隔 6/8/6)。
+	 * 真冷却 = tick1 写 +452 值, 每 tick 递减到 0 恢复可命中: 147=12 (29560), 204=5 (34350), 205=8 (34447);
+	 *   154/155/156/202 仅 BO2/3 = 8/5/10/8 (29783/29857/29926/34694, 否则 255 封锁); 201 恒 255 (34599) 单次。
+	 * 57/58 不走命中扫描 (tick1 脚本直扣 + 受害侧变体续伤), 12 仅为复刻多段近似。
 	 */
 	function claimHit(atk:Fighter, tgt:Fighter):Bool {
 		var key = fighters.indexOf(atk) + ":" + fighters.indexOf(tgt);
 		var e = lastHit.get(key);
-		if( e != null && e.serial == atk.actionSerial && tick < e.until ) return false;
-		lastHit.set(key, { serial: atk.actionSerial, until: tick + hitCooldown(atk.actionId) });
+		if( e != null && e.serial == atk.actionSerial ) {
+			if( e.until > tick ) return false;
+			if( e.until <= 0 && !rehitClear(atk) ) return false;
+		}
+		var cd = cooldownOf(atk);
+		lastHit.set(key, { serial: atk.actionSerial, until: cd > 0 ? tick + cd : 0 });
 		return true;
 	}
 
-	function hitCooldown(aid:Int):Int {
-		return switch( aid ) {
-			case 144, 145, 166: 8;
-			case 57, 58: 12; // 骑乘/投技多段重拳 (C 每 12..15 tick 再命中, 13809-14149)
-			default: 600;
+	/** 连打系周期清槽表: 攻方本 tick 是否解除对当前目标的命中封锁 (145 变体差近似取默认周期) */
+	function rehitClear(atk:Fighter):Bool {
+		var t = atk.animTick;
+		return switch( atk.actionId ) {
+			case 144, 145: t % 4 == 0;
+			case 166: t == 2 || t == 8 || t == 16 || t == 22;
+			default: false;
+		};
+	}
+
+	function cooldownOf(atk:Fighter):Int {
+		var bo23 = atk.bossType == 2 || atk.bossType == 3;
+		return switch( atk.actionId ) {
+			case 147: 12;
+			case 204: 5;
+			case 205: 8;
+			case 154: bo23 ? 8 : 0;
+			case 155: bo23 ? 5 : 0;
+			case 156: bo23 ? 10 : 0;
+			case 202: bo23 ? 8 : 0;
+			case 57, 58: 12; // C 为 tick1 脚本直扣无冷却; 复刻多段近似 (13809-14149)
+			default: 0;
 		};
 	}
 

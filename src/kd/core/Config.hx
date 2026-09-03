@@ -32,7 +32,7 @@ class Config {
 	 *  コンフィグ→キーコンフィグ 改键写这里, 战斗 PlayerInput 每 tick 读取 (原版 :42721 即时生效)。 */
 	public static var keyBindings:Array<Array<Int>> = [
 		[38, 40, 37, 39, 74, 75, 76, 90, 88, 16, 13], // 1P: ↑↓←→ + J/K/L + Z/X + Shift/Enter
-		[87, 83, 65, 68, 70, 71, 72, 75, 76, 17, 16], // 2P: WASD + F/G/H + K/L + Ctrl/Shift
+		[87, 83, 65, 68, 70, 71, 72, 81, 69, 17, 16], // 2P: WASD + F/G/H + Q/E + Ctrl/Shift (T4/T5 避让 1P K/L)
 		[89, 66, 71, 74, 65, 83, 68, 90, 88, 81, 87], // 3P: Y/B/G/J + A/S/D + Z/X + Q/W
 		[104, 98, 100, 102, 73, 79, 80, 75, 76, 56, 57], // 4P: Num8/2/4/6 + I/O/P + K/L + 8/9
 	];

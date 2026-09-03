@@ -12,7 +12,8 @@ class Main extends hxd.App {
 		hxd.Window.getInstance().title = "熱血格闘伝説 PC Remake (heaps.io)";
 		kd.core.Config.load();
 		#if js
-		js.Syntax.code("window.__cfg = {0}", kd.core.Config); // 调试句柄
+			js.Syntax.code("window.__cfg = {0}", kd.core.Config); // 调试句柄
+			js.Syntax.code("window.__key = {0}", hxd.Key);        // 调试句柄: 键状态 (keyPressed)
 		js.Syntax.code("window.__kf = {0}", kd.ui.KFont);     // 调试句柄
 		js.Syntax.code("window.__sb = {0}", kd.res.SoundBank); // 调试句柄: 音频
 		js.Syntax.code("window.__snd = {0}", hxd.snd.Manager.get()); // 调试句柄: 混音器

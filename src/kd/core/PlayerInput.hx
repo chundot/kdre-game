@@ -49,6 +49,14 @@ class PlayerInput {
 		var u = key(upKey()), d = key(downKey());
 		var a = key(aKey()), b = key(bKey()), c = key(cKey());
 		var st = key(startKey());
+		// 槽 7/8 = 专用合键 Trigger4 "A+B" / Trigger5 "A+C" (C 10485-10494 复制步):
+		// 按下时同 tick 点亮对应按钮计时器 (+233>0 → +230=+231; +234>0 → +230=+232),
+		// T4 → 拳+踢同沿 = 跳 (10955 v59&&v55), +400 不可用时落拳树; T5 → 拳+防 = 抓投/防御
+		var t4 = key(Config.keyBindings[idx][7]);
+		var t5 = key(Config.keyBindings[idx][8]);
+		a = a || t4 || t5;
+		b = b || t4;
+		c = c || t5;
 
 		pressedA = a && !aDown;
 		pressedB = b && !bDown;
