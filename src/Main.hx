@@ -68,7 +68,8 @@ class Main extends hxd.App {
 				return;
 			}
 			if( q.indexOf("anim=") >= 0 ) {
-				// 调试: 动画帧查看器 (?anim=1 或 ?anim=<人物号>; &st=<序列序号1起> &tk=<tick并暂停>)
+				// 调试: 动画帧查看器 (?anim=1 或 ?anim=<人物号>; &st=<序列序号1起> &tk=<tick并暂停>;
+				// &fr=<帧号>[&lib=<库号0..5>] = 单帧浏览模式: 大精灵直接显示该图库帧, 脱离状态序列)
 				var startChar = 0;
 				var m2 = ~/anim=([0-9]+)/;
 				if( m2.match(q) ) startChar = Std.parseInt(m2.matched(1)) - 1;
@@ -78,7 +79,13 @@ class Main extends hxd.App {
 				var startTick = -1;
 				var m4 = ~/[?&]tk=([0-9]+)/;
 				if( m4.match(q) ) startTick = Std.parseInt(m4.matched(1));
-				var viewer = new kd.ui.AnimViewerState(game, startChar, startSeq, startTick);
+				var startFrame = -1;
+				var m5 = ~/[?&]fr=([0-9]+)/;
+				if( m5.match(q) ) startFrame = Std.parseInt(m5.matched(1));
+				var startLib = 0;
+				var m6 = ~/[?&]lib=([0-9]+)/;
+				if( m6.match(q) ) startLib = Std.parseInt(m6.matched(1));
+				var viewer = new kd.ui.AnimViewerState(game, startChar, startSeq, startTick, startFrame, startLib);
 				game.installState(viewer);
 				return;
 			}
