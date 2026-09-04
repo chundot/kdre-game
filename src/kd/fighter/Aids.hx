@@ -4,6 +4,7 @@ package kd.fighter;
  * ActionID 常量 — 对应 KD.exe 反编译状态码 (sub_4097FE 0..83 / sub_426990 84..198)
  */
 class Aids {
+	public static inline var READY = 0;          // 开战准备待机 (sub_41BF1D 初始化, sub_408F50 16325-16375: F3 与 F70 呼吸交替, 120 tick 后转 4)
 	public static inline var IDLE = 3;
 	public static inline var IDLE_WINK = 4;
 	public static inline var IDLE_LOOK = 5;

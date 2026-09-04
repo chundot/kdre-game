@@ -1,5 +1,6 @@
 package kd.ui;
 
+import kd.fighter.Aids;
 import kd.fighter.Fighter;
 
 /**
@@ -109,6 +110,9 @@ class BattleState extends h2d.Object {
 			if( readyTick >= readyLen ) {
 				phase = 1;
 				if( callout != null ) callout.visible = false;
+				for( f in battle.battle.fighters ) {
+					if( f.actionId == Aids.READY ) f.setState(Aids.IDLE);
+				}
 			}
 		} else if( phase == 2 ) {
 			winTick++;

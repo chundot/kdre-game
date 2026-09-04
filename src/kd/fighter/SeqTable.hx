@@ -44,6 +44,8 @@ class SeqTable {
 		var spec01 = 1;
 		var defs:Array<SeqDef> = [
 			// ---------- 基础姿态与移动 (sub_4097FE, animations.md §3) ----------
+			// AID 0 开战准备待机 (sub_408F50 16325-16375): tick/8%3>1 ? F70 : F3; tick>=120 → SA=4 (IDLE_WINK)
+			S(Aids.READY, "战斗准备", true, base, [[16, [3]], [8, [70]]]),
 			S(Aids.IDLE, "待机", true, base, [[10000, [0]]]),
 			S(Aids.IDLE_WINK, "待机眨眼", true, base, [[10000, [4]]]),
 			S(Aids.IDLE_LOOK, "待机转头", true, base, [[10000, [3]]]),
@@ -416,6 +418,7 @@ class SeqTable {
 			if( aid == 126 ) return 46;
 		}
 		return switch( aid ) {
+			case Aids.READY: 120;
 			case 123, 127: [16, 16, 20, 24, 16][clampTy(ty)];
 			case 124, 128: [17, 17, 20, 20, 16][clampTy(ty)];
 			case 125, 126: 31;
@@ -439,6 +442,7 @@ class SeqTable {
 	public static function transitionNext(aid:Int, airborne:Bool, bossType:Int = 0):Int {
 		if( bossType == 1 && (aid == 124 || aid == 128 || aid == 126) ) return Aids.IDLE;
 		return switch( aid ) {
+			case Aids.READY: Aids.IDLE_WINK;
 			case 125, 126: Aids.IDLE_WINK;
 			case 168: Aids.GUARD;    // 防御反击回防
 			case 182: Aids.IDLE;     // 指令抓投退出 SA=3 (35280)

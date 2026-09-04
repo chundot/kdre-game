@@ -128,6 +128,11 @@ class BattleScene {
 			}
 		}
 
+		// 原版 sub_41BF1D: 开局所有角色进入状态 0 (Aids.READY 待机准备态)
+		for( f in battle.fighters ) {
+			f.setStateHard(Aids.READY);
+		}
+
 		if( survivalMulti ) {
 			battle.survivalMode = true;
 			battle.survivalDifficulty = survivalDifficulty;

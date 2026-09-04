@@ -410,6 +410,9 @@ class Fighter {
 			}
 		}
 		switch( actionId ) {
+			case Aids.READY:
+				// 0 开战准备待机 (16325-16375): 120 tick 倒计时, tick>=120 → SA=4 (IDLE_WINK)
+				if( animTick >= 120 ) setState(Aids.IDLE_WINK);
 			case Aids.IDLE, Aids.IDLE_WINK, Aids.IDLE_LOOK:
 				// 4/5 眨眼/转头: tick>60 → SA=3 (状态表 465/466 行); 投技(58 TY1/TY3)/连打(144/145)/持人打断出口皆入 4, 无此出口则永卡喘气态
 				if( actionId != Aids.IDLE && animTick > 60 ) setState(Aids.IDLE);
@@ -2007,6 +2010,30 @@ class Fighter {
 	public function resolveFrame():Int {
 		var aid = actionId;
 		var tick = animTick;
+
+		// 开战准备特化 (sub_408F50 16325-16375)
+		if( aid == Aids.READY ) {
+			if( holdWeapon ) {
+				frameId = (Std.int(tick / 8) % 3 > 1) ? 156 : 0;
+				specialOverlay = false;
+				return frameId;
+			}
+			if( bossType == 2 ) { // Double Dragon 1 (BO==2)
+				frameId = (Std.int(tick / 8) % 3 > 1) ? 117 : 116;
+				specialOverlay = true;
+				return frameId;
+			}
+			if( bossType == 3 || bossType == 4 ) { // Double Dragon 2 (BO==3/4)
+				frameId = (Std.int(tick / 8) % 3 > 1) ? 119 : 118;
+				specialOverlay = true;
+				return frameId;
+			}
+			if( bossType == 1 ) { // Misuzu
+				frameId = 0;
+				specialOverlay = false;
+				return frameId;
+			}
+		}
 
 		// 持械帧分支: 基础态 +135/215
 		var heldDelta = 0;
