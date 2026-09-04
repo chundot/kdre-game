@@ -224,13 +224,24 @@ class Fighter {
 
 	public function tick() {
 		if( dead ) return;
+		if( invuln > 0 ) invuln--;
+		if( damageCooldown > 0 ) damageCooldown--;
+		if( tauntTimer > 0 ) tauntTimer--;
+		// +474 命中冻结 (sub_402C05 入口 10378-10385): 倒数在输入阶段头部进行, 未归零时
+		// AI 决策/输入读取/动作分派整段 return — 命中反应 +432 pending 因此不会被下一 tick 的
+		// 走动/攻击指令覆盖 (站立受击偶发显示走动动画的根因); 归 0 清 +475 后放行该 tick 分派
+		if( hitStop > 0 ) {
+			// 冻结滑动 (sub_40230C L10113-10114): +475 且 +474 偶数 (判定先于倒数) → 顺击退方向瞬移 100px
+			if( hitSlide && (hitStop & 1) == 0 ) wx += stateArg0 == 1 ? 100 : -100;
+			hitStop--;
+			if( hitStop == 0 ) hitSlide = false; // L10383-10384 归 0 清 +475
+			if( hitStop > 0 ) return;
+		}
 		if( brain != null && !kd.core.Battle.inputLock ) {
 			if( input == null ) input = new kd.core.PlayerInput(-1);
 			brain.tick();
 		}
-		if( invuln > 0 ) invuln--;
-		if( damageCooldown > 0 ) damageCooldown--;
-		// 连击窗口衰减 (sub_402C05 尾 11886-11903): +220 每 tick --, 归零清 +216 并装填霸体 (特技 0x80/0x81)
+		// 连击窗口衰减 (sub_402C05 尾 11886-11903): 位于冻结门之后 — 冻结期随分派一起暂停
 		if( comboTimer > 0 ) {
 			comboTimer--;
 			if( comboTimer == 0 ) {
@@ -239,7 +250,6 @@ class Fighter {
 				else if( hasSkill(0x81) ) { armorHits = 8; armorDamage = 50; }
 			}
 		}
-		if( tauntTimer > 0 ) tauntTimer--;
 		if( input == null ) return;
 
 		// 挑衅台词 (写点 L10563-10571): SELECT 按下 → 随机一句 (remake 近似; 台词显示 60 帧)
@@ -346,16 +356,10 @@ class Fighter {
 	 */
 	public function commitState() {
 		// 死亡跳过输入阶段 (tick() 提前返回) 但状态机照常推进: 78/79 闪烁 80 tick → 80 消滅 (15853-15872)
-		// +474 倒数在计时任务每 tick 无条件 -- (sub_40230C L10378-10384, 归 0 清 +475);
+		// +474 倒数已移至 tick() 输入阶段头部 (sub_402C05 入口 10378-10385);
 		// 冻结只停「无 pending 时的 tick 前进」(sub_408F50 L12652) — pending 提交在 else 支 (L12672) 不受冻:
 		// 命中当 tick 受击态即提交并停在 tick1, 冻结束再推进
 		var frozen = hitStop > 0;
-		// 受击冻结滑动 (sub_40230C L10113-10114): +475 且 +474 为偶数 (判定先于 --) → 顺击退方向瞬移 100px
-		if( frozen && hitSlide && (hitStop & 1) == 0 ) wx += stateArg0 == 1 ? 100 : -100;
-		if( frozen ) {
-			hitStop--;
-			if( hitStop == 0 ) hitSlide = false;
-		}
 		hitThisTick = false; // +268 单 tick 标记 (L10375 清, L12097 置) — 本 tick 命中阶段再置位
 		machineRan = false;
 		if( subActionId != actionId ) {
@@ -420,7 +424,7 @@ class Fighter {
 					if( src != null ) scriptDamage(throwDamage(src.thw, defense), src, "Hit03");
 					else kd.res.SoundBank.playSe("Hit03");
 				}
-				if( animTick >= 10 ) setState(Aids.HELD_SIDE);
+				if( animTick >= 10 && !airborne ) setState(Aids.HELD_SIDE);
 			case Aids.SHOCK1, Aids.SHOCK2:
 				// 62/63 触电/摇耍共用 (13755-13811): tick1 强制受害 135/89 痉挛并释放; tick≥30 → 4
 				if( animTick == 1 && holding != null ) {
@@ -475,10 +479,11 @@ class Fighter {
 				if( getupTimer > 0 ) getupTimer--;
 				if( getupTimer <= 0 ) setState(Aids.GETUP);
 				else if( animTick > 12 ) setState(actionId == Aids.HELD_BEHIND ? Aids.HELD_FRONT : Aids.HELD_SIDE);
-			case Aids.HELD_GROUND: // 60 被抓·背后 (58/182 配对, sub_4097FE 14711-14904): TY3 tick16 → 61 反弹; tick24 摔击; 计时释放
-				if( heldBy == null ) {
+			case Aids.HELD_GROUND: // 60 被抓·背后 (58/182 配对, sub_4097FE 14711-14904): 变体 = stateArg1 (+324 攻方流派快照)
+				if( heldBy == null && stateArg2 == 0 ) {
 					setState(Aids.IDLE);
-				} else if( heldBy.type == 3 && stateArg0 == 0 && animTick >= 16 ) {
+				} else if( stateArg1 == 3 && heldBy != null && animTick == 16 ) {
+					// TY3: tick16 释放 → 61 被抓反弹 (14846-14855): vx=±600 远离攻方, vz=-50, g30
 					var fdir = heldBy.facing > 0 ? 1 : -1;
 					stateArg1 = battle != null ? battle.fighters.indexOf(heldBy) : -1; // 61 打击事件伤害来源
 					heldBy.holding = null;
@@ -490,26 +495,75 @@ class Fighter {
 					gravity = 30;
 					airborne = true;
 					setState(Aids.HIT_GUARD);
-				} else {
+				} else if( heldBy != null ) {
 					var h = heldBy;
-					// 摔击 (14745/14887): 编排直扣血 — +324==1 tick24 → Hit02, ==0 → Hit03; 324==2 无伤害
-					if( animTick == 24 && h.type != 2 )
-						scriptDamage(throwDamage(h.thw, defense), h, h.type == 1 ? "Hit02" : "Hit03");
-					// 释放 (无音效): TY0 ≥54 / TY1 ≥35 / TY2 >34
-					if( !dead && animTick >= (h.type == 0 ? 54 : h.type == 2 ? 34 : 35) ) {
-						heldBy.holding = null;
-						heldBy = null;
-						setState(Aids.HELD_FRONT);
+					// 摔击 (14745/14887): TY1 tick24 → Hit02, TY0 tick24 → Hit03; TY2 伤害由攻方落地事件结算
+					if( animTick == 24 && stateArg1 != 2 && stateArg1 != 3 )
+						scriptDamage(throwDamage(h.thw, defense), h, stateArg1 == 1 ? "Hit02" : "Hit03");
+					// TY2 (功夫): 攻方未落地 (+436==0) 且 ≥20 → 受害转向背对攻方 (14776 区 +223 翻转)
+					if( stateArg1 == 2 && animTick >= 20 && h.airborne ) facing = h.facing > 0 ? -1 : 1;
+					if( !dead ) {
+						// TY1: tick35 清约束自由落体 (vz=-16 g16, 14745 区) → 落地分派 → 44 (17615-17622)
+						if( stateArg1 == 1 && animTick >= 35 ) {
+							h.holding = null;
+							heldBy = null;
+							stateArg2 = 1;
+							airborne = true;
+							velZ = -16;
+							gravity = 16;
+						} else if( (stateArg1 == 2 && animTick > 34) || (stateArg1 == 0 && animTick >= 54) ) {
+							// TY2 >34 → 44 (14813-14818); TY0 ≥54 → 44 (14891 区)
+							h.holding = null;
+							heldBy = null;
+							setState(Aids.HELD_FRONT);
+						}
 					}
 				}
-			case Aids.HELD_AIR: // 59 被抓·正面 (57 配对, 14150-14443): 伤害/退出按攻方流派 (+324 → stateArg1)
-				if( heldBy == null ) {
+			case Aids.HELD_AIR: // 59 被抓·正面 (57 配对, 14150-14443): 骑乘 (+188==1) 自同步 / 其余按 +324 变体
+				if( heldBy == null && stateArg2 == 0 ) {
 					setState(Aids.HELD_FRONT);
-				} else {
+				} else if( heldBy != null && heldBy.bossType == 1 ) {
+					// 美铃骑乘 (攻 +188==1, 14163-14227): 每 tick 自同步 (syncHeld 豁免) —
+					// 侧上方 12px/13px; tick1-45 帧梯 (tick-1)%5==0→198 否则 197, 46-49→199, 50→197+换侧
+					var h = heldBy;
+					var fdir = h.facing > 0 ? 1 : -1;
+					airborne = true;
+					gravity = 0;
+					facing = -fdir; // tick1 +424=(攻+424==0): 面向攻方 (每 tick 重写同值等价持久)
+					var tx = h.wx + fdir * 1200;
+					frameOverride = (animTick - 1) % 5 == 0 ? 198 : 197;
+					if( animTick >= 46 && animTick <= 49 ) {
+						tx = h.wx + fdir * 200;
+						frameOverride = 199;
+						facing = fdir; // 46-49: +223=攻朝向+1
+					} else if( animTick == 50 ) {
+						tx = h.wx - fdir * 1200;
+						frameOverride = 197;
+						facing = -fdir; // tick50 +424 取反
+					}
+					wx = tx;
+					wy = h.wy;
+					wz = h.wz - 1300; // z = 攻 z − 1300 (骑在上方 13px)
+					velX = velY = velZ = 0;
+					bufX = bufY = 0;
+					// 骑乘周期伤害: (tick-1)%15==5 → 3×+242/4 (14205, 不记攻方 credit 由 scriptDamage 近似)
+					if( animTick <= 45 && (animTick - 1) % 15 == 5 )
+						scriptDamage(Std.int(throwDamage(h.thw, defense) * 3 / 4), h);
+					if( animTick == 51 ) {
+						// 释放 → 38 (14215-14227): +372=±350, +348=-500, +360=30 → 落地分派 44/45
+						h.holding = null;
+						heldBy = null;
+						frameOverride = -1;
+						velX = fdir * 350;
+						velZ = -500;
+						gravity = 30;
+						setState(Aids.S38);
+					}
+				} else if( heldBy != null ) {
 					var h = heldBy;
 					var dmg = throwDamage(h.thw, defense);
 					switch( stateArg1 ) {
-						case 1: // TY1 拳击 (14233-14270): tick5/tick24 摔伤 (+242/3, 2×+242/3); tick28 → 44
+						case 1: // TY1 拳击 (14233-14270): tick5 +242/3, tick24 2×+242/3 (Hit02); tick28 → 44
 							if( animTick == 5 || animTick == 24 )
 								scriptDamage(animTick == 5 ? Std.int(dmg / 3) : Std.int(dmg * 2 / 3), h, "Hit02");
 							if( animTick >= 28 ) {
@@ -517,35 +571,82 @@ class Fighter {
 								heldBy = null;
 								if( !dead ) setState(Aids.HELD_FRONT);
 							}
-						case 3: // TY3 柔道 (14321-14363): tick16 摔伤; ≥40 → 44
+						case 3: // TY3 柔道 (14321-14363): tick16 摔伤 (音效 4B9A10); ≥40 → 44
 							if( animTick == 16 ) scriptDamage(dmg, h, "Hit03");
 							if( animTick >= 40 ) {
 								h.holding = null;
 								heldBy = null;
 								if( !dead ) setState(Aids.HELD_FRONT);
 							}
-						case 2: // TY2 功夫 (14271-14320): 攻方跳起携行, +436 相位释放 — 复刻近似 tick34 释放
-							if( animTick >= 34 ) {
-								h.holding = null;
-								heldBy = null;
-								if( !dead ) setState(Aids.HELD_FRONT);
-							}
-						default: // TY0 格斗 (14366-14440): tick49 摔伤; tick56 弹开物理; >100 → 3
+						case 2: // TY2 功夫 (14271-14320): 攻 57 TY2 携行腾空 — 释放/摔伤由攻方落地事件驱动 (landDispatch)
+						default: // TY0 格斗 (14368-14439): tick49 摔伤 (4B9A20); tick56 弹开; >100 → 3
 							if( animTick == 49 ) scriptDamage(dmg, h, "Hit03");
 							if( animTick >= 56 && heldBy != null ) {
 								h.holding = null;
 								heldBy = null;
-								velX = (h.facing > 0 ? 1 : -1) * 600; // 弹开 (14428 区)
-								decX = -20;
+								stateArg2 = 1; // 弹开释放 → 落地分派 46 (17591-17604 未约束支)
+								velX = (h.facing > 0 ? 1 : -1) * 100; // +340=±100, +348=-250, +360=30 (14428 区)
+								decX = -Std.int(velX / 5);
+								velZ = -250;
+								gravity = 30;
+								airborne = true;
 							}
-							if( animTick > 100 ) setState(Aids.IDLE);
+							if( animTick > 100 && heldBy == null ) setState(Aids.IDLE);
 					}
 				}
-			case Aids.GRAB_MOUNT: // 57 骑乘压制 (13809-14149): TY 计时退出; 目标脱离配对 → 即刻退出
-				if( holding == null || holding.heldBy != this ) {
-					setState(Aids.IDLE);
+			case Aids.GRAB_MOUNT: // 57 骑乘压制 (13809-14149)
+				if( bossType == 1 ) {
+					// 美铃真骑乘 (13848-13879): tick1 清受害约束 (位置改受害自同步);
+					// 帧 53/54/55 循环 → ≥46:56 → ≥50:57; tick51 释放 (+304=0); tick68 退出翻面向 3
+					if( holding != null && holding.heldBy == this ) {
+						if( animTick == 1 ) holding.dragTo(0, 0, 0, 0);
+						if( animTick >= 50 ) frameOverride = 57;
+						else if( animTick >= 46 ) frameOverride = 56;
+						else frameOverride = Std.int((animTick - 1) / 5) % 3 + 53;
+						if( animTick == 51 ) dropHeld();
+					}
+					// 配对破坏/释放后: 仅 tick<51 退出 (C: tick<51 且 +304==0); 之后脚本照走到 68
+					if( (holding == null || holding.heldBy != this) && animTick < 51 ) {
+						facing = -facing; // +424 取反
+						setState(Aids.IDLE);
+					} else if( animTick >= 68 ) {
+						facing = -facing;
+						frameOverride = -1;
+						setState(Aids.IDLE);
+					}
+				} else if( type == 2 ) {
+					// TY2 功夫 (14024-14068): tick1 前 16; tick8 前 8 + 携受害腾空 vz=-380 g20;
+					// 无脚本出口 — 首落小跳 (tryLandBounce), 二次落地 → 摔出受害 + 12 (17719-17731 组)
+					if( holding != null && animTick == 1 ) holding.dragTo(7, -16, 0, 0);
+					if( animTick == 8 ) {
+						if( holding != null ) holding.dragTo(7, -8, 0, -8);
+						velZ = -380;
+						gravity = 20;
+						airborne = true;
+					}
 				} else {
-					var t57 = switch( type ) { case 0: 81; case 1: 60; case 2: 8; case 3: 40; default: 81; };
+					// 分 TY 拖挂写点 (13883-14147): 受害被"焊"在攻方相对偏移处逐 tick 跟随;
+					// 受害提前弹开/死亡不打断攻方脚本 (TY0 无 +304 检查, C 13950-13954 纯计时退出)
+					if( holding != null ) {
+						if( type == 0 ) {
+							// TY0 格斗: tick1 前16 → 5 前8举4 → 9 后8举8 → 41 前10举16 → 49 前16
+							if( animTick == 1 ) holding.dragTo(7, -16, 0, 0);
+							if( animTick == 5 ) holding.dragTo(7, -8, 0, -4);
+							if( animTick == 9 ) holding.dragTo(7, 8, 0, -8);
+							if( animTick == 41 ) holding.dragTo(7, -10, 0, -16);
+							if( animTick == 49 ) holding.dragTo(7, -16, 0, 0);
+						} else if( type == 3 ) {
+							// TY3 柔道: tick1 后 16 (无 z 跟随, +424 已取反) → 8/12/14 逐段过肩换位
+							if( animTick == 1 ) holding.dragTo(3, 16, 0, 0);
+							if( animTick == 8 ) holding.dragTo(7, -4, 0, -16);
+							if( animTick == 12 ) holding.dragTo(7, -14, 0, -8);
+							if( animTick == 14 ) holding.dragTo(7, -16, 0, -4);
+						} else if( type == 1 && animTick == 1 ) {
+							holding.dragTo(7, -16, 0, 0); // TY1 拳击: 全程前 16
+						}
+					}
+					// TY0 ≥81→3 / TY1 >60→4 / TY3 ≥40→4 (13883-14147 各自退出)
+					var t57 = switch( type ) { case 0: 81; case 1: 60; case 3: 40; default: 81; };
 					if( animTick >= t57 ) {
 						dropHeld();
 						setState(type == 1 || type == 3 ? Aids.IDLE_WINK : Aids.IDLE);
@@ -586,17 +687,43 @@ class Fighter {
 					comboMeter = 0;
 					setState(Aids.IDLE);
 				}
-			case Aids.THROW_HOLDON: // 58 投技/背后抓 (14444-14710): TY 计时退出; 目标脱离配对 → 即刻退出
-				// TY3 (14569-14641): tick16 音+释放配对 (+304=0), 攻方动画继续到 ≥44 才退场 (SA=4)
-				var ty3Released = type == 3 && animTick >= 16;
-				if( animTick == 16 && type == 3 ) kd.res.SoundBank.playSe("Sliding");
+			case Aids.THROW_HOLDON: // 58 投技/背后抓 (sub_4097FE 14444-14710): 分 TY 拖挂写入 + 计时退出;
+				// TY3 tick16 释放后攻方脚本继续到 ≥44 (C 无 +304 配对破坏退出)
 				if( holding != null && holding.heldBy == this ) {
-					if( ty3Released ) dropHeld();
-				} else if( !ty3Released ) {
-					setState(Aids.IDLE);
+					var t = holding;
+					switch( type ) {
+						case 1: // TY1 拳击 (14489-14530): tick1 举头顶 (dz=-24), tick10 放下
+							if( animTick == 1 ) t.dragTo(7, 0, 0, -24);
+							if( animTick == 10 ) t.dragTo(7, 0, 0, 0);
+						case 2: // TY2 功夫 (14531-14568): tick1 举头顶+携受害腾空 vz=-350 g20, tick20 放下砸下 vz=+300;
+								// 无脚本出口 — 落地分派 → 12, 受害 60 TY2 由落地事件结算 (14786-14802)
+							if( animTick == 1 ) {
+								t.dragTo(7, 0, 0, -24);
+								velZ = -350;
+								gravity = 20;
+								airborne = true;
+							}
+							if( animTick == 20 ) {
+								t.dragTo(7, 0, 0, 0);
+								velZ = 300;
+							}
+						case 3: // TY3 柔道 (14569-14641): tick1 前方 16 (无 z 跟随), tick12 前方+举 16; tick16 释放
+							if( animTick == 1 ) t.dragTo(3, -16, 0, 0);
+							if( animTick == 12 ) t.dragTo(7, 0, 0, -16);
+							if( animTick == 16 ) {
+								kd.res.SoundBank.playSe("Sliding");
+								dropHeld();
+							}
+						default: // TY0 格斗 (14644-14709): tick1 前 16 → tick12 举 12 → tick24 后 20 放下
+							if( animTick == 1 ) t.dragTo(7, -16, 0, 0);
+							if( animTick == 12 ) t.dragTo(7, 4, 0, -12);
+							if( animTick == 24 ) t.dragTo(7, 20, 0, 0);
+					}
 				}
-				var t58 = switch( type ) { case 0: 64; case 1: 56; case 2: 20; case 3: 44; default: 64; };
-				if( animTick >= t58 ) {
+				// 退出: TY0 ≥64→3; TY1 ≥56→4; TY3 ≥44→4 (TY2 无 — 14708 区无 tick 写点);
+				// 在持握判断外 — TY3 tick16 已释放, 攻方动画照走到退出
+				var t58 = switch( type ) { case 0: 64; case 1: 56; case 3: 44; default: 0; };
+				if( t58 > 0 && animTick >= t58 ) {
 					if( holding != null ) dropHeld();
 					setState(type == 0 ? Aids.IDLE : Aids.IDLE_WINK);
 				}
@@ -651,6 +778,9 @@ class Fighter {
 
 	/** 状态入口 (sub_409273 提交语义: +470 装填/防御计数清零等 + 出招入场物理) */
 	function onEnterState() {
+		// 脚本强帧/释放标记不跨状态 (骑乘 197-199/53-57 只属于 57/59)
+		frameOverride = -1;
+		stateArg2 = 0;
 		// +250 纵深容差: 出招公共段每态入口重置 5 (sub_4097FE:13087), 部分招覆盖 (sub_426990 逐招)
 		attackDepth = 5;
 		switch( actionId ) {
@@ -1294,6 +1424,26 @@ class Fighter {
 				velZ = -250;
 				kd.res.SoundBank.playSe("Down03"); // 首次触地弹跳 (17587)
 				return true;
+			case Aids.HELD_AIR: // 59 TY2 摔出首触弹起 (17630-17640): +348=-200, +372=±100, +360=20; 二触 → 44/45
+				if( stateArg2 == 2 && stateArg0 == 0 ) {
+					stateArg0 = 1;
+					wz = -groundZ - 1;
+					velZ = -200;
+					velX = (velX >= 0 ? 1 : -1) * 100;
+					gravity = 20;
+					kd.res.SoundBank.playSe("Down01");
+					return true;
+				}
+				return false;
+			case Aids.GRAB_MOUNT: // 57 TY2 首落小跳携行 (17623-17629): +436=1, +348=-170; 二次落地由 landDispatch 摔出
+				if( type == 2 && bossType != 1 && stateArg0 == 0 ) {
+					stateArg0 = 1;
+					wz = -groundZ - 1;
+					velZ = -170;
+					kd.res.SoundBank.playSe("Down01");
+					return true;
+				}
+				return false;
 			default:
 				return false;
 		}
@@ -1330,8 +1480,22 @@ class Fighter {
 			case Aids.HIT_GUARD: // 61: 贴地 +436=1 (17656-17662) + tick 重置 → 下 tick 打击事件 (14932 强制 tick2)
 				stateArg0 = 1;
 				animTick = 1;
+				velX = -Std.int(bufX / 2); // 打击反弹 vx = -+372/2 (14933 区)
 			case Aids.CAROUSEL: // 85: 贴地 +436=1 (17787-17792)
 				stateArg0 = 1;
+			case Aids.GRAB_MOUNT: // 57: TY2 落地 → 12 + 摔出受害 (17719-17731 组); 其余贴地保持到各自 tick 退出
+				if( type == 2 && bossType != 1 ) {
+					releaseSlam();
+					setState(Aids.HIT1);
+				}
+			case Aids.THROW_HOLDON: // 58 TY2 落地 → 12 + 全额摔伤释放 (14786-14802 攻 +436 事件)
+				if( type == 2 ) {
+					releaseSlam();
+					setState(Aids.HIT1);
+				}
+			case Aids.HELD_AIR: // 59 释放后落地: TY0 弹开 → 46 (17591-17604 未约束支); TY2 摔出二触 → 44/45
+				if( stateArg2 == 1 ) setState(Aids.HELD_BEHIND);
+				else if( stateArg2 == 2 ) setState(supine ? Aids.HELD_SIDE : Aids.HELD_FRONT);
 			case Aids.GRAB2: // 51 → 12 (17719-17731 组)
 				setState(Aids.HIT1);
 			case Aids.HELD_GROUND:
@@ -1384,6 +1548,10 @@ class Fighter {
 			target.setState(Aids.HELD_AIR);
 		}
 		target.stateArg1 = type; // +324 攻方流派 → 受害侧帧/伤害变体 (14150 区 tick1 读)
+		target.stateArg0 = 0;
+		target.stateArg2 = 0;
+		target.conMask = 0;
+		target.frameOverride = -1;
 		target.heldBy = this;
 		holding = target;
 	}
@@ -1393,12 +1561,54 @@ class Fighter {
 	// +272=1/+304: 空手按前命中 (+248==0) 装填, 战斗循环对弯腰(15)目标转抱持 (12405-12417/40969-40976)
 	public var holdPending:Null<Fighter> = null;
 	public var holdPendingTicks:Int = 0;
+	// +602..607 拖挂约束 (sub_423CF2 23749-23762 写, sub_4126CE 16823-16849 每 tick 消费):
+	// bit0/1/2 = x/y/z 轴使能; 偏移单位 1/100px, x 随攻方朝向翻转, z 负 = 高于攻方; 持久到下次写入/清零
+	public var conMask:Int = 0;
+	public var conX:Int = 0;
+	public var conY:Int = 0;
+	public var conZ:Int = 0;
+	/** 被投/弹开释放标记 (59/60 脱离 heldBy 后仍走自身脚本到落地): 1=TY0 弹开(落地→46) 2=TY2 摔出(落地→44/45) */
+	public var stateArg2:Int = 0;
+	/** 帧 forcing (脚本直写 +204 的等价: 美铃骑乘 197/198/199 等 SeqTable 变体机制覆盖不到的帧) */
+	public var frameOverride:Int = -1;
+
+	/** sub_423CF2 (23749-23762): 写拖挂约束六字节 (mask bit0/1/2 = x/y/z) */
+	public function dragTo(mask:Int, ox:Int, oy:Int, oz:Int) {
+		conMask = mask;
+		conX = ox;
+		conY = oy;
+		conZ = oz;
+	}
 
 	/** 释放自己抓住的目标 (投掷/被打断/超时共用) */
 	public function dropHeld() {
 		if( holding != null ) {
 			holding.heldBy = null;
+			holding.conMask = 0;
 			holding = null;
+		}
+	}
+
+	/**
+	 * 57/58 TY2 落地: 携行受害全额摔伤后释放 (17839-17845 攻58TY2 落地事件 / 17719-17731 57TY2 二次落地)。
+	 * 60 (58 配对): 吸附落地走落地分派 → 44 (14793-14801); 59 (57 配对): 弹起 vz=-200 → 二触 44/45 (17630-17640)。
+	 */
+	function releaseSlam() {
+		var v = holding;
+		dropHeld();
+		if( v == null ) return;
+		v.scriptDamage(throwDamage(thw, v.defense), this, "Hit03");
+		if( v.dead ) return;
+		v.stateArg2 = 1; // 释放标记: 60 阻止空转 IDLE (落地分派 → 44); 59 TY2 下覆写为 2 走弹起链
+		v.airborne = true;
+		if( v.actionId == Aids.HELD_AIR ) {
+			v.stateArg2 = 2;
+			v.stateArg0 = 0; // tryLandBounce 首触计数
+			v.velZ = -200;
+			v.velX = (facing > 0 ? 1 : -1) * 100;
+			v.gravity = 20;
+		} else {
+			v.gravity = 30;
 		}
 	}
 
@@ -1815,13 +2025,16 @@ class Fighter {
 			}
 			frameId = f + heldDelta;
 		}
+		// 脚本强帧 (骑乘 197-199/53-57 等, C 帧索引器内直写 +204 的等价): 压过 SeqDef
+		if( frameOverride >= 0 ) frameId = frameOverride;
 
 		// 55 被持·背后: 持人者举头顶(56)搬运时 tick/10%2 → F34/F35 交替 (15700-15730)
 		if( aid == Aids.HELD_BACK2 && heldBy != null && heldBy.actionId == Aids.HOLD_CARRY )
 			frameId = 34 + Std.int(tick / 10) % 2;
 
-		// 库选择 (sub_41C915 优先级 BO → SO → 通用): SO 按 tick 所在段 (混合 SO 状态段级切换)
-		specialOverlay = bossType == 0 && pk != null && pk.spec > 0;
+		// 库选择 (sub_41C915 优先级 BO → SO → 通用): SO 按 tick 所在段 (混合 SO 状态段级切换);
+		// 脚本强帧期不切库 (骑乘帧属基础库)
+		specialOverlay = bossType == 0 && frameOverride < 0 && pk != null && pk.spec > 0;
 
 		// Boss 重映射 (sub_41C915): bossType 1=美铃, 2=双截龙
 		if( bossType > 0 ) {
@@ -1948,15 +2161,27 @@ class Fighter {
 
 	/**
 	 * 抓握方位置同步 (sub_4126CE 16823-16849 三轴强制):
-	 * 59 = 攻方正前 16px 面对面 (朝向与攻方相反); 60 = 攻方背后 16px (朝向同攻方)。
-	 * 翻面即瞬移镜像 (C 无插值)。
+	 * 57/58 链 (59/60) 走持久拖挂约束 (攻方在关键 tick 经 dragTo 写入, 偏移随攻方朝向翻转,
+	 * z 负 = 高于攻方 — 58 TY1/TY2 举头顶即 dz=-24); 52 链 (54/55) 为固定 ±16px 抱持。
 	 */
 	public function syncHeld() {
 		if( heldBy == null ) return;
 		var h = heldBy;
 		var fdir = h.facing > 0 ? 1 : -1;
+		if( actionId == Aids.HELD_AIR && h.bossType == 1 ) return; // 美铃骑乘: 位置由 59 脚本每 tick 自同步 (14163-14227)
+		if( conMask != 0 ) {
+			// C 公式: +372 = 100×((攻+424==0)-(攻+424!=0))×off + 攻坐标 - 我坐标 (16824-16846)
+			var flip = h.facing < 0 ? 1 : -1; // +424: 0=左 → 正偏移系数
+			if( (conMask & 1) != 0 ) wx = h.wx + flip * conX * 100;
+			if( (conMask & 2) != 0 ) wy = h.wy + conY * 100;
+			if( (conMask & 4) != 0 ) wz = h.wz + conZ * 100;
+			velX = velY = velZ = 0;
+			bufX = bufY = 0;
+			decX = decY = 0;
+			return;
+		}
 		if( actionId == Aids.HELD_GROUND ) {
-			// 60 背后持: 攻方身后 16px, 朝向同攻方
+			// 60 背后持: 攻方身后 16px, 朝向同攻方 (约束未写入时的抓取初始相对位)
 			wx = h.wx - fdir * 1600;
 			facing = fdir;
 		} else {

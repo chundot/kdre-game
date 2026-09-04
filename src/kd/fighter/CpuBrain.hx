@@ -3,46 +3,113 @@ package kd.fighter;
 import kd.core.PlayerInput;
 
 /**
- * CPU 决策脑 — 5 档难度 (ちょやさ=1 .. ちょむず=5)。
- * 原版 sub_4181B5 每 tick 运行, 复刻分两层等价:
- * - 按钮语义 = 倒计时寄存器 (18753-18760: 摇杆每 tick 清零重写; 按钮写 1 = 按住 1 tick,
- *   持续按住须逐 tick 重写): 每 tick 清边沿/按住位, 由本 tick 持有者重写 → 攻击边沿只存活 1 tick。
- * - 对峙防御块 (19034-19049) 每 tick 求值: 目标无敌/持械/(目标非防御态时 50% 弃守掷骰)/
- *   无第三方威胁 任一成立 → 计数=0; 否则 ++计数 且按住 C (按住首 tick 发 pressedC 沿进防御态);
- *   计数≥120 → 摇杆 X 随机抖动打破僵局 (C 继续按住, 计数不封顶)。
- *   这是 AI 防御的唯一来源 — 原版不存在"目标没防御时随机举盾"的路径。
- * - 移动/攻击意图按决策节拍 (decideEvery) 写入, 摇杆在两次决策间保持 (原版逐 tick 导航的压缩近似)。
+ * CPU 决策脑 — 对齐原版虚拟输入式 AI (sub_4181B5 每 tick 生成摇杆+按钮, 与人类走同一分派管线)。
+ * 分层 (docs/logic.md §7):
+ * - 人格 (sub_41F712): 攻击性 +86 (基础 20, 冲刺/投掷/武器特技 +50)、拳腿偏好 (拳×100/(拳+腿))、
+ *   投技偏好、决策倒计时 +140 (原版 150..450 tick 随机 — 复刻按档位压缩到 12..28)。
+ * - 按钮语义 = 倒计时寄存器 (18753-18760): 每 tick 清边沿/按住位, 由本 tick 持有者重写;
+ *   CPU 原值直取 (10407-10413, 按住恒视为新按) → 按住 C 即入防御, A∧B 即跳, A∧C 即抓投。
+ * - 冲刺攻击 (+155 相位, 19196-19209): A+B 按住 3 tick (短/短跳) 或 8 tick (长/满跳),
+ *   跳起当 tick 剩余按住键被空中分派消费成跳攻 (27/28) — 原版同链。
+ * - 对峙防御 (19034-19049): 目标无敌/持械/非防御态 50% 弃守/无第三方威胁 → 计数清零,
+ *   否则按住 C; ≥120 摇杆抖动破僵局。这是 AI 防御的唯一来源。
+ * - 技能招式不经 AI 特判: 123/124 出口按特技自动升级 (0x2E→181 马赫腿 / 2→145 / 0x2F→182 等,
+ *   11871-11876/11186-11204), AI 只需按偏好出拳/踢; 奔跑态 A/B 出冲刺技 (11300-11323)。
+ *   因此 CPU "使不出技能" 的旧症结 = 贴身才按 A/B 永远走不进远端升级分支 — 由中远距离出招修复。
  */
 class CpuBrain {
 
 	public var diff:Int = 2;      // 1..5
 	public var fighter:Fighter;
-	var decideTimer = 0;
-	var decideEvery = 16;
-	var guardCount = 0;           // 对峙防御计数 (AI 块 +136)
-	var target:Fighter = null;    // 焦点目标 (原版块 +124 稳定指针, 非逐 tick 重选)
+
+	// AI 块 (§7.2) 等价字段
+	var mode:Int = 0;             // +8 意图: 0 空闲 / 2 接近 / 4 捡道具 / 6 跳跃追击 / 7 保持距离
+	var target:Null<Fighter>;     // +124 焦点目标 (非逐 tick 重选, 决策节拍刷新)
+	var decideTimer:Int = 0;      // +140 决策倒计时
+	var guardCount:Int = 0;       // +136 对峙防御计数
+	var aggression:Int = 20;      // +86 攻击性
+	var punchPref:Int = 50;       // +103 拳偏好%
+	var throwPref:Int = 25;       // +106 投技偏好% (近似, 原版按 投/(投+武) )
+	var pickupProb:Int = 50;      // +107 捡道具概率%
+	var holdABLeft:Int = 0;       // +155/156: A+B 按住剩余 tick (3=短 8=长)
+	var dashCooldown:Int = 0;     // 冲刺攻击后摇 (原版由相位寄存器清零节流)
+	var walkAnchor:Float = 0;     // 卡住检测锚点
+	var walkTicks:Int = 0;
+	var stuckTicks:Int = 0;       // 脱困动作剩余 tick (§7.4-6 卡住复位近似: 跳越障/纵向绕行)
 
 	public function new(f:Fighter, diff:Int) {
 		this.fighter = f;
 		this.diff = diff;
+		initPersonality();
+	}
+
+	/** 人格生成 (sub_41F712 21720 摘要): 攻击性/拳腿偏好按特技与属性加权 */
+	function initPersonality() {
+		var f = fighter;
+		aggression = 20;
+		if( f.hasSkill(0x1C) || f.hasSkill(0x17) || f.hasSkill(0x18) || f.hasSkill(0x20) || f.hasSkill(0x21) )
+			aggression += 50; // 投掷/冲刺/武器特技 → 攻击性 70
+		var punch = f.punch, kick = f.kick;
+		if( f.hasSkill(1) || f.hasSkill(0x16) ) kick *= 2;      // 腿特技 ×2
+		if( f.hasSkill(2) || f.hasSkill(0x12) ) punch *= 2;     // 拳特技 ×2
+		punchPref = Std.int(100 * punch / Math.max(1, punch + kick));
+		if( f.bossType == 1 ) punchPref = 100; // Boss 形态 1 → 全拳
+		// 注: 原版 Boss 形态攻击性归零 (脚本化, sub_41F712); 复刻故事 Boss 仍走本脑, 不归零避免死板
+		// 拾取概率: 50 固定 (原版 +107; 0x88 是效果量 ×2 非概率, 2026-09 勘正)
+		pickupProb = 50;
 	}
 
 	public function tick() {
 		var inp = fighter.input;
 		if( inp == null ) return;
-		// 按钮衰减 (18756-18760): 边沿/按住位每 tick 清零, 本 tick 由 standoff/decide 重写
+		// 按钮衰减 (18756-18760): 边沿/按住位每 tick 清零, 本 tick 由持有者重写
 		inp.pressedA = inp.pressedB = inp.pressedC = false;
 		inp.aDown = inp.bDown = inp.cDown = false;
+		inp.dashed = false;
+		if( dashCooldown > 0 ) dashCooldown--;
+		// 冲刺攻击维持 (19196-19209): A+B 按住 3/8 tick — 起跳后剩余按住键被空中分派消费为跳攻
+		if( holdABLeft > 0 ) {
+			holdABLeft--;
+			inp.aDown = inp.bDown = true;
+			inp.pressedA = true;
+		}
 		standoffTick(inp);
+		// 目标状态反应 (§7.4-1: 各分支命中即 return, 跳过余下流程)
+		if( target != null && !target.dead && targetReaction(inp) ) return;
+		// 卡住检测 (§7.4-6 近似): 摇杆持续 50 tick 位移 <3px = 被地形挡住 → 跳越障或纵向绕行
+		if( walkTicks > 0 ) {
+			walkTicks++;
+			if( walkTicks >= 50 ) {
+				var moved = Math.abs(fighter.wx - walkAnchor);
+				walkAnchor = fighter.wx;
+				walkTicks = 0;
+				if( moved < 300 ) stuckTicks = 40;
+			}
+		}
+		if( stuckTicks > 0 ) {
+			stuckTicks--;
+			if( Std.random(2) == 0 && holdABLeft == 0 ) {
+				holdABLeft = 3; // 跳 (tryJump 吃当前摇杆方向, 带水平分量越障/上台阶)
+			} else if( target != null ) {
+				var vdy = target.y - fighter.y;
+				if( vdy < -4 ) inp.up = true;
+				else if( vdy > 4 ) inp.down = true;
+				else if( Std.random(2) == 0 ) inp.up = true
+				else inp.down = true;
+			}
+			return;
+		}
+		// 决策节拍 (原版 +140: 150..450 tick; 复刻压缩 — 摇杆逐 tick 导航, 决策只切模式/出招)
 		decideTimer--;
 		if( decideTimer <= 0 ) {
-			decideTimer = decideEvery + Std.int(Math.random() * 8) - (diff * 2);
+			decideTimer = 12 + Std.random(17) - (diff * 2);
 			if( decideTimer < 4 ) decideTimer = 4;
 			decide();
 		}
+		navigate(inp);
 	}
 
-	/** 对峙防御 (sub_4181B5 19034-19049, 每 tick): AI 按住 C 的唯一来源 */
+	/** 对峙防御 (19034-19049, 每 tick): AI 按住 C 的唯一来源 */
 	function standoffTick(inp:PlayerInput) {
 		if( target == null || target.dead ) target = nearestEnemy();
 		var t = target;
@@ -64,10 +131,156 @@ class CpuBrain {
 	}
 
 	/**
-	 * sub_41BB24 (20040-20150): 焦点目标正被威胁 — 攻击态(AID≥123)第三方在 32px 内面朝目标,
-	 * 或逃走跑 {91,162} (animTick<37 跳过, 之后全图有效)。原版另有飞近武器威胁项与
-	 * +257 收招阶段排除, 复刻暂无飞行武器实体/命中阶段字段, 未接。
+	 * 目标状态反应 (§7.4-1, 18775-18886 摘要): 返回 true = 本 tick 消费 (跳过余下流程)。
+	 * - 目标起身 (44/45/48) → 压制走位 (随机横移贴身);
+	 * - 目标正抓着非队友 → A+B 冲刺跳攻 (18775-18791: +147=2 + A+B);
+	 * - 队友被敌方持/骑 → 5%/tick 走近出拳解救 (sub_420FA1 路径近似)。
 	 */
+	function targetReaction(inp:PlayerInput):Bool {
+		var t = target;
+		var dx = t.x - fighter.x;
+		var toward = dx > 0 ? 1 : -1;
+		if( t.actionId == Aids.HELD_FRONT || t.actionId == Aids.HELD_SIDE || t.actionId == Aids.GETUP ) {
+			// 压制走位: 随机小步贴身 (18762-18774 摇杆随机)
+			if( Math.random() < 0.5 ) {
+				if( toward > 0 ) inp.right = true else inp.left = true;
+				if( Math.random() < 0.3 ) inp.pressedA = true;
+			}
+			return true;
+		}
+		if( t.holding != null && t.holding.team != fighter.team ) {
+			// 目标抓着别人 → A+B 冲刺跳攻 (18775-18791)
+			if( holdABLeft == 0 ) {
+				holdABLeft = 3;
+				fighter.facing = toward;
+				setJoystickToward(inp, toward);
+			}
+			return true;
+		}
+		// 队友被敌方持/骑压 → 5%/tick 解救出拳
+		for( f in fighter.battle.fighters ) {
+			if( f == fighter || f.dead || f.team != fighter.team ) continue;
+			if( f.heldBy != null && f.heldBy.team != fighter.team && Math.random() < 0.05 ) {
+				var rdx = f.heldBy.x - fighter.x;
+				if( rdx != 0 ) fighter.facing = rdx > 0 ? 1 : -1;
+				setJoystickToward(inp, fighter.facing);
+				inp.pressedA = true;
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** 决策 (§7.4-2/3/4): 刷新目标/模式/攻击意图 — 摇杆在 navigate 逐 tick 落地 */
+	function decide() {
+		target = nearestEnemy();
+		if( target == null ) return;
+		var f = fighter;
+		var dx = target.x - f.x;
+		var dist = Math.abs(dx);
+		// 模式: 脚下近处有道具且概率命中 → 4; 远距 → 6 (跳跃追击) / 2 (接近); 对峙胶着 → 7
+		if( f.battle != null && f.battle.items.length > 0 && Math.random() * 100 < pickupProb
+			&& f.actionId != Aids.RUN && f.holding == null && f.holdWeapon == false ) {
+			var it = f.battle.findItemNear(f);
+			if( it != null ) { mode = 4; return; }
+		}
+		mode = dist > 90 && Math.random() < 0.35 ? 6 : 2;
+	}
+
+	/** 逐 tick 导航/攻击执行 (原版摇杆逐 tick 重写的等价) */
+	function navigate(inp:PlayerInput) {
+		var f = fighter;
+		// 出招/受击/抓握中不发指令 (分派树在非常规态本就不消费)
+		switch( f.actionId ) {
+			case Aids.IDLE, Aids.IDLE_WINK, Aids.IDLE_LOOK, Aids.WALK, Aids.RUN, Aids.GUARD, Aids.GETUP:
+			default: return;
+		}
+		var t = target;
+		if( t == null || t.dead ) return;
+		var dx = t.x - f.x;
+		var dist = Math.abs(dx);
+		var toward = dx > 0 ? 1 : -1;
+		var dy = t.y - f.y;
+		// 2.5D 纵向对齐 (高度差 >12px 走位, 空中或跳跃追击时 ↑↓ 追)
+		if( Math.abs(dy) > 12 ) {
+			if( dy > 0 ) inp.down = true else inp.up = true;
+		}
+
+		if( f.actionId == Aids.RUN ) {
+			// 奔跑中: 维持分支不吃方向 (11421-11437) — 冲过目标/贴身时急停或出冲刺技
+			var runDir = f.velX > 0 ? 1 : -1;
+			var passed = (runDir > 0 && t.x < f.x) || (runDir < 0 && t.x > f.x);
+			if( dist < 30 && Math.random() < 0.30 + aggression / 200 ) {
+				if( Math.random() * 100 < punchPref ) inp.pressedA = true;
+				else inp.pressedB = true;
+			} else if( passed || dist < 10 ) {
+				fighter.facing = toward;
+				setJoystickToward(inp, toward); // 反向输入 → 急停 11 (11415-11420)
+			}
+			return;
+		}
+
+		if( f.actionId == Aids.GUARD ) {
+			// 对峙按 C 期间只走位 (A 沿会被管线解释为 A+C 抓投)
+			if( dist > 26 ) setJoystickToward(inp, toward);
+			return;
+		}
+
+		// 攻击执行 (§7.4-4); 距离阈值 ~20px = 拳框前伸 26.9px − 受击框半宽 8px (无角色推挤, 贴脸会穿框)
+		if( dist > 128 || Math.abs(dy) > 44 ) {
+			// 远距: 10%/tick 冲刺攻击 (19139-19142: rand%10 + |dx|>12800 || |dy|>4400)
+			if( holdABLeft == 0 && dashCooldown == 0 && Math.random() < 0.10 ) {
+				holdABLeft = Math.random() < 0.5 ? 3 : 8; // 相位 1 短跳 / 2 满跳
+				dashCooldown = 30;
+				fighter.facing = toward;
+			}
+			setJoystickToward(inp, toward);
+			if( mode == 6 && dist > 60 && Math.abs(dy) <= 12 && holdABLeft == 0 && Math.random() < 0.05 )
+				holdABLeft = 8; // 跳跃追击 (模式 6)
+			return;
+		}
+		if( dist > 20 ) {
+			// 中距离: 接近为主 + 奔跑合成 (双击缓冲 dashed); 跳攻限远距并节流 (否则原地循环跳不出接近)
+			fighter.facing = toward;
+			var r = Math.random();
+			if( r < 0.72 ) {
+				setJoystickToward(inp, toward);
+				if( dist > 40 && Math.random() < 0.3 ) inp.dashed = true; // 奔跑 (帧奇偶合成的直写等价)
+			} else if( dist > 34 && holdABLeft == 0 && dashCooldown == 0 ) {
+				holdABLeft = 3; // 跳攻接近
+				dashCooldown = 40;
+			} else {
+				inp.pressedB = true; // 远踢 (出口可升级 144/181)
+			}
+			return;
+		}
+		// 贴身 (≤20): 攻击窗口 — 投技/拳腿按人格偏好
+		fighter.facing = toward;
+		var r2 = Math.random();
+		if( Math.abs(dy) < 5 && dist <= 16 && r2 * 100 < throwPref ) {
+			// 走近抓投 A+C (19427-19429: 400≤|Δx|<1600 同高 50%/tick; 落空走拳树与原版一致)
+			setJoystickToward(inp, toward);
+			inp.pressedA = true;
+			inp.cDown = true;
+		} else if( dist < 10 ) {
+			// 死区脱出 (先于攻击掷骰): 攻框前伸 12.9px vs 受框半宽 8px — dist≈0 重叠时挥空, 退到攻击距离
+			if( toward > 0 ) inp.left = true else inp.right = true;
+		} else if( r2 * 100 < aggression + 30 ) {
+			if( Math.random() * 100 < punchPref ) inp.pressedA = true;
+			else inp.pressedB = true;
+		} else if( r2 < 0.9 ) {
+			// 后撤/绕走 (模式 7 保距近似)
+			if( toward > 0 ) inp.left = true else inp.right = true;
+		}
+	}
+
+	inline function setJoystickToward(inp:PlayerInput, toward:Int) {
+		if( toward > 0 ) inp.right = true else inp.left = true;
+		if( walkTicks == 0 ) walkAnchor = fighter.wx; // 卡住检测窗口起点
+		walkTicks++;
+	}
+
+	/** sub_41BB24 (20040-20150) 近似: 焦点目标正被威胁 — 攻击态第三方 32px 内面朝目标, 或逃走跑 91/162 */
 	function threatNear(t:Fighter):Bool {
 		for( f in fighter.battle.fighters ) {
 			if( f == t || f.dead || f.team == t.team ) continue;
@@ -78,87 +291,12 @@ class CpuBrain {
 			}
 			if( aid < Aids.ATK_BASE ) continue;
 			var dx = t.x - f.x;
-			if( Math.abs(dx) >= 32 ) continue;                        // |Δx|<3200 (1/100px)
-			if( dx != 0 && (dx > 0 ? 1 : -1) != f.facing ) continue;  // 面朝目标 (+106 对 Δx 符号)
-			if( Math.abs(t.y - f.y) > 16 ) continue;                  // 纵深容差 (原版 <100×(+250))
+			if( Math.abs(dx) >= 32 ) continue;
+			if( dx != 0 && (dx > 0 ? 1 : -1) != f.facing ) continue;
+			if( Math.abs(t.y - f.y) > 16 ) continue;
 			return true;
 		}
 		return false;
-	}
-
-	function decide() {
-		var inp = fighter.input;
-		if( inp == null ) return;
-		// 摇杆按决策节拍重算 (原版逐 tick 清零重写的压缩近似); 目标同节拍重选
-		inp.left = inp.right = inp.up = inp.down = false;
-
-		target = nearestEnemy();
-		if( target == null ) return;
-
-		var dx = target.x - fighter.x;
-		var dist = Math.abs(dx);
-		var toward = dx > 0 ? 1 : -1;
-		// 2.5D: 纵向对齐目标 (高度差 >12px 时 ↑↓ 走位)
-		var dy = target.y - fighter.y;
-		if( Math.abs(dy) > 12 ) {
-			if( dy > 0 ) inp.down = true; else inp.up = true;
-		}
-
-		switch( fighter.actionId ) {
-			case Aids.IDLE, Aids.IDLE_WINK, Aids.IDLE_LOOK, Aids.WALK:
-				// 待机/行走: 常规决策
-				closeCombat(dist, toward, dy);
-			case Aids.GRAB_MOUNT, Aids.THROW_HOLDON, Aids.HELD_AIR, Aids.HOLD_WAIT:
-				// 抓握中/被抓: 无输入 (脚本驱动)
-			case Aids.GETUP:
-				// 起身中: 朝目标方向移动 (起身移动 49)
-				if( toward > 0 ) inp.right = true; else inp.left = true;
-			case Aids.HELD_FRONT, Aids.HELD_SIDE, Aids.HELD_BEHIND, Aids.HELD_SIDE2, Aids.HELD_GROUND:
-				// 倒地/被抓: 无输入 (起身倒计时自动推进)
-			case Aids.GUARD:
-				// 对峙按住 C: 原版攻击节拍 (+140, 150..450 tick) 远慢于本复刻决策节拍,
-				// 且 cDown 按住时任何 A 沿都会被管线解释为 A+C 抓投 → 这里只写走位不发攻击
-				if( dist > 26 ) { if( toward > 0 ) inp.right = true; else inp.left = true; }
-			default:
-		}
-	}
-
-	/** 接近 / 中距离 / 贴身的统一决策 */
-	function closeCombat(dist:Float, toward:Int, dy:Float) {
-		var inp = fighter.input;
-		var r = Math.random();
-		if( dist > 70 ) {
-			// 接近
-			if( r < 0.9 ) {
-				fighter.facing = toward;
-				if( toward > 0 ) inp.right = true; else inp.left = true;
-			}
-		} else if( dist > 26 ) {
-			// 中距离: 接近为主 (攻击判定只有 ~20px 射程)
-			fighter.facing = toward;
-			if( r < 0.8 ) {
-				if( toward > 0 ) inp.right = true; else inp.left = true;
-			} else if( r < 0.9 ) {
-				inp.aDown = true; inp.pressedA = true; inp.bDown = true; // A+B 跳
-			} else {
-				inp.pressedB = true; // 偶尔远踢
-			}
-		} else {
-			// 贴身 (<=26): 攻击窗口 (防御只来自对峙块, 不随机举盾)
-			fighter.facing = toward;
-			if( dist >= 4 && dist < 16 && Math.abs(dy) < 5 && Math.random() < 0.5 ) {
-				// 走近抓投 A+C (19427-19429: 400≤|Δx|<1600, |Δy|<500 同高; 反击技/持械条件未接)
-				if( toward > 0 ) inp.right = true; else inp.left = true;
-				inp.aDown = true; inp.pressedA = true; inp.cDown = true; inp.pressedC = true;
-			} else if( r < 0.5 ) {
-				inp.pressedA = true; // 拳
-			} else if( r < 0.7 ) {
-				inp.pressedB = true; // 踢
-			} else if( r < 0.9 ) {
-				// 后撤
-				if( toward > 0 ) inp.left = true; else inp.right = true;
-			}
-		}
 	}
 
 	function nearestEnemy():Null<Fighter> {

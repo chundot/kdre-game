@@ -230,7 +230,7 @@ class StatePhysicsTest {
 		tgt.hurtFull(10, atk, 3); // 投掷弧线: 类型 3 → AID36 (+474 硬直 11 tick)
 		var launched = tgt.subActionId == Aids.LAUNCH_ARC && tgt.airborne;
 		var drain = 0;
-		while( tgt.hitStop > 0 && drain++ < 30 ) tgt.commitState(); // 消耗硬直停顿
+		while( tgt.hitStop > 0 && drain++ < 30 ) tgt.tick(); // 消耗硬直停顿 (+474 倒数在输入阶段头部, sub_402C05 10378-10385)
 		tgt.commitState();
 		var committed = tgt.actionId == Aids.LAUNCH_ARC;
 		// 平面落地 (velZ 向下穿 z=0) → 默认落地分派... 36 属击飞类 → 42 倒地翻滚
