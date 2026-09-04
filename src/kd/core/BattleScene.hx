@@ -203,11 +203,14 @@ class BattleScene {
 		});
 
 		// 战斗回调
-		battle.onHit = (atk, tgt) -> spawnHitFx(tgt);
+		// 伤害数字挂 onHurt = Fighter 侧每次实扣血恰好一次 (hurtFull/防御削血/scriptDamage/地形);
+		// 旧接线挂的 onHit 回调无任何触发点 → 实战永不弹出, 且 applyHit 尾部代发曾致双触发
+		// (2026-09 E2E 勘误)
+		battle.onHurt = tgt -> spawnHitFx(tgt);
 		battle.onKo = f -> {
 			trace('KO: ${f.name}');
 			koShown = true;
-			// 原版 KO 无横幅: 该槽 HUD 直接消失 (sub_443E80 L38407 存活检查), 结束时走 WIN 文本
+			// 原版 KO 无横幅: HUD 行保留 (L38407 = 槽位存在检查), AID80 换无五官头像 + 名次代替血条
 		};
 		if( mode == 1 ) battle.onFall = f -> { if( f.team == 0 ) kd.core.StoryData.pitCount++; };
 		battle.onFinish = team -> {
@@ -490,6 +493,15 @@ class BattleScene {
 	// ---- 打击表现: 伤害数字 (DamageFont) + 火花 (Effect01) ----
 	var popups:Array<{ obj:h2d.Object, t:Int }> = [];
 
+	// ---- 手动快进 (sub_448929 L41063-41116): 全人类角色 AID==80 时解锁 (回放门 dword_4B9974 复刻无);
+	// 步长 +2488 init=100 钳 [10,900], <100 ±10 / ≥100 ±100; 每帧 +2492+=步长, 每 ≥100 跑 1 逻辑 tick (L40294-40303)
+	public var speedStep:Int = 100;
+	var speedAccum:Int = 0;
+	var speedRepL:Int = 0;
+	var speedRepR:Int = 0;
+	var speedOverlay:h2d.Object = null;
+	public static var globalFrame:Int = 0;
+
 	/** 命中反馈: 火花一闪 + 伤害数字上浮 */
 	function spawnHitFx(t:Fighter) {
 		if( t.sprite == null ) return;
@@ -515,6 +527,23 @@ class BattleScene {
 			}
 		}
 		popups.push({ obj: root, t: 0 });
+	}
+
+	/** FRAME:/SPEED:% 叠加层 (L41106-41116): ASCII @ (0, yTop)/(0, yTop+8), 0x20 黑底;
+	 *  yTop=8 当 FPS 表示开 (dword_4B99F4 推断为该旗标) */
+	function drawSpeedOverlay() {
+		var yTop = Config.fpsDisplay ? 8 : 0;
+		if( speedOverlay == null ) speedOverlay = new h2d.Object(root);
+		speedOverlay.visible = true;
+		speedOverlay.y = yTop;
+		speedOverlay.removeChildren();
+		var bg = new h2d.Graphics(speedOverlay);
+		bg.beginFill(0x000000, 0x20 / 255.0);
+		bg.drawRect(0, 0, 8 * ("FRAME:" + globalFrame).length, 8);
+		bg.drawRect(0, 8, 80, 8);
+		bg.endFill();
+		kd.ui.KFont.drawText(speedOverlay, 0, 0, "FRAME:" + globalFrame);
+		kd.ui.KFont.drawText(speedOverlay, 0, 8, "SPEED:" + StringTools.lpad(Std.string(speedStep), " ", 3) + "%");
 	}
 
 	/** 角色脚底渲染 Y (stage 局部坐标): anchorY + (wy + wz)/100 */
@@ -544,10 +573,46 @@ class BattleScene {
 		// 地图注入 (异步载入完成后一次性)
 		if( battle.map == null && stage.mapReady() ) battle.map = stage.map;
 
-		// 逻辑 60fps 定步
+		globalFrame++;
+
+		// ---- 手动快进控制 (L41063-41116): 1P 左右键 ±步长, FRAME/SPEED% 叠加层 ----
+		var allHumansDown = true;
+		for( f in battle.fighters )
+			if( f.brain == null && f.playerIdx >= 0 && f.actionId != Aids.DEAD_GONE ) allHumansDown = false;
+		if( allHumansDown ) {
+			// 方向键连发 (sub_477F0C 59089-59100): 计数==1 首按即发, 阈值 10 起每 4 帧连发
+			var v118 = 0;
+			if( hxd.Key.isDown(Config.keyBindings[0][2]) ) {
+				speedRepL++;
+				if( speedRepL == 1 || (speedRepL >= 10 && (speedRepL - 10) % 4 == 0) ) v118--;
+			} else speedRepL = 0;
+			if( hxd.Key.isDown(Config.keyBindings[0][3]) ) {
+				speedRepR++;
+				if( speedRepR == 1 || (speedRepR >= 10 && (speedRepR - 10) % 4 == 0) ) v118++;
+			} else speedRepR = 0;
+			if( v118 != 0 ) {
+				kd.res.SoundBank.playSe("Cursour"); // dword_4B99FC[0] (L41086)
+				if( v118 + speedStep <= 100 ) {
+					if( v118 + speedStep < 100 ) speedStep += 10 * v118;
+				} else speedStep += 100 * v118;
+				if( speedStep < 10 ) speedStep = 10;
+				if( speedStep > 900 ) speedStep = 900;
+			}
+			drawSpeedOverlay();
+		} else {
+			speedRepL = 0;
+			speedRepR = 0;
+			if( speedOverlay != null ) speedOverlay.visible = false;
+		}
+
+		// 逻辑 60fps 定步 (快进步长一帧多跑/隔帧跑: +2492 += +2488, 每 ≥100 跑 1 tick, L40294-40303)
 		if( !pauseLogic ) {
-			battle.tickBattle();
-			stage.tickObjs();
+			speedAccum += speedStep;
+			while( speedAccum >= 100 ) {
+				speedAccum -= 100;
+				battle.tickBattle();
+				stage.tickObjs();
+			}
 		}
 		// 卷动每帧应用 (倒计时期间也生效)
 		stage.updateScroll();

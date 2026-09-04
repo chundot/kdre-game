@@ -7,7 +7,8 @@ import kd.res.Assets;
 /**
  * BattleHud — 原版战斗底部 HUD (1:1 严格复刻 KD.exe sub_443E80, L38357-38622)。
  *
- * 每渲染帧全量重绘 (C 无状态); 槽位循环 i<8, 存活检查失败整槽跳过 (L38407, 此处 = dead 隐藏)。
+ * 每渲染帧全量重绘 (C 无状态); 槽位循环 i<8, L38407 = 槽位存在检查 (unknown_libname_7 0x426450)
+ * 而非存活检查 — hp==0 / AID 78..80 角色的行仍完整绘制 (AID80 换无五官头像, 名次代替血条)。
  * mode==3 (生存) 只画槽 0 且底图换 System01_S (L38395-38403; System01_S.bmp 资源缺失, 退化 System01)。
  *
  * 坐标公式: xLeft = 79*(i%4)+8 (8/87/166/245), v28 = 28*(i/4)+182 (182/210)。
@@ -30,7 +31,7 @@ import kd.res.Assets;
  * 头像三类 (L38505-38541 按优先级):
  *   bossType(+188)==1 美铃 → (64,8,16,16) 整块专用脸, 无五官;
  *   双截龙 (C: bodyType +195==4; remake 以 bossType 2/3 标记) → 底框 (16,8,16,16) + Face.bmp 行 23+(槽位&1) @ (xLeft, v28+9) 无 +1;
- *   坠穴 (ActionID==80) → 底框 (48,8,16,16), 无五官;
+ *   消滅 (ActionID==80) → 底框 (48,8,16,16), 无五官 (优先级低于美铃/DD — 被击败的 boss/DD 保持原脸);
  *   普通 → 底框 (0,8,16,16) + Face.bmp 行 faceId @ (xLeft+1, v28+9)。
  * 头像整个战斗期间静态 (sub_420F74: +524 变身时钉死 +528 原脸), 无受击/低血换脸。
  *
@@ -58,6 +59,10 @@ class BattleHud extends h2d.Object {
 	var stockOwner:h2d.Object;
 	var stockTexts:Array<h2d.Object> = [];
 	var stockShown:Array<Int> = [];
+
+	// 名次显示 (L38448-38465): 标记非 0 且非生存 → 「N位」代替血条
+	var rankTexts:Array<h2d.Object> = [];
+	var rankShown:Array<Int> = [];
 
 	// 气条 (DD, L38543-38564)
 	var kiObjs:Array<h2d.Bitmap> = [];   // [base, fill, mark, lv] ×槽
@@ -119,6 +124,8 @@ class BattleHud extends h2d.Object {
 		kiObjs = [];
 		stockTexts = [];
 		stockShown = [];
+		rankTexts = [];
+		rankShown = [];
 		tauntBgs = [];
 		tauntTexts = [];
 		tauntIds = [];
@@ -282,13 +289,32 @@ class BattleHud extends h2d.Object {
 			if( slotIdx >= hpFills.length ) break;
 			var f = fighters[i];
 
-			// HP 条三分支 (L38469-38496):
+			// 名次显示 (L38448-38465): 标记非 0 且非生存 → 「N位」代替血条 (数字 @ xLeft+30 / 位 @
+			// xLeft+38, y=v28+12); 该分支不画血条与库存数字 (C else-if 链)
+			var showRank = !survivalMode && f.rankMarker > 0;
+			while( rankTexts.length <= slotIdx ) { rankTexts.push(null); rankShown.push(-1); }
+			if( showRank ) {
+				if( rankTexts[slotIdx] == null || rankShown[slotIdx] != f.rankMarker ) {
+					if( rankTexts[slotIdx] != null ) rankTexts[slotIdx].remove();
+					rankTexts[slotIdx] = KFont.drawText(hudRoot, 79 * (i % 4) + 30, 28 * Std.int(i / 4) + 12, Std.string(f.rankMarker) + "位");
+					rankShown[slotIdx] = f.rankMarker;
+				}
+				rankTexts[slotIdx].visible = true;
+			} else if( rankTexts[slotIdx] != null ) {
+				rankTexts[slotIdx].visible = false;
+			}
+
+			// HP 条三分支 (L38469-38496; 名次分支 L38448 时整块不画):
 			//   v26>=128: 橙底全宽 (v26==255 免) + 紫条宽 48*(v26-128)/128;
 			//   v26<128: 底 = v25<=0?白:紫 全宽 + 橙条宽 48*v26/128
 			var value = f.packedHp();
 			var v25 = value >> 8;
 			var v26 = value & 0xFF;
-			if( sys2 != null ) {
+			if( showRank ) {
+				hpBgs[slotIdx].visible = false;
+				hpFills[slotIdx].visible = false;
+			} else if( sys2 != null ) {
+				hpBgs[slotIdx].visible = true;
 				if( v26 >= 128 ) {
 					if( v26 < 255 ) hpBgs[slotIdx].tile = sys2.sub(48, 0, 48, 8);
 					var w = v26 == 255 ? 48 : Std.int(48 * (v26 - 128) / 128);
@@ -305,6 +331,7 @@ class BattleHud extends h2d.Object {
 					}
 				}
 			} else {
+				hpBgs[slotIdx].visible = true;
 				var curW = Std.int(48 * (v26 / 255.0));
 				if( curW <= 0 ) {
 					hpFills[slotIdx].visible = false;
@@ -314,9 +341,9 @@ class BattleHud extends h2d.Object {
 				}
 			}
 
-			// 库存数字 (L38497-38503): v25>0 时右对齐 x = xLeft+64-8*len, y = v28+10
+			// 库存数字 (L38497-38503, 名次分支不画): v25>0 时右对齐 x = xLeft+64-8*len, y = v28+10
 			while( stockTexts.length <= slotIdx ) { stockTexts.push(null); stockShown.push(-1); }
-			if( v25 > 0 ) {
+			if( v25 > 0 && !showRank ) {
 				var s = Std.string(v25);
 				if( stockTexts[slotIdx] == null || stockShown[slotIdx] != v25 ) {
 					if( stockTexts[slotIdx] != null ) stockTexts[slotIdx].remove();
@@ -332,18 +359,18 @@ class BattleHud extends h2d.Object {
 				stockTexts[slotIdx].visible = false;
 			}
 
-			// 头像状态 (L38505-38541): 坠穴 (ActionID==80) 底框换 (48,8) 无五官; KO 整槽消失 (L38407)
+			// 头像 (L38505-38541 优先级 美铃 > DD > 消滅 > 普通): 行永不隐藏 (L38407 = 槽位存在检查);
+			// AID==80 换 (48,8) 无五官底框, DD/美铃优先级更高保持原脸; 78/79 死亡受身仍普通脸
 			if( sys2 != null && faceBases[slotIdx] != null && f.bossType != 1 ) {
 				var strip = Assets.system02SkinStrip(skinIdOf(f));
-				if( f.actionId == 80 ) {
+				if( f.actionId == 80 && f.bossType != 2 && f.bossType != 3 ) {
 					faceBases[slotIdx].tile = strip.sub(48, 8, 16, 16);
 					if( faceUppers[slotIdx] != null ) faceUppers[slotIdx].visible = false;
 				} else {
 					if( baseTilesNormal[slotIdx] != null ) faceBases[slotIdx].tile = baseTilesNormal[slotIdx];
-					if( faceUppers[slotIdx] != null ) faceUppers[slotIdx].visible = !f.dead;
+					if( faceUppers[slotIdx] != null ) faceUppers[slotIdx].visible = true;
 				}
 			}
-			if( slotIdx < slotObjs.length ) slotObjs[slotIdx].visible = !f.dead;
 
 			// 气条 (L38543-38564): 填充宽 48*v/300, 等级字 (+3..+6) 按 v/100
 			var kiBase = kiObjs[slotIdx * 4];

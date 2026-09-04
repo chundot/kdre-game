@@ -63,6 +63,7 @@ class Fighter {
 	var shortHopDone:Bool = false;
 
 	public var lastDamage:Int = 0;             // 最近一次实伤 (伤害数字弹出用)
+	public var rankMarker:Int = 0;             // 个人名次标记 (manager+13052+槽: 0=未定, 1..N=名次; L38448/L40933)
 	public var facing:Int = 1;                 // 1 右 / -1 左 (C +424: 0=左 1=右)
 
 	// ---- 战斗属性 ----
@@ -1671,6 +1672,9 @@ class Fighter {
 				if( chip < 1 ) chip = 1;
 				hp -= chip;
 				lastDamage = chip;
+				// 防御命中通知 (2026-09 勘正: 原由 Battle.applyHit 尾部代发致普通命中双触发;
+				// 移到削血处 = 有实扣血才通知, 0xA/0x1A 完全格挡不弹陈旧伤害数字)
+				if( battle != null ) battle.onHurt(this);
 			}
 			// 特技 0x1A 防御取消: 地面且 +444<8 → 168 (防御反击)
 			if( hasSkill(0x1A) && !airborne && animTick < 8 ) {

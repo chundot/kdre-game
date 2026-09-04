@@ -27,7 +27,6 @@ class Battle {
 	public var winnerTeam:Int = -1;
 	public var onFinish:(Int)->Void = null;   // 胜利队伍回调
 	public var onHurt:(Fighter)->Void = null;
-	public var onHit:(Fighter, Fighter)->Void = null;
 	public var onKo:(Fighter)->Void = null;
 	public var onFall:(Fighter)->Void = null;
 	/** attacker/target 槽对最近结算 {动作序号, 冷却截止, 再击资格, 攻方槽号} (C +453..460 命中冷却槽等价模型)。
@@ -65,6 +64,8 @@ class Battle {
 	public var cameraX:Int = 0; // 场景+28 卷动值 (整数像素; 投影 sub_48977D L67666: ScreenX = X/100 − 此值)
 	public var viewW = 320;
 	public var survivalMode:Bool = false;
+	/** 个人名次计数 (manager+13043): init=人数+1 (L50766), 消滅批量扣减后取值即名次 (updateRankMarkers) */
+	public var rankCounter:Int = 0;
 	public var survivalDifficulty:Int = 0;
 	public var survivalStreak:Int = 0;
 	public var onSurvivalWin:(Int)->Void = null;
@@ -76,13 +77,16 @@ class Battle {
 		onHurt = f -> {};
 		onKo = f -> {};
 		onFall = f -> {};
-		onHit = (a, t) -> {};
 	}
 
 	public function addFighter(f:Fighter, team:Int) {
 		f.battle = this;
 		f.team = team;
+		f.rankMarker = 0;
 		fighters.push(f);
+		// 中途入场维持「未定名次人数+1」不变量 (sub_468011 52395-52396); 首发角色在首个逻辑 tick
+		// 惰性初始化前加入, 不计数
+		if( rankCounter > 0 && !survivalMode ) rankCounter++;
 	}
 
 	/** 在指定 X 的可行走地面放置角色 (取最靠前的非坑行) */
@@ -249,6 +253,10 @@ class Battle {
 			f.syncHeld();
 		}
 
+		// 名次标记 (sub_448929 帧尾): 终局后死亡链仍走 commitState, 78/79→80 消滅定名次须继续,
+		// 故置于 finished 早退之前每 tick 更新
+		updateRankMarkers();
+
 		// 终局后仍模拟死亡链 (C 78/79 闪烁 80 tick → 80 消滅 + 掉落期间战斗照常走 tick),
 		// 只停交互与胜负再判定 (C 结算前胜者仍可行动)
 		if( finished ) return;
@@ -341,7 +349,8 @@ class Battle {
 			atk.holdPending = tgt;
 			atk.holdPendingTicks = 40;
 		}
-		if( onHurt != null ) onHurt(tgt);
+		// onHurt 由 Fighter 侧各实扣血路径触发 (hurtFull 霸体/普通、防御削血、scriptDamage、
+		// 地形 damageType) — 此处不再代发, 否则普通命中双触发 (2026-09 勘正)
 	}
 
 	/**
@@ -434,6 +443,31 @@ class Battle {
 		else if( a >= 31 && a <= 43 ) d = Std.int(d * 150 / 100);
 		else if( a == 135 || a == 89 ) d = Std.int(d * 75 / 100);
 		return d;
+	}
+
+	/**
+	 * 个人名次标记 (manager+13052+槽; 计数器 +13043, sub_448929 帧尾 L40933-40950 + 胜者 L40840-40861):
+	 * AID==80 消滅即排队, 同 tick 批量扣减计数器后取值定名次 → 最先死=人数位、同 tick 多死共享名次;
+	 * 仅剩一队时存活成员写 1 = 胜捷标记 (存活胜者 HUD 确显「1位」, L38448 无 mode==2 特判)。
+	 * 生存模式不参与 (HUD 显示门 mode!=3); 中途入场计数 +1 由 addFighter 维持。
+	 */
+	public function updateRankMarkers() {
+		if( survivalMode ) return;
+		if( rankCounter == 0 ) rankCounter = fighters.length + 1;
+		var k = 0;
+		for( f in fighters ) if( f.actionId == Aids.DEAD_GONE && f.rankMarker == 0 ) k++;
+		if( k > 0 ) {
+			rankCounter -= k;
+			for( f in fighters ) if( f.actionId == Aids.DEAD_GONE && f.rankMarker == 0 ) f.rankMarker = rankCounter;
+		}
+		var teams = new Map<Int, Bool>(), aliveTeams = new Map<Int, Bool>();
+		for( f in fighters ) {
+			teams.set(f.team, true);
+			if( !f.gone() ) aliveTeams.set(f.team, true);
+		}
+		if( Lambda.count(aliveTeams) == 1 && Lambda.count(teams) > 1 )
+			for( f in fighters )
+				if( !f.gone() && f.rankMarker == 0 ) f.rankMarker = 1;
 	}
 
 	/** 队伍全灭顺序 (原版 +13044 名次判定 sub_448929 L40763-40863) */
