@@ -163,7 +163,9 @@ class StageView {
 			var pat = objPatterns[activePat];
 			var sp = objSprites[i];
 			sp.tile = objTile.sub(pat.srcX, pat.srcY, pat.width, pat.height);
-			sp.x = Math.floor(inst.x - scrollX);
+			// 世界系坐标 (sub_48977D ScreenX=X-ScrollX): 滚动由 objRoot 统一施加 (updateScroll),
+			// 此处再减 scrollX 即双重滚动, 物件以 2 倍滚速漂移
+			sp.x = Math.floor(inst.x);
 			sp.y = inst.y + inst.z;
 			sp.visible = true;
 			used++;

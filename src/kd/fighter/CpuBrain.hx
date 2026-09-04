@@ -62,16 +62,22 @@ class CpuBrain {
 	public function tick() {
 		var inp = fighter.input;
 		if( inp == null ) return;
-		// 按钮衰减 (18756-18760): 边沿/按住位每 tick 清零, 本 tick 由持有者重写
+			// 按钮衰减 (18756-18760): 边沿/按住位每 tick 清零, 本 tick 由持有者重写
 		inp.pressedA = inp.pressedB = inp.pressedC = false;
 		inp.aDown = inp.bDown = inp.cDown = false;
 		inp.dashed = false;
+		// 摇杆同样逐 tick 重写 (sub_4181B5 每 tick 生成摇杆+按钮): 残留旧方向位 → 目标换边后
+		// left/right 同按 dx=0, 走不动且起跳 velX=150*0=0 (原地循环跳攻)
+		inp.left = inp.right = inp.up = inp.down = false;
 		if( dashCooldown > 0 ) dashCooldown--;
-		// 冲刺攻击维持 (19196-19209): A+B 按住 3/8 tick — 起跳后剩余按住键被空中分派消费为跳攻
+		// 冲刺攻击维持 (19196-19209): A+B 按住 3/8 tick — 起跳后剩余按住键被空中分派消费为跳攻。
+		// 维持段同时保向: tryJump/airControlLite 吃当 tick 摇杆, 而目标反应/脱困等分支会提前 return
+		// 且不写摇杆 → 缺此则跳攻原地竖跳 (2026-09 勘正)
 		if( holdABLeft > 0 ) {
 			holdABLeft--;
 			inp.aDown = inp.bDown = true;
 			inp.pressedA = true;
+			setJoystickToward(inp, fighter.facing);
 		}
 		standoffTick(inp);
 		// 目标状态反应 (§7.4-1: 各分支命中即 return, 跳过余下流程)
@@ -89,7 +95,7 @@ class CpuBrain {
 		if( stuckTicks > 0 ) {
 			stuckTicks--;
 			if( Std.random(2) == 0 && holdABLeft == 0 ) {
-				holdABLeft = 3; // 跳 (tryJump 吃当前摇杆方向, 带水平分量越障/上台阶)
+				holdABLeft = 3; // 跳 (摇杆方向由维持段保向, 带水平分量越障/上台阶)
 			} else if( target != null ) {
 				var vdy = target.y - fighter.y;
 				if( vdy < -4 ) inp.up = true;

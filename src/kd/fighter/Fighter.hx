@@ -237,6 +237,10 @@ class Fighter {
 			if( hitStop == 0 ) hitSlide = false; // L10383-10384 归 0 清 +475
 			if( hitStop > 0 ) return;
 		}
+		// pending 已排队 (抓捕写受害 59/60 / 命中反应 / 落地分派写 +432) → 本 tick 输入/AI 分派整段跳过
+		// (sub_402C05 原则, 10378-10385 冻结门同源: 反应 pending 不得被走动/攻击指令覆盖)。
+		// 缺此则 grab() 写入的受害 pending 被其同 tick 输入分派覆盖 → 喘气目标永进不了被持态, 被投时保持喘气帧
+		if( subActionId != actionId ) return;
 		if( brain != null && !kd.core.Battle.inputLock ) {
 			if( input == null ) input = new kd.core.PlayerInput(-1);
 			brain.tick();
