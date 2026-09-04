@@ -79,13 +79,13 @@ class SeqTable {
 			S(Aids.S40, "腹击吹飞", false, base, [[8, [16]], [10000, [17]]]),
 			// AID 41 (0x29) 无 case: 不写 FrameID/SO, 保留前一帧 → 不建 SeqDef
 			S(Aids.ROLL_SLAM, "倒地翻滚", true, base, [[32, [23, 22, 21, 20]]]),
-			S(Aids.HELD_FRONT, "俯卧被压", true, base, [[10000, [18]]]),
-			S(Aids.HELD_SIDE, "仰卧被压", true, base, [[10000, [27]]]),
-			S(Aids.HELD_BEHIND, "俯卧起身中", true, base, [[10000, [17]]]),
-			S(Aids.HELD_SIDE2, "仰卧起身中", true, base, [[10000, [28]]]),
+			S(Aids.HELD_FRONT, "仰卧被压", true, base, [[10000, [18]]]),
+			S(Aids.HELD_SIDE, "俯卧被压", true, base, [[10000, [27]]]),
+			S(Aids.HELD_BEHIND, "仰卧起身中", true, base, [[10000, [17]]]),
+			S(Aids.HELD_SIDE2, "俯卧起身中", true, base, [[10000, [28]]]),
 			// 78/79 死亡受身 (case 15853-15872): 18-tick/10%2 与 tick/10%2+27 交替, +176=tick/5%2 闪烁; tick≥80→80
-			S(Aids.DEAD_PRONE, "死亡俯卧受身", true, base, [[10, [18]], [10, [17]]]),
-			S(Aids.DEAD_SUPINE, "死亡仰卧受身", true, base, [[10, [27]], [10, [28]]]),
+			S(Aids.DEAD_PRONE, "死亡仰卧受身", true, base, [[10, [18]], [10, [17]]]),
+			S(Aids.DEAD_SUPINE, "死亡俯卧受身", true, base, [[10, [27]], [10, [28]]]),
 			// 80 消滅 (case 16246-16301): tick==1 F27 (+176=1/+177=1+掉落); 无出口; 渲染层跳过
 			S(Aids.DEAD_GONE, "消滅", true, base, [[10000, [27]]]),
 			// 50/51 落地缓冲 (case 0x32/0x33, 13518-13558): <6:F6, ≥6:F25@SO0 (持物类型12 时 222/221)

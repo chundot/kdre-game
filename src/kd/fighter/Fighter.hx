@@ -407,6 +407,8 @@ class Fighter {
 		}
 		switch( actionId ) {
 			case Aids.IDLE, Aids.IDLE_WINK, Aids.IDLE_LOOK:
+				// 4/5 眨眼/转头: tick>60 → SA=3 (状态表 465/466 行); 投技(58 TY1/TY3)/连打(144/145)/持人打断出口皆入 4, 无此出口则永卡喘气态
+				if( actionId != Aids.IDLE && animTick > 60 ) setState(Aids.IDLE);
 				if( animTick > 240 ) animTick = 0;
 			case Aids.LAND: // 11 急停: tick≥30 → 3 (13509-13516)
 				if( animTick >= 30 ) setState(Aids.IDLE);
@@ -417,7 +419,7 @@ class Fighter {
 			case Aids.HIT_BEND: // 15 腹击弯腰: tick>120 → 3
 				if( animTick >= 120 ) setState(Aids.IDLE);
 			case Aids.HIT_GUARD: // 61 被抓反弹 (14905-14944): 事件驱动
-				// +436==1 (落地置位) → 打击事件: F28+音+反受伤 (14932); +436==2 && tick>10 → 45 仰卧 (14939-14943)
+				// +436==1 (落地置位) → 打击事件: F28+音+反受伤 (14932); +436==2 && tick>10 → 45 俯卧 (14939-14943)
 				if( stateArg0 == 1 && animTick == 2 ) {
 					var src = battle != null && stateArg1 >= 0 && stateArg1 < battle.fighters.length
 						? battle.fighters[stateArg1] : null;
@@ -472,7 +474,7 @@ class Fighter {
 				if( animTick >= 80 ) setState(Aids.DEAD_GONE);
 			case Aids.DEAD_GONE: // 80 消滅 (16246-16301): 无出口永留; 掉落在 onEnterState
 				{}
-			case Aids.HELD_FRONT, Aids.HELD_SIDE: // 44/45 俯/仰卧: +470 每 tick -1, 归零 → 48 (15438-15461)
+			case Aids.HELD_FRONT, Aids.HELD_SIDE: // 44/45 仰/俯卧 (2026-09 像素勘误): +470 每 tick -1, 归零 → 48 (15438-15461)
 				if( getupTimer > 0 ) getupTimer--;
 				if( getupTimer <= 0 ) setState(Aids.GETUP);
 			case Aids.HELD_BEHIND, Aids.HELD_SIDE2: // 46/47 起身中: 归零→48; 未归零且 >12 → 回卧 (15462-15505)
@@ -657,7 +659,7 @@ class Fighter {
 			case Aids.ROLL_SLAM: // 42 倒地翻滚: +436 方向 vx=±120; >32 → 45/44 (15420-15437)
 				velX = (stateArg0 != 0 ? 1 : -1) * 120;
 				if( animTick > 32 ) {
-					var consistent = (stateArg0 != 0) == (facing > 0); // 翻滚方向与朝向一致 → 仰卧
+					var consistent = (stateArg0 != 0) == (facing > 0); // 翻滚方向与朝向一致 → 45 俯卧
 					setState(consistent ? Aids.HELD_SIDE : Aids.HELD_FRONT);
 				}
 			case Aids.GETUP: // 48 起身: tick1 方向输入 → 49; >10 → 3 (16426-16445); tick1 清连击计量 (16389-16394)
@@ -1451,13 +1453,14 @@ class Fighter {
 
 	/**
 	 * 落地状态分派 (sub_4126CE 17436-17848 大 switch; 写 pending, 下一 tick 提交 — 与原版同拍)。
-	 * 击飞类 → 44/45: (+424==0 && vx≥0) || (+424!=0 && vx≤0) → 45 仰卧, 否则 44 俯卧 (17418-17433)。
+	 * 击飞类 → 44/45: C 同式 (!+424||vx≥0)&&(+424||vx≤0) → 45 俯卧, 否则 44 仰卧 (17418-17433 三处同式)。
 	 */
 	function landDispatch() {
 		// 死亡不特判: 落地走正常 44/45 方向规则, 死亡前置 (tickState) 转 78/79
 		if( battle != null ) battle.onLand(this);
 		var faceRight = facing > 0; // +424: 0=左 1=右
-		var supine = (!faceRight && velX >= 0) || (faceRight && velX <= 0);
+		// 45 俯卧判据 (17418-17433 与 15420-15437 同式): (!+424||vx≥0)&&(+424||vx≤0) — 与朝向同向倒→45, 逆向→44; F18(44)=仰面/F27(45)=趴卧 (2026-09 像素勘误)
+		var supine = (faceRight && velX >= 0) || (!faceRight && velX <= 0);
 		switch( actionId ) {
 			case Aids.LAUNCH_HEAVY, Aids.LAUNCH_L, Aids.LAUNCH, Aids.SPIN_DOWN, Aids.S38,
 				Aids.BLOWBACK_START, Aids.FALL, Aids.BLOWBACK, Aids.ROLL1, Aids.ROLL2, Aids.ROLL3,
