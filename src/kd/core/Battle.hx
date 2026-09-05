@@ -349,6 +349,14 @@ class Battle {
 			atk.holdPending = tgt;
 			atk.holdPendingTicks = 40;
 		}
+		// 125 柔道跑踢命中翻越 (L12431-12436): 攻方 +195==3 && +428==125 && +436==0 →
+		// +436=+444(命中时 animTick), +372/=-2, +348=-300 — 小跳越过受击者切 34/35 空翻帧
+		if( atk.actionId == Aids.RUN_KICK && atk.type == 3 && atk.stateArg0 == 0
+			&& tgt.actionId != Aids.GUARD ) {
+			atk.stateArg0 = atk.animTick;
+			atk.bufX = Std.int(atk.bufX / -2);
+			atk.velZ = -300;
+		}
 		// onHurt 由 Fighter 侧各实扣血路径触发 (hurtFull 霸体/普通、防御削血、scriptDamage、
 		// 地形 damageType) — 此处不再代发, 否则普通命中双触发 (2026-09 勘正)
 	}
@@ -410,8 +418,10 @@ class Battle {
 			case 124, 128: air ? f.punch + Std.int(f.punch * f.jmp / 200) : f.punch;
 			case 129: f.kick + Std.int(f.kick * f.agl * f.jmp / 10000);
 			case 130: f.punch + Std.int(f.punch * f.agl * f.jmp / 10000);
-			case 125: f.kick + Std.int(f.kick * f.agl / 200);  // 125 奔跑踢 tick1 (27009-27012)
-			case 126: f.punch + Std.int(f.punch * f.agl / 200); // 126 奔跑拳 tick1 (27165-27175); 体格1 减半分支未接
+			case 125: f.kick + Std.int(f.kick * f.agl / 200);  // 125 奔跑踢 tick1 (27009-27012), 无流派减半
+			// 126 奔跑拳 tick1 (27163-27176): 攻方流派1(拳 TY1) 整式减半 — 减半条件是 +195 流派, 非 +188 体格
+			case 126: f.type == 1 ? Std.int((f.punch + Std.int(f.punch * f.agl / 200)) / 2)
+				: f.punch + Std.int(f.punch * f.agl / 200);
 			case 134: Std.int((f.stateArg0 == 1 ? f.kick : f.punch) * 3 / 2);
 			case 144: air ? Std.int(f.kick * f.jmp / 200) + Std.int(f.kick / 2) : Std.int(f.kick / 2);
 			case 145: air ? Std.int(f.punch * f.jmp / 200) + Std.int(f.punch / 2) : Std.int(f.punch / 2);

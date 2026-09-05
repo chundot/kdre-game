@@ -329,10 +329,15 @@ class Fighter {
 				// 持人输入 (11177-11183/11613-11620/11481-11492): A=骑乘/投技, B=摇耍, 方向=举头顶 (仅 53/56)
 				if( holding == null ) {
 					// 目标已脱离 → tickState 配对检查兜底释放
-				} else if( input.pressedA ) {
-					if( actionId == Aids.HOLD_FRONT ) setState(Aids.GRAB_MOUNT); // 52→57 (+258=0)
-					else setState(Aids.THROW_HOLDON);                            // 53/56→58
-				} else if( input.pressedB ) {
+			} else if( input.pressedA ) {
+				if( actionId == Aids.HOLD_FRONT ) {
+					setState(Aids.GRAB_MOUNT); // 52→57 (+258=0)
+					holdTransition(Aids.HELD_AIR); // 受害 54→59 配对 (骑乘)
+				} else {
+					setState(Aids.THROW_HOLDON);   // 53/56→58
+					holdTransition(Aids.HELD_GROUND); // 受害 55→60 配对 (投技)
+				}
+			} else if( input.pressedB ) {
 					setState(actionId == Aids.HOLD_FRONT ? Aids.SHOCK1 : Aids.SHOCK2); // B=62/63 摇耍
 				} else {
 					var hdx = (input.right ? 1 : 0) - (input.left ? 1 : 0);
@@ -777,6 +782,14 @@ class Fighter {
 					if( end > 0 && animTick >= end )
 						setState(SeqTable.transitionNext(actionId, airborne, bossType));
 				}
+			case Aids.RUN_KICK: // 125 奔跑踢: TY3 翻越空翻帧 + TY0/1/2/4 计时退出
+				if( type == 3 && stateArg0 != 0 )
+					frameOverride = (animTick - stateArg0 >= 8) ? 35 : 34; // +436=+444 命中翻越: F(tick−436≥8)?35:34 (27084-27121)
+				{
+					var end = SeqTable.transitionTick(actionId, type, bossType);
+					if( end > 0 && animTick >= end )
+						setState(SeqTable.transitionNext(actionId, airborne, bossType));
+				}
 			default:
 				if( isStrikeState(actionId) ) {
 					var end = SeqTable.transitionTick(actionId, type, bossType);
@@ -1155,10 +1168,11 @@ class Fighter {
 		integrateZ(st, fell);
 	}
 
-	/** 撞墙分派 (sub_4126CE 17100 区): 奔跑系 → 34; 147/155/158/187/104 → 速度反转; 其余仅阻挡 */
+	/** 撞墙分派 (sub_4126CE 17257-17264 表 = {178,179,10,135,89,120}): 125/126 不在内 — 撞墙仅阻挡
+	 *  (擂台垫转身 L17240-17252 未复刻); 147/155/158/187/104 → 速度反转; 其余仅阻挡 */
 	function wallHit(sign:Int) {
 		switch( actionId ) {
-			case Aids.RUN, 125, 135, 89, 178, 179:
+			case Aids.RUN, 135, 89, 178, 179:
 				enterWallBounce(sign);
 				kd.res.SoundBank.playSe("Down02"); // 吹飞撞墙音 (sub_4126CE 17039/17268, 20632 同)
 			case 147, 155, 158, 187, 104:
@@ -1565,6 +1579,28 @@ class Fighter {
 		target.frameOverride = -1;
 		target.heldBy = this;
 		holding = target;
+	}
+
+	/**
+	 * 持人态 (52/53/56) 按 A 出 57/58 时的受害配对转换 (54→59 / 55→60)。
+	 * 与初始抓捕同链: 受害 +432=59/60 pending 次帧提交, 字段同 sub_41B990 (L19988-20006):
+	 * +324 流派快照、清 +474/+475 冻结、清 +340/+344/+352 — 缺此则受害者滞留 54/55,
+	 * 不进被持动画也无拖挂跟随 (2026-09 勘误: 抱みつき→投技受害不配合)。
+	 */
+	function holdTransition(victimAid:Int) {
+		var v = holding;
+		if( v == null || v.heldBy != this ) return;
+		v.setState(victimAid);
+		v.stateArg0 = 0;
+		v.stateArg1 = type; // +324 攻方流派 → 受害侧帧/伤害变体
+		v.stateArg2 = 0;
+		v.conMask = 0;
+		v.frameOverride = -1;
+		v.hitStop = 0;
+		v.hitSlide = false;
+		v.velX = 0;
+		v.velY = 0;
+		v.decX = 0;
 	}
 
 	public var heldBy:Null<Fighter> = null;
@@ -2194,6 +2230,15 @@ class Fighter {
 				velZ = -420;
 				gravity = 30;
 				airborne = true;
+			case Aids.RUN_KICK: // 125 TY3 柔道 (27084-27092): tick1 音+ax=ay=0, vz=-400/az=30 腾空 —
+				// 保留奔跑速度滑行踢击, 无计时出口 (27121 区无 tick 写点), 落地分派结束
+				if( type == 3 ) {
+					velZ = -400;
+					gravity = 30;
+					airborne = true;
+					decX = 0;
+					decY = 0;
+				}
 		}
 	}
 

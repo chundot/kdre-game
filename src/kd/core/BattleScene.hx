@@ -491,7 +491,8 @@ class BattleScene {
 	}
 
 	// ---- 打击表现: 伤害数字 (DamageFont) + 火花 (Effect01) ----
-	var popups:Array<{ obj:h2d.Object, t:Int }> = [];
+	// 弹出物每帧锚定被击者 (C 结构 +12=角色指针, sub_43F1F8 绘制时取当前投影坐标)
+	var popups:Array<{ obj:h2d.Object, t:Int, f:Fighter, cells:Int, sparks:Array<h2d.Bitmap> }> = [];
 
 	// ---- 手动快进 (sub_448929 L41063-41116): 全人类角色 AID==80 时解锁 (回放门 dword_4B9974 复刻无);
 	// 步长 +2488 init=100 钳 [10,900], <100 ±10 / ≥100 ±100; 每帧 +2492+=步长, 每 ≥100 跑 1 逻辑 tick (L40294-40303)
@@ -502,31 +503,42 @@ class BattleScene {
 	var speedOverlay:h2d.Object = null;
 	public static var globalFrame:Int = 0;
 
-	/** 命中反馈: 火花一闪 + 伤害数字上浮 */
+	/**
+	 * 命中反馈 (sub_446744 生成门 = 实扣血>0, L39281-39305; ini 门 [Config] PutDamage
+	 * dword_4B99F0 L43016 → Config.damageDisplay):
+	 *   伤害数字 sub_43F1F8 (L35997-36046): 每位 8x8 = DamageFont 值*8 格, x=屏幕x−12 起 8px 进位,
+	 *   "%2d" 右对齐 (前导空格只进位不画); 火花 = 类型1: Effect01 格 0/1/2 (8x8) 各 2 帧 (L30450 区,
+	 *   偏移随朝向翻转, 帧0 再 −4,−4) — 旧实现切 (16,0,16,16) 把 4 个 8x8 火花格拼成一帧。
+	 */
 	function spawnHitFx(t:Fighter) {
-		if( t.sprite == null ) return;
+		if( t.sprite == null || stage == null ) return;
 		if( !Config.damageDisplay ) return; // ダメージひょうじ OFF
-		var sx = t.sprite.x;
-		var sy = t.sprite.y;
-		var root = new h2d.Object(root);
-		root.x = sx;
-		root.y = sy - 56;
+		var root = new h2d.Object(stage.charRoot); // 世界容器: 与角色同卷动 (挂屏幕层 = 卷动大偏移)
+		var sparks:Array<h2d.Bitmap> = [];
 		if( Assets.effect01 != null ) {
-			var sp = new h2d.Bitmap(Assets.effect01.sub(16, 0, 16, 16), root);
-			sp.x = -8;
+			for( k in 0...3 ) {
+				var sp = new h2d.Bitmap(Assets.effect01.sub(k * 8, 0, 8, 8), root);
+				sp.visible = false;
+				sparks.push(sp);
+			}
 		}
+		var cells = 2; // %2d 最小宽 2
 		if( Assets.damageFont != null ) {
 			var n = t.lastDamage;
 			if( n <= 0 ) n = 1;
 			var digits = Std.string(n);
+			if( digits.length > cells ) cells = digits.length;
+			var pad = cells - digits.length;
 			for( i in 0...digits.length ) {
 				var d = digits.charCodeAt(i) - "0".code;
 				if( d < 0 || d > 9 ) continue;
 				var b = new h2d.Bitmap(Assets.damageFont.sub(d * 8, 0, 8, 8), root);
-				b.x = -digits.length * 4 + i * 8;
+				b.x = -12 + (pad + i) * 8;
 			}
 		}
-		popups.push({ obj: root, t: 0 });
+		root.x = Math.floor(t.wx / 100) - 12;
+		root.y = footY(t) - 32;
+		popups.push({ obj: root, t: 0, f: t, cells: cells, sparks: sparks });
 	}
 
 	/** FRAME:/SPEED:% 叠加层 (L41106-41116): ASCII @ (0, yTop)/(0, yTop+8), 0x20 黑底;
@@ -555,17 +567,38 @@ class BattleScene {
 	public function tick(dt:Float) {
 		if( stage == null ) return;
 
-		// 打击弹出物生命周期 (40 tick: 上浮 + 淡出)
+		// 打击弹出物 (sub_43F1F8 L35997-36046): 存活 25 帧无淡出, 每帧锚定被击者投影;
+		// x = 屏幕x−12 钳 [0,320−8len] (世界系 +scroll), y = 脚底投影 −32−frame/2 (每帧上浮 0.5px)
+		var stepped = 0; // 本渲染帧跑过的逻辑 tick 数 (弹出物计时随逻辑拍, L40919 每 tick ++frame)
 		var i = 0;
 		while( i < popups.length ) {
 			var p = popups[i];
-			p.t++;
-			p.obj.y -= 0.5;
-			p.obj.alpha = p.t > 24 ? (40 - p.t) / 16 : 1;
-			if( p.t >= 40 ) {
+			p.t += stepped;
+			if( p.t > 25 || !Config.damageDisplay || stage.charRoot == null ) {
 				p.obj.remove();
 				popups.splice(i, 1);
-			} else i++;
+				continue;
+			}
+			var scrollPx = Math.floor(stage.scrollX);
+			var px = Math.floor(p.f.wx / 100) - 12;
+			if( px < scrollPx ) px = scrollPx;
+			if( px > scrollPx + 320 - 8 * p.cells ) px = scrollPx + 320 - 8 * p.cells;
+			p.obj.x = px;
+			p.obj.y = footY(p.f) - 32 - Std.int(p.t / 2);
+			var dir = p.f.facing > 0 ? 1 : -1;
+			for( k in 0...p.sparks.length ) {
+				var on = p.t < 6 && Std.int(p.t / 2) == k;
+				var sp = p.sparks[k];
+				sp.visible = on;
+				if( on ) {
+					var f0 = p.t < 2;
+					sp.x = (f0 ? -10 : -6) * dir;
+					sp.y = f0 ? -36 : -32;
+				}
+			}
+			// 角色每帧 addChild 置顶重排 (纵深排序), 弹出物须跟随置顶
+			stage.charRoot.addChild(p.obj);
+			i++;
 		}
 
 		logicTick++;
@@ -612,6 +645,7 @@ class BattleScene {
 				speedAccum -= 100;
 				battle.tickBattle();
 				stage.tickObjs();
+				stepped++;
 			}
 		}
 		// 卷动每帧应用 (倒计时期间也生效)
