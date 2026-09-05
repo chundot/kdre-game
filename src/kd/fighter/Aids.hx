@@ -103,4 +103,13 @@ class Aids {
 	public static inline var RUN_ROLL_CRASH = 187; // 冲刺翻滚撞墙 (特技 0x35)
 	public static inline var CONVULSE = 135;    // 痉挛 (被 62 摇耍强制进入; ±180 走动, tick>240→42; 27990-28043)
 	public static inline var CONVULSE2 = 89;    // 痉挛短 (被 63 摇耍强制进入; tick>120→42)
+
+	// ---- 专用投 (sub_41B6F5 L19924-19968 技能替换块, 2026-09 核对) ----
+	public static inline var THROW_SCREW = 90;     // スクリューＰＰ (0x10 とらいち/とらじ): 飞身旋砸, 伤害落点在受害首落
+	public static inline var THROW_SPIKE = 93;     // ひのたまスパイク (0x1B 国夫): tick16 跳起, tick36 把受害当人体弹砸出
+	public static inline var THROW_TRIPLE = 101;   // さんれんぱんち (0x2D 阿力): 吸附三连拳, tick40 换重基数
+	public static inline var VICTIM_SCREW = 110;   // 90 受害: 无约束环绕飞行, 首落扣血弹开, 二落→44
+	public static inline var VICTIM_SPIKE = 111;   // 93 受害: 约束吸附攻前上抛, 攻 tick36 释放→169
+	public static inline var VICTIM_TRIPLE = 115;  // 101 受害: 约束吸附吃三拳 (tick9/25/41), 41 自身击飞→29
+	public static inline var BODY_PROJECTILE = 169; // 人体弹 (111 释放落点): 威力=+242 随飞行增长, 撞第三方走命中管线, 落地→13
 }

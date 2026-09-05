@@ -51,7 +51,8 @@ class Bmp2Tile {
 		var bd = new hxd.BitmapData(w, h);
 		bd.setPixels(hxp);
 		var tile = h2d.Tile.fromBitmap(bd);
-		// 标记像素艺术, 关闭平滑
+		// 像素艺术: 关闭平滑 (Heaps 纹理默认 Linear, 2x 放大时纹素边界渗色)
+		tile.getTexture().filter = Nearest;
 		return tile;
 	}
 

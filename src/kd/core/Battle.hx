@@ -243,13 +243,14 @@ class Battle {
 		for( f in fighters ) f.commitState();
 
 		// 3. 被抱同步 + 物理积分/地形碰撞 (sub_4126CE; 落地分派写 pending, 下一 tick 提交)
+		// 专用投受害态 (110/111/115) 例外: 约束吸附仅定 x/y, 自身 z/轨迹仍需物理 (C 约束消费在物理内)
 		for( f in fighters ) {
-			if( f.heldBy != null ) continue;   // 抓投锁定位由 syncHeld 处理
+			if( f.heldBy != null && !f.needsHeldPhysics() ) continue;   // 抓投锁定位由 syncHeld 处理
 			f.syncHeld();
 			f.physics(map, onFall);
 		}
 		for( f in fighters ) {
-			if( f.heldBy == null ) continue;
+			if( f.heldBy == null || f.needsHeldPhysics() ) continue;
 			f.syncHeld();
 		}
 
@@ -347,7 +348,6 @@ class Battle {
 			&& atk.holdPending == null && tgt.heldBy == null && atk.input != null
 			&& ((atk.facing > 0 && atk.input.right) || (atk.facing < 0 && atk.input.left)) ) {
 			atk.holdPending = tgt;
-			atk.holdPendingTicks = 40;
 		}
 		// 125 柔道跑踢命中翻越 (L12431-12436): 攻方 +195==3 && +428==125 && +436==0 →
 		// +436=+444(命中时 animTick), +372/=-2, +348=-300 — 小跳越过受击者切 34/35 空翻帧
@@ -369,14 +369,15 @@ class Battle {
 		for( f in fighters ) {
 			var t = f.holdPending;
 			if( t == null ) continue;
-			if( f.dead || t.dead || t.heldBy != null || t.team == f.team || f.holding != null
-				|| --f.holdPendingTicks <= 0 ) {
+			// C +272 是同 tick 临时标志 (sub_402C05 入口 10371-10374 清零, 命中 12416 置位,
+			// 战斗循环 40969-40976 同拍消费): 命中拍受害反应非 15 即放弃, 无等待窗 (旧 40 tick 建模偏差)
+			if( f.dead || t.dead || t.heldBy != null || t.team == f.team || f.holding != null ) {
 				f.holdPending = null;
 				continue;
 			}
 			var st = t.subActionId != t.actionId ? t.subActionId : t.actionId;
-			if( st != Aids.HIT_BEND ) continue; // 目标未弯腰 → 仅清 +304, 待命继续 (16480-16486)
-			f.holdPending = null;
+			f.holdPending = null; // 一次性消费
+			if( st != Aids.HIT_BEND ) continue; // 非弯腰反应 → 仅清 +304 (16480-16486)
 			var front = f.facing != t.facing || f.bossType == 1;
 			// C 直接写 +432 (sub_41242D/412502), 不经受击管线 — 必须立即落状态:
 			// 受害者带 hitStop 时 pending 提交不了, 持人者配对检查 (52↔54) 会立刻超时解散
@@ -437,6 +438,13 @@ class Battle {
 			case 97, 160, 161, 162, 163, 179, 187, 200: f.punch;
 			case 152, 157, 159, 177, 181: f.kick;
 			case 167: f.thw;
+			// 135 痉挛体撞人自带攻击数据 (28011-28016): +240=10, +248=2 (hitType 已映射); 89 无此块 → 4×0/def
+			case 135: 10;
+			case 89: 0;
+			// 专用投本体 90/93/101 无 +240 (伤害走 sub_41261C 直扣/受害侧), 不经命中管线
+			case 90, 93, 101, 110, 111, 115: 0;
+			// 169 人体弹: 攻击力 = +242 (tick1 写入, 每 3 tick 增长, 31303-31305)
+			case 169: f.throwDmg > 0 ? f.throwDmg : f.punch;
 			case 170, 174, 175, 176: f.weapon > 0 ? f.weapon : f.punch;
 			default: f.punch;
 		};
@@ -593,9 +601,11 @@ class Battle {
 
 	/**
 	 * 镜头每逻辑 tick 更新 (C sub_448929 L40313-40365): 无目标点/无插值——统计屏幕左右 80px
-	 * 带内 (sx<80 / sx>240) 朝外侧移动者的平均 X 速度 (×100 定点, |vx| 钳 8000=80px/tick),
-	 * avg=v107/n 与 avg/100 均向零截断后直接平移; 有人贴死边 (sx≤8 → 左 / sx≥311 → 右,
-	 * L40330-40338) 时该向禁动 (L40362 旗标门)。消滅态(+432==80)除外, 78/79 濒死飞行仍计入。
+	 * 带内 (sx<80 / sx>240) 朝外侧移动者的平均**实际位移**并直接平移。驱动量是物理里重算的
+	 * +388 = 上一 tick 实际整数位移×100 (L17313-17316), 不是指令速度 — 用指令速度且 <100 定点
+	 * 截断后走路恒 0px/tick, 角色会走出屏幕 (2026-09 勘误, 复刻用 dispX 像素值等价)。
+	 * 有人贴死边 (sx≤8 → 左 / sx≥311 → 右, L40330-40338) 时该向禁动 (L40362 旗标门)。
+	 * 消滅态(+432==80)除外, 78/79 濒死飞行仍计入 (L40325-40327)。
 	 * 生存模式 (原版 +116==3 = 3=生存, 复刻 mode==2) 仅 0 号槽驱动 (L40323 循环条件)。
 	 */
 	public function updateCamera() {
@@ -604,14 +614,14 @@ class Battle {
 		for( i in 0...fighters.length ) {
 			if( mode == 2 && i > 0 ) break;
 			var f = fighters[i];
-			if( f.gone() ) continue;
+			if( f.actionId == Aids.DEAD_GONE ) continue; // 仅排除消滅 80; 78/79 仍驱动镜头
 			var sx = Std.int(f.wx / 100) - cameraX;
 			if( sx <= 8 ) hitL = true;
 			else if( sx >= 311 ) hitR = true;
-			var vx = f.velX;
+			var vx = f.dispX; // 实际位移 px/tick (C +388/100)
 			if( (sx < 80 && vx < 0) || (sx > 240 && vx > 0) ) {
-				if( vx > 8000 ) vx = 8000;
-				else if( vx < -8000 ) vx = -8000;
+				if( vx > 80 ) vx = 80;
+				else if( vx < -80 ) vx = -80;
 				sum += vx;
 				n++;
 			}
@@ -619,7 +629,7 @@ class Battle {
 		if( n > 0 ) {
 			var avg = Std.int(sum / n);
 			if( (avg >= 0 || !hitR) && (avg <= 0 || !hitL) )
-				setScroll(cameraX + Std.int(avg / 100) + Std.int(viewW / 2));
+				setScroll(cameraX + avg + Std.int(viewW / 2)); // avg 已是像素 (C ×100 定点两次截断的等价式)
 		}
 		stage.scrollX = cameraX;
 	}
@@ -650,7 +660,7 @@ class Battle {
 		var fdir = f.facing > 0 ? 1 : -1;
 		for( t in fighters ) {
 			if( t == f || t.dead || t.team == f.team ) continue;
-			if( t.invuln > 0 || t.heldBy != null ) continue;
+			if( t.invuln > 0 || t.heldBy != null || t.holding != null ) continue; // +304 正抓着人不可被抓 (39650); +288 背负/+292 冻结复刻未建模
 			var aid = t.actionId;
 			if( aid >= 123 ) continue;
 			switch( aid ) {
@@ -667,13 +677,13 @@ class Battle {
 		return null;
 	}
 
-	/** 134 近身重击索敌 (sub_474032 56905-56951): 目标须 AID==15 弯腰态且不同队, |Δwx|<3200, |Δwz|≤1600, |Δwy|≤500 */
+	/** 134 近身重击索敌 (sub_474032 56905-56951): 目标须 AID==15 弯腰态且不同队, |Δwx|<3200, |Δwz|≤1699, |Δwy|≤599 (原版按 /100 除法量化) */
 	public function findBendTarget(f:Fighter):Fighter {
 		for( t in fighters ) {
 			if( t == f || t.dead || t.team == f.team ) continue;
 			if( t.actionId != Aids.HIT_BEND ) continue;
 			if( Math.abs(t.wx - f.wx) >= 3200 ) continue;
-			if( Math.abs(t.wz - f.wz) > 1600 || Math.abs(t.wy - f.wy) > 500 ) continue;
+			if( Math.abs(t.wz - f.wz) > 1699 || Math.abs(t.wy - f.wy) > 599 ) continue; // /100≤16 → ≤1699, /100≤5 → ≤599 (56929-56933)
 			return t;
 		}
 		return null;

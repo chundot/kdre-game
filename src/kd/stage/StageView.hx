@@ -113,30 +113,38 @@ class StageView {
 		objRoot = new h2d.Object(root);
 		if( charRoot != null ) root.addChild(charRoot);
 
-		for( pat in o.patterns ) {
-			var count = pat.numPatterns > 0 ? pat.numPatterns : 1;
-			for( p in 0...count ) {
-				objPatterns.push({
-					srcX: pat.srcX + p * pat.width,
-					srcY: pat.srcY,
-					width: pat.width,
-					height: pat.height
-				});
-			}
-		}
-		// Obj 图
-		if( o.bmpPath != null ) {
-			var p = StringTools.replace(o.bmpPath, "\\", "/");
-			Kd.load(p, b -> Bmp.parse(b), bmp -> {
-				objTile = Bmp2Tile.get('obj_$p', bmp, bmp.palette, 0);
-				for( i in 0...o.instances.length ) {
-					var b = new h2d.Bitmap(null, objRoot);
-					b.visible = false;
-					objSprites.push(b);
+	// EntryPat 帧展开需 BMP 宽高 (num=−1 → 自动 行×列, 固定数也到右缘换行; sub_49D318 L76059-76162),
+	// 统一在 BMP 到达后展开 — tickObjs 以 objTile 为门, 展开同拍完成无窗口。
+	// 旧实现 num=−1 只注册帧 0 → 场景2电网左柱冻在蓝弧帧、右柱帧 3..5 越界永不可见 (2026-09 勘误)
+	if( o.bmpPath != null ) {
+		var p = StringTools.replace(o.bmpPath, "\\", "/");
+		Kd.load(p, b -> Bmp.parse(b), bmp -> {
+			objTile = Bmp2Tile.get('obj_$p', bmp, bmp.palette, 0);
+			if( bmp != null ) {
+				for( pat in o.patterns ) {
+					var cols = Std.int(bmp.width / pat.width);
+					if( cols < 1 ) cols = 1;
+					var count = pat.numPatterns > 0 ? pat.numPatterns
+						: cols * Std.int(bmp.height / pat.height); // num=−1: 行×列自动
+					for( i in 0...count ) {
+						objPatterns.push({
+							srcX: pat.srcX + (i % cols) * pat.width,
+							srcY: pat.srcY + Std.int(i / cols) * pat.height,
+							width: pat.width,
+							height: pat.height
+						});
+					}
 				}
-			});
-		}
+			}
+			for( i in 0...o.instances.length ) {
+				var b = new h2d.Bitmap(null, objRoot);
+				b.visible = false;
+				objSprites.push(b);
+			}
+			tickObjs(); // obj BMP 不在战斗开始资源计数内 (异步后到): seek/pause 冻结态也要立即可见
+		});
 	}
+}
 
 	/** 场景 + 物件动画更新 (30fps: 由外部按半频调用) */
 	public function tickObjs() {

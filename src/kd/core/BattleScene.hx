@@ -533,7 +533,7 @@ class BattleScene {
 				var d = digits.charCodeAt(i) - "0".code;
 				if( d < 0 || d > 9 ) continue;
 				var b = new h2d.Bitmap(Assets.damageFont.sub(d * 8, 0, 8, 8), root);
-				b.x = -12 + (pad + i) * 8;
+				b.x = (pad + i) * 8; // −12 已含在 root.x (旧代码双加 → 数字偏远 12px, C L36016/36034 只减一次)
 			}
 		}
 		root.x = Math.floor(t.wx / 100) - 12;
@@ -566,40 +566,6 @@ class BattleScene {
 
 	public function tick(dt:Float) {
 		if( stage == null ) return;
-
-		// 打击弹出物 (sub_43F1F8 L35997-36046): 存活 25 帧无淡出, 每帧锚定被击者投影;
-		// x = 屏幕x−12 钳 [0,320−8len] (世界系 +scroll), y = 脚底投影 −32−frame/2 (每帧上浮 0.5px)
-		var stepped = 0; // 本渲染帧跑过的逻辑 tick 数 (弹出物计时随逻辑拍, L40919 每 tick ++frame)
-		var i = 0;
-		while( i < popups.length ) {
-			var p = popups[i];
-			p.t += stepped;
-			if( p.t > 25 || !Config.damageDisplay || stage.charRoot == null ) {
-				p.obj.remove();
-				popups.splice(i, 1);
-				continue;
-			}
-			var scrollPx = Math.floor(stage.scrollX);
-			var px = Math.floor(p.f.wx / 100) - 12;
-			if( px < scrollPx ) px = scrollPx;
-			if( px > scrollPx + 320 - 8 * p.cells ) px = scrollPx + 320 - 8 * p.cells;
-			p.obj.x = px;
-			p.obj.y = footY(p.f) - 32 - Std.int(p.t / 2);
-			var dir = p.f.facing > 0 ? 1 : -1;
-			for( k in 0...p.sparks.length ) {
-				var on = p.t < 6 && Std.int(p.t / 2) == k;
-				var sp = p.sparks[k];
-				sp.visible = on;
-				if( on ) {
-					var f0 = p.t < 2;
-					sp.x = (f0 ? -10 : -6) * dir;
-					sp.y = f0 ? -36 : -32;
-				}
-			}
-			// 角色每帧 addChild 置顶重排 (纵深排序), 弹出物须跟随置顶
-			stage.charRoot.addChild(p.obj);
-			i++;
-		}
 
 		logicTick++;
 
@@ -639,6 +605,7 @@ class BattleScene {
 		}
 
 		// 逻辑 60fps 定步 (快进步长一帧多跑/隔帧跑: +2492 += +2488, 每 ≥100 跑 1 tick, L40294-40303)
+		var stepped = 0; // 本渲染帧跑过的逻辑 tick 数 — 弹出物计时随逻辑拍 (L40919-40925 每 tick ++frame)
 		if( !pauseLogic ) {
 			speedAccum += speedStep;
 			while( speedAccum >= 100 ) {
@@ -647,6 +614,42 @@ class BattleScene {
 				stage.tickObjs();
 				stepped++;
 			}
+		}
+
+		// 打击弹出物 (sub_43F1F8 L35997-36046): 生成后存活 25 帧(0..24)无淡出直接删除, 每帧重锚被击者投影;
+		// x = 屏幕x−12 钳 [0,320−8len] (世界系 +scroll), y = 脚底投影 −32−frame/2 钳 ≥0 (每帧上浮 0.5px);
+		// 计时消费 stepped, 必须在逻辑循环之后 (旧代码置于循环前 → p.t 恒 0: 永不消失/火花常亮/多层叠画, 2026-09 勘误)
+		var i = 0;
+		while( i < popups.length ) {
+			var p = popups[i];
+			p.t += stepped;
+			if( p.t > 24 || stage.charRoot == null ) {
+				p.obj.remove();
+				popups.splice(i, 1);
+				continue;
+			}
+			var scrollPx = Math.floor(stage.scrollX);
+			var px = Math.floor(p.f.wx / 100) - 12;
+			if( px < scrollPx ) px = scrollPx;
+			if( px > scrollPx + 320 - 8 * p.cells ) px = scrollPx + 320 - 8 * p.cells;
+			p.obj.x = px;
+			var py = footY(p.f) - 32 - Std.int(p.t / 2);
+			if( py < 0 ) py = 0;
+			p.obj.y = py;
+			var dir = p.f.facing > 0 ? 1 : -1;
+			for( k in 0...p.sparks.length ) {
+				var on = p.t < 6 && Std.int(p.t / 2) == k;
+				var sp = p.sparks[k];
+				sp.visible = on;
+				if( on ) {
+					var f0 = p.t < 2;
+					sp.x = (f0 ? -10 : -6) * dir + 12; // root 已含 −12: 相对偏移 = 受害者相对 +12 (C 只减一次)
+					sp.y = f0 ? -4 : 0;                // root 已含 −32
+				}
+			}
+			// 角色每帧 addChild 置顶重排 (纵深排序), 弹出物须跟随置顶
+			stage.charRoot.addChild(p.obj);
+			i++;
 		}
 		// 卷动每帧应用 (倒计时期间也生效)
 		stage.updateScroll();
