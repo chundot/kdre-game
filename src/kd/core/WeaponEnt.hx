@@ -47,7 +47,9 @@ class WeaponEnt {
 	public var ax:Int = 0;                   // +144
 	public var ay:Int = 0;                   // +148
 	public var az:Int = 0;                   // +152
-	public var phase:Int = 0;                // +156 相位 tick
+	public var phase:Int = 0;                // +156 相位 tick (状态迁移清 0)
+	public var lastState:Int = -1;           // sub_4914CC +12/+16 搬运检测用
+	public var spin:Int = 0;                 // +80 type3/球自旋累加 (帧=+80/1000+27 / +80/500+165, ≥4000 归 0)
 	public var dir:Int = 1;                  // +164 朝向镜像
 	public var hitOk:Bool = false;           // +168 可被命中
 	public var thrown:Bool = false;          // +172 投出 one-shot (命中登记有效)
@@ -97,24 +99,24 @@ class WeaponEnt {
 		return 0;
 	}
 
-	/** 从天而降生成 (sub_4654DA 51032 随机合法格 + L50793-50799 z=-24000 落下) */
-	public static function spawnSky(b:Battle):WeaponEnt {
+	/**
+	 * 战斗开始布武器 (sub_4647F2 尾循环 50793-50799 → sub_464194 → sub_490BDC 落下支 L70993-70999):
+	 * 随机合法格 + fall 标志=1 → z=−100×地面高、+12=0 **直接躺地** (非天降); +20 保持槽复位 0 —
+	 * 原版开局所有未动过的武器都画帧 0 (类型帧只在被掷出/击飞滚动后才出现), 重生路径才走天降。
+	 */
+	public static function spawnInitial(b:Battle):WeaponEnt {
 		var w = new WeaponEnt(b);
 		var cell = b.randomGroundCell();
 		w.active = true;
-		w.state = FLY;
+		w.state = LIE;
 		w.wtype = rollType();
 		w.power = rollPower(w.wtype);
-		w.x = cell.x; w.y = cell.y; w.z = -24000;
-		w.vz = 0; w.az = 30; // TODO(sub_490BDC): 下落初速/重力待细节核对
-		w.dir = Std.random(2);
-		w.frame = lieFrame(w.wtype);
+		w.x = cell.x; w.y = cell.y;
+		w.z = -b.groundZAt(w.x, w.y);
+		w.vx = w.vy = w.vz = w.ax = w.ay = w.az = 0;
+		w.frame = 0;
+		w.variant = 0;
 		return w;
-	}
-
-	/** 躺地主帧: 槽复位默认 +20=0 = WeaponCG 帧 0 (L72688; 重型双手落地帧亦 0, docs L450) */
-	public static function lieFrame(t:Int):Int {
-		return 0;
 	}
 
 	/**
@@ -188,12 +190,14 @@ class WeaponEnt {
 		// 初速 (L71626-72231)
 		vx = 0; vy = 0; vz = 0; ax = 0; ay = 0; az = 0;
 		if( isBall(wtype) && track != null ) {
-			// 定向投: 速 160 追踪 (L72233-72305, 散布略)
-			var dx = track.x - x, dy = track.y - y;
+			// 定向投: 速 160 追踪 (L72233-72305, 散布略); 瞄准支仰角 vz = sin(Δ)×|v| (L72167-72190)
+			var dx = track.wx - x, dy = track.wy - y, dz = track.wz - z;
 			var d = Math.sqrt(dx * dx + dy * dy);
 			if( d < 1 ) d = 1;
 			vx = Std.int(dx / d * 160);
 			vy = Std.int(dy / d * 160);
+			vz = Std.int(dz / d * 160);
+			az = 0;
 		} else switch( wtype ) {
 			case 2: vx = 150 * dirS; vz = -860; az = 30;
 			case 3: vx = 250 * dirS; vz = -300; az = 30;
@@ -212,15 +216,30 @@ class WeaponEnt {
 				if( variantAid == 198 ) spd = Std.random(2) == 0 ? 10 : -10;
 				vx = spd * dirS;
 				if( variantAid == 189 ) { vx = 0; ax = 10000 * dirS; }
-				if( variantAid == 180 ) vz = -Std.int(vx * 3 / 4);
-				if( f.airborne ) vz = -Std.int(vx / 2);
+				// default 支 (LABEL_259, L72124-72190) 无重力项:
+				// holder 动作 180 特例 = 上抛 vz=-3|vx|/4 + 微重力 az=−vz/30 (L71671-71673);
+				// 空中投掷 = 向下斜线 vz=+|vx|/2, az=0 (L72156-72157); 地面 = 水平直线 vz=0, az=0 (L72161-72162)
+				if( variantAid == 180 ) {
+					vz = -Std.int(Math.abs(vx) * 3 / 4);
+					az = Std.int(-vz / 30);
+				} else if( f.airborne ) {
+					vz = Std.int(Math.abs(vx) / 2);
+					az = 0;
+				} else {
+					vz = 0; az = 0;
+				}
 		}
 		x = f.wx; y = f.wy; z = f.wz - 400; // 手部高度 (C: +104 −= 400, L71577 近似 — 手部锚点未精核)
 	}
 
-	/** 逐 tick 物理/状态机 (sub_49507B switch(+12) 73438; 战斗循环在角色命中扫描后调用) */
+	/** 逐 tick 物理/状态机 (sub_4914CC 状态搬运 + sub_4967E4 switch(+12) 73438; 战斗循环在角色命中扫描后调用) */
 	public function update() {
 		if( !active ) return;
+		if( state != lastState ) {
+			// 状态迁移: +156 清 0 后重入 (sub_4914CC L71284-71288) — 首个 tick 相位=1
+			phase = 0;
+			lastState = state;
+		}
 		phase++;
 		switch( state ) {
 			case LIE:
@@ -237,7 +256,7 @@ class WeaponEnt {
 			case FLY:
 				vx += ax; vy += ay; vz += az;
 				x += vx; y += vy; z += vz;
-				if( isBall(wtype) ) { variant = Std.int(phase / 4) % 8; frame = 165 + variant; } // 球飞行自旋 tick/4%8+165 (L74022 区)
+				updateTypeFrame();
 				if( thrown && isBomb(wtype) && fuse > 0 ) {
 					fuse--;
 					if( fuse <= 0 ) { explode(); return; }
@@ -253,10 +272,7 @@ class WeaponEnt {
 				x += vx; y += vy;
 				vx = Std.int(vx * 85 / 100);
 				vy = Std.int(vy * 85 / 100);
-				if( isBall(wtype) || wtype == 13 ) roll++; // 滚转相位 (L73764-73868)
-				if( wtype == 8 ) frame = 73; // 滚动帧特例 (L74362-74374)
-				else if( wtype == 9 ) frame = 88;
-				else if( wtype == 10 ) frame = 103;
+				updateTypeFrame(); // state2/3 共用类型帧块 (L73457-73459 → L73756-74197)
 				var g2 = battle.groundZAt(x, y);
 				if( g2 < 0 ) { toRespawn(); return; } // 滚入坑/场外
 				z = -g2;
@@ -275,12 +291,12 @@ class WeaponEnt {
 					wtype = rollType();
 					power = rollPower(wtype);
 					x = cell.x; y = cell.y; z = -24000;
-					vx = vy = vz = 0; az = 30;
+					vx = vy = vz = 0; ax = ay = 0; az = 30;
 					state = FLY;
 					hitOk = false;
 					thrown = false;
 					blink = false;
-					frame = lieFrame(wtype);
+					// +20 不写 (C L74277-74302 只重摇类型/z/+16=2) — 天降由类型帧块逐 tick 重写
 				}
 			case BOOM:
 				timer++;
@@ -289,6 +305,51 @@ class WeaponEnt {
 				frame = timer < 8 ? 153 + Std.int(timer / 2) % 4 : (timer < 10 ? 155 : 154);
 				if( timer >= 12 ) active = false; // 12 tick 后消失 (L74383-74396)
 			default:
+		}
+	}
+
+	/**
+	 * 飞行/滚动类型帧 (sub_4967E4 state2/3 共用块; 相位 +156 在 L73462 先 ++ 再进 switch, 故各式用本 tick 值)。
+	 * 躺地 state0 跳过整块 → +20 冻结在停止运动前的最后一帧; 战斗开始未动过 = 槽复位帧 0。
+	 * type9/10 帧基固定、变体写 +22 (绘制帧 = +20+(s8)+22); 其余类型直写 +20 (+22 恒 0)。
+	 * type12 按 +8 掷出变体的特例支 (173/184/185/0xBA/0xC1/0xC5/0xC6, L74030-74152) 近似取默认。
+	 */
+	function updateTypeFrame() {
+		switch( wtype ) {
+			case 0: // 木刀 翻滚 14/15 (L74190-74196)
+				frame = Std.int((Std.int((phase - 1) / 4) % 8 + 1) / 2) % 2 + 14;
+				if( (phase - 1) % 8 == 0 ) dir = dir == 1 ? 0 : 1;
+				variant = 0;
+			case 1: frame = 16; variant = 0; // メリケン (L73761)
+			case 2: frame = 20; variant = 0; // まいぼうる (L73766)
+			case 13: frame = 184; variant = 0; // 大爆弾 (L73769)
+			case 3: // タイヤ 自旋 (L73801/73806-73809): dir 随 vx; +80 累加 |v|×1.5 ≥4000 归 0
+				dir = vx > 0 ? 1 : 0;
+				spin += Std.int((Math.abs(vx) + Math.abs(vy)) * 3 / 2);
+				if( spin >= 4000 ) spin = 0;
+				frame = Std.int(spin / 1000) + 27;
+				variant = 0;
+			case 4: frame = Std.int(phase / 2) % 8 + 40; variant = 0; // 鉄アレイ (L73871)
+			case 5: frame = Std.int(phase / 4) % 3 + 54; variant = 0; // チェーン (L73881)
+			case 6: // 鉄パイプ 63/64 (L73885-73891)
+				frame = Std.int((Std.int((phase - 1) / 4) % 8 + 1) / 2) % 2 + 63;
+				if( (phase - 1) % 8 == 0 ) dir = dir == 1 ? 0 : 1;
+				variant = 0;
+			case 7: frame = 68; variant = 0; // 石 (L73894)
+			case 8: frame = Std.int(phase / 8) % 6 + 74; variant = 0; // 木箱 (L73899)
+			case 9: frame = 92; variant = Std.int(phase / 10) % 4; // ゴミ箱 (L73937-73938, 40tick 一循环)
+			case 10: frame = 107; variant = Std.int(phase / 4) % 4; // 岩 (L73977-73978, 16tick 一循环)
+			case 11: frame = 6 * (Std.int(phase / 4) % 4) + 129; variant = 0; // 爆弾 点火闪烁 (L74017)
+			case 12: // 球 (L74026/74154/74167-74170): dir 随 vx; 滚动(+76==1)自旋帧, 其余默认支
+				dir = vx > 0 ? 1 : 0;
+				if( roll == 1 ) {
+					spin += Std.int((Math.abs(vx) + Math.abs(vy)) * 3 / 2);
+					if( spin >= 4000 ) spin = 0;
+					frame = Std.int(spin / 500) + 165;
+				} else {
+					frame = Std.int(phase / 4) % 8 + 165;
+				}
+				variant = 0;
 		}
 	}
 
@@ -305,6 +366,7 @@ class WeaponEnt {
 			default: "Bound02";
 		});
 		if( thrown ) {
+			thrown = false; // 落地物理清 +172 空中标志 (L72965/73246/73276/73284)
 			// 投掷落地: 可再拾 (state0) 或滚转; 命中登记清零由再拾后的 throwFrom 重置
 			if( wtype == 2 || wtype == 13 || wtype == 3 || wtype == 8 || wtype == 9 || wtype == 10 ) {
 				state = ROLL;
@@ -312,7 +374,6 @@ class WeaponEnt {
 				roll = 0;
 				return;
 			}
-			thrown = false;
 			hitOk = false;
 		} else {
 			// 开局从天而降

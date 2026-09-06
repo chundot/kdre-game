@@ -131,8 +131,12 @@ class FighterSprite extends h2d.Object {
 		}
 		var right = f.facing > 0; // +424: 0=左 1=右 (docs L152)
 		weaponSpr.visible = true;
+		// 锚点 (sub_4967E4 case1 L73443-73448 / sub_498F3D L74525-74530):
+		// w+96 = 100×pair[+424] + 持有者x → 朝右用 +12(=−手x), 朝左用 +11;
+		// w+104 = 100×+13 + 持有者z → 手y 恒用索引 0 (+14 从不被消费, 不随朝向翻转);
+		// 投影 screenY = 镜头y + (w+100 + w+104)/100 = 脚点screenY + 手y (正=向下)。
 		weaponSpr.x = right ? -curFrame.handX : curFrame.handX;
-		weaponSpr.y = right ? -curFrame.handY : curFrame.handY;
+		weaponSpr.y = curFrame.handY;
 		weaponSpr.setFrameById(kd.core.WeaponEnt.heldFrame(w.wtype, curFrame.poseClass), right);
 	}
 

@@ -48,7 +48,11 @@ class WeaponSprite extends h2d.Object {
 			var partFlipY = part.flags2 != 0;
 			var effFlipX = flipH ? !partFlipX : partFlipX;
 			var effFlipY = partFlipY;
-			var baseX = flipH ? -part.offsetX - pw * 8 : part.offsetX;
+			// 武器部件镜像对: 内存 8B 部件的 +3 恒 0 (加载器 ctor 清零无回填, sub_401B7C/401ED9) —
+			// 朝右 x=0 (+164==1 取到 +3), 水平镜像全由 flipX 选择子承担: 盒范围不变、列序反排 + 格内
+			// 8×8 像素镜像 (sub_48FB00 L70455-70505 / sub_49C541); 与角色本体 (角色加载器真取负回填
+			// +12/+14, sub_47A55C 绕锚点换盒镜像) 语义不同, 勿混用。
+			var baseX = flipH ? 0 : part.offsetX;
 			var baseY = part.offsetY;
 			for( row in 0...ph ) {
 				for( col in 0...pw ) {

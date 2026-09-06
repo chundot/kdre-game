@@ -233,11 +233,11 @@ class Battle {
 
 	public var weapons:Array<WeaponEnt> = [];
 
-	/** 开局布武器 (L50793-50799: 槽数=UseWeaponNum, 随机类型/威力/格子, 从天而降) */
+	/** 开局布武器 (sub_4647F2 尾循环 50793-50799: 槽数=UseWeaponNum, 随机类型/威力/格子, 落地支直接躺地) */
 	public function initWeapons() {
 		weapons = [];
 		var n = kd.core.Config.weaponCount;
-		for( i in 0...n ) weapons.push(WeaponEnt.spawnSky(this));
+		for( i in 0...n ) weapons.push(WeaponEnt.spawnInitial(this));
 	}
 
 	public function fieldWidth():Int return stage != null ? stage.stageW : 496;
@@ -281,7 +281,8 @@ class Battle {
 		return best;
 	}
 
-	/** 拾取/接管 (L11017-11043 + sub_41F24C 21538): 地面 SA=28+WeaponGet; 空中接 Tsukami+吸动量 */
+	/** 拾取/接管 (L11017-11043 + sub_41F24C 21538): 地面 SA=28+WeaponGet; 空中接 Tsukami+吸动量;
+	 *  末尾 sub_491639 (L71330-71348): state=1、+172/+168 清、三轴速度清 */
 	public function pickupWeapon(f:Fighter, w:WeaponEnt, aerial:Bool) {
 		w.state = WeaponEnt.HELD;
 		w.holder = f;
@@ -290,6 +291,7 @@ class Battle {
 		w.vx = w.vy = w.vz = 0;
 		w.ax = w.ay = w.az = 0;
 		w.dir = f.facing > 0 ? 1 : 0;
+		f.catchTimer = 0; // 接击窗口清零 (sub_41F24C L21543)
 		f.heldWeapon = w;
 		f.holdWeapon = true;
 		if( aerial ) {
@@ -336,23 +338,55 @@ class Battle {
 		w.throwFrom(f, f.actionId);
 	}
 
-	/** 武器→斗士命中 (LABEL_203 40671-40761): 接击窗口优先; 伤害=4×+192/防 (背袭×85/100, 爆炸无视防御) */
+	/**
+	 * 武器攻击框 (sub_491709 i=0: WeaponCG[+20+(s8)+22] 帧攻击矩形 = 文件第 1 矩形, 加载器入 +4 槽 L70919-70922)。
+	 * 内存帧矩形按朝向双槽 (+32×facing), 素材朝左基准 → 朝右镜像 (同 Fighter.attackBox 规则); 世界位 = 武器 x/z 平移。
+	 */
+	function weaponHitBox(w:WeaponEnt):Null<{ l:Float, t:Float, r:Float, b:Float }> {
+		var fi = w.frame + w.variant;
+		if( fi < 0 || fi >= kd.res.Assets.weaponCg.length ) return null;
+		var hb = kd.res.Assets.weaponCg[fi].hitBox;
+		if( hb.right - hb.left <= 0 || hb.bottom - hb.top <= 0 ) return null;
+		var right = w.dir == 1;
+		var l = right ? -hb.right : hb.left;
+		var r = right ? -hb.left : hb.right;
+		return { l: w.x / 100.0 + l, t: w.z / 100.0 + hb.top, r: w.x / 100.0 + r, b: w.z / 100.0 + hb.bottom };
+	}
+
+	static function boxHit(a:{ l:Float, t:Float, r:Float, b:Float }, b:{ l:Float, t:Float, r:Float, b:Float }):Bool {
+		return a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
+	}
+
+	/**
+	 * 武器→斗士扫描 (LABEL_203 40671-40761; sub_494209 武器门 L72310-72320):
+	 * 活跃 + state∈{2,8}(7 未建模) + +168≠0 → 逐斗士: 命中位图 → 接击支(+222窗+空中+非爆+方向门+矩形) →
+	 * 命中支(无敌+177门 + sub_464550 矩形 AABB + 深度门 |Δy|/100 ≤ +195)。伤害 = 4×+192/防 (背袭×85%, 爆炸直读)。
+	 */
 	function weaponHits() {
 		for( w in weapons ) {
 			if( !w.active ) continue;
 			if( w.state != WeaponEnt.FLY && w.state != WeaponEnt.BOOM ) continue;
+			if( !w.hitOk ) continue; // +168: 刚重生天降 (L74281 只置 +172) 不参与命中/接击
+			var wb = weaponHitBox(w);
 			for( i in 0...fighters.length ) {
 				if( i >= w.hitReg.length ) break;
 				var f = fighters[i];
-				if( f.dead || f == w.thrower || w.hitReg[i] ) continue;
-				// 接击 (L10801-10811 + sub_4238DE 23603): +222 窗口内对投出武器 → 接住收编
-				if( w.thrown && f.catchTimer > 0 ) {
-					w.hitReg[i] = true;
-					pickupWeapon(f, w, true);
-					continue;
+				if( f.dead || f == w.thrower || w.hitReg[i] || f.invuln > 0 ) continue;
+				// 接击支 (L40681-40691): +222 A键窗口 + 武器空中(+172) + 非爆炸 + 方向门 → sub_4238DE 接住收编
+				if( w.state == WeaponEnt.FLY && w.thrown && f.catchTimer > 0 ) {
+					// 方向门 (L40683-40685 有符号 vx): vx==0 恒可接; 朝右要 vx≤0 / 朝左要 vx≥0 — 只接朝自己飞来的
+					var toward = w.vx == 0 || (f.facing > 0 ? w.vx <= 0 : w.vx >= 0);
+					var fb0 = f.hurtBox();
+					if( toward && wb != null && fb0 != null && Math.abs(f.wy - w.y) <= w.kType * 100 && boxHit(wb, fb0) ) {
+						w.hitReg[i] = true;
+						pickupWeapon(f, w, true);
+						continue;
+					}
 				}
-				var dx = Math.abs(f.wx - w.x), dy = Math.abs(f.wy - w.y), dz = Math.abs(f.wz - w.z);
-				if( dx > 1000 || dy > 500 || dz > 1200 ) continue; // TODO(sub_464550): 精确矩形
+				var fb = f.hurtBox();
+				if( wb == null || fb == null ) continue;
+				if( Math.abs(f.wy - w.y) > w.kType * 100 ) continue; // 深度门: +195 投出=5 爆炸=16 (sub_4264F0 L25177)
+				if( !boxHit(wb, fb) ) continue; // sub_464550 x/z AABB (L50724-50727)
 				// 爆炸: 倒地者免疫 (v67 != 8 门, L40690), 伤害 = +192 直读不除防御
 				if( w.state == WeaponEnt.BOOM && f.actionId >= Aids.HELD_FRONT && f.actionId <= Aids.HELD_SIDE2 ) continue;
 				w.hitReg[i] = true;
@@ -367,7 +401,7 @@ class Battle {
 					if( dmg <= 0 ) dmg = 1;
 				}
 				f.hurt(dmg, w.thrower != null ? w.thrower : f, w.kType);
-				if( w.state == WeaponEnt.FLY ) w.vx = -Std.int(w.vx / 2); // 偏转 (sub_494754 72492)
+				if( w.state == WeaponEnt.FLY ) w.vx = -Std.int(w.vx / 2); // 偏转 (sub_494257 → state7, 复刻留 FLY 近似)
 			}
 		}
 	}

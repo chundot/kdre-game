@@ -733,7 +733,8 @@ class BattleScene {
 				ws.x = Math.floor(px);
 				ws.y = Math.floor(py);
 				ws.visible = !w.blink || Std.int(logicTick / 4) % 2 == 0;
-				ws.setFrameById(w.frame, w.dir == 1); // +164: 0=左 1=右; dat 为左向基准, 朝右镜像
+				// 绘制帧 = +20 + (s8)+22 (sub_490D23 L71200: v23 = +20, +22 变体加算 — 岩 +22 循环)
+				ws.setFrameById(w.frame + w.variant, w.dir == 1); // +164: 0=左 1=右; dat 为左向基准, 朝右镜像
 			}
 		} else if( weaponSprites.length > 0 ) {
 			for( ws in weaponSprites ) ws.visible = false;

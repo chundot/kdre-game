@@ -62,6 +62,7 @@ class AutoTest {
 		battle.placeFighter(f2, mapData.widthInTiles * 8 - 120);
 		var statePhysics = StatePhysicsTest.run(battle.map);
 		var storyFlow = StoryFlowTest.run();
+		var weaponFlow = WeaponFlowTest.run();
 		f1.facing = 1;
 		f2.facing = -1;
 		if( seven ) {
@@ -133,12 +134,12 @@ class AutoTest {
 		trace('间距 dx=$dxs 纵深差 dy=$dys | f1 aid=${f1.actionId} aidT=${f1.animTick} | f2 aid=${f2.actionId}');
 		trace('防御回合: episodes=$guardEpisodes short(≤2tick)=$guardShort ticks=$guardTicks max=$guardMax');
 		var battleOk = hitCount > 3 && (koCount >= 1 || f1.hp < f1.maxHp || f2.hp < f2.maxHp);
-		var ok = battleOk && statePhysics.ok && storyFlow.ok;
+		var ok = battleOk && statePhysics.ok && storyFlow.ok && weaponFlow.ok;
 		trace('[AUTOTEST] ' + (ok ? 'PASS ✓ (战斗闭环: 出拳→受击→扣血→OK)' : 'FAIL ✗ (战斗未交互)'));
 		#if js
 		// 结果标志: headless 自动化可直接读取 (无需解析控制台)
 		js.Syntax.code("window.__kdTest = {0}", {
-			ok: ok, battleOk: battleOk, statePhysics: statePhysics, storyFlow: storyFlow,
+			ok: ok, battleOk: battleOk, statePhysics: statePhysics, storyFlow: storyFlow, weaponFlow: weaponFlow,
 			ticks: battle.tick, hits: hitCount, ko: koCount, finished: battle.finished,
 			guard: { episodes: guardEpisodes, short: guardShort, ticks: guardTicks, max: guardMax },
 			dx: dxs, dy: dys, hp1: f1.hp, hp2: f2.hp
