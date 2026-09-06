@@ -348,7 +348,7 @@ class DeathDownProbe {
 		check(f16.hp < hp7 || f16.actionId == Aids.HELD_BEHIND, '139 踩击命中身下体 (hp ${hp7}→${f16.hp}, aid=${f16.actionId})');
 		check(remount && f15.mountTarget == f16, '139 落地体仍倒地 → 回 69 重骑');
 
-		// ---- 10. マッハパンチII 182 (拳树出口 0x2F 无条件升级 11196; 补完镜像 181) ----
+		// ---- 10. マッハパンチII 182 (拳树出口 0x2F 无条件升级 11196; 真实块 sub_426990 34737-35217) ----
 		var machF = -1;
 		for( i in 0...Assets.chars.length )
 			if( Assets.chars[i].specials.indexOf(0x2F) >= 0 ) { machF = i; break; }
@@ -359,7 +359,7 @@ class DeathDownProbe {
 		f17.input.pressedA = true;
 		b10.tickBattle();
 		f17.input.pressedA = false;
-		var machOk = f17.actionId == Aids.HEAVY_KICK;
+		var machOk = f17.actionId == Aids.MACH_PUNCH;
 		var hp8 = f18.hp;
 		var hitCnt = 0;
 		var machEnd = false;
@@ -370,7 +370,7 @@ class DeathDownProbe {
 		}
 		check(machF >= 0 && machOk, 'りき(charId=$machF) 按 A → 182 マッハパンチII');
 		check(hitCnt > 0 && f18.hp < hp8, '182 段击命中 ${hitCnt} 次 (hp ${hp8}→${f18.hp})');
-		check(machEnd, '182 ≤37 tick 正常退出 (原版此处为软锁, 复刻补完)');
+		check(machEnd, '182 ≤37 tick 正常退出 (TY 阈值 36/33/36/36)');
 
 		// ---- 11. 格挡削血不弹字 (12062-12071 直写 +214, 不经 sub_41261C) ----
 		var b11 = new Battle();
@@ -398,6 +398,63 @@ class DeathDownProbe {
 		f19.input.pressedA = false;
 		for( t in 0...45 ) b11.tickBattle();
 		check(f20.hp < hp9 && pops == 1, '普通命中弹字对照 (hp ${hp9}→${f20.hp}, onHurt=${pops})');
+
+		// ---- 12. 武器: 生成→拾取→持械攻击→投掷→弹命中 (sub_4914CC/4917E7/10814-11043) ----
+		var b12 = new Battle();
+		var f21 = makeF(0, 0), f22 = makeF(1, 1);
+		ready(b12, f21, f22, w);
+		b12.initWeapons();
+		check(b12.weapons.length == kd.core.Config.weaponCount && b12.weapons[0].active,
+			'initWeapons 布槽 (${b12.weapons.length}=${kd.core.Config.weaponCount})');
+		var wd = b12.weapons[0];
+		var fell = false;
+		for( t in 0...300 ) {
+			b12.tickBattle();
+			if( wd.state == WeaponEnt.LIE ) { fell = true; break; }
+		}
+		check(fell, '武器从天而降落地 (state=${wd.state}, type=${wd.wtype}, power=${wd.power})');
+		// 拾取: 行走按住 A, 武器放脚边
+		wd.x = f21.wx; wd.y = f21.wy; wd.z = 0;
+		f21.input.right = true;
+		f21.input.aDown = true;
+		var picked = false;
+		for( t in 0...30 ) {
+			b12.tickBattle();
+			if( f21.holdWeapon && f21.heldWeapon == wd ) { picked = true; break; }
+		}
+		f21.input.right = false;
+		f21.input.aDown = false;
+		check(picked && wd.state == WeaponEnt.HELD && f21.actionId == Aids.PICKUP_WEAPON, '行走按住 A → SA=28 拾取挂手');
+		for( t in 0...20 ) b12.tickBattle(); // 等捡武器动画结束
+		// 持械拳 (char0/1 均无武器特技 → 默认 142)
+		var hp10 = f22.hp;
+		f21.input.pressedA = true;
+		b12.tickBattle();
+		f21.input.pressedA = false;
+		check(Fighter.isStrikeState(f21.actionId) && f21.holdWeapon, '持械拳 → 攻击态 (${f21.actionId})');
+		for( t in 0...40 ) b12.tickBattle(); // 收招
+		// 投掷: 按 B → 143, tick9 掷出
+		f21.input.pressedB = true;
+		b12.tickBattle();
+		f21.input.pressedB = false;
+		check(f21.actionId == Aids.WEAPON_THROW && f21.heldWeapon == wd, '按 B → 143 投掷起手');
+		var released = false;
+		for( t in 0...20 ) {
+			b12.tickBattle();
+			if( f21.heldWeapon == null ) { released = true; break; }
+		}
+		check(released && wd.state == WeaponEnt.FLY && wd.thrown && wd.dmg > 0,
+			'tick9 掷出 → 飞行弹 (dmg=${wd.dmg}, vx=${wd.vx})');
+		// 命中: 弹瞬移到目标身前
+		var hp11 = f22.hp;
+		wd.x = f22.wx - wd.vx * 3;
+		wd.y = f22.wy; wd.z = f22.wz - 600;
+		var hitOk = false;
+		for( t in 0...40 ) {
+			b12.tickBattle();
+			if( f22.hp < hp11 ) { hitOk = true; break; }
+		}
+		check(hitOk, '投掷弹命中 → 扣血 (hp ${hp11}→${f22.hp})');
 
 		trace('[DOWNPROBE] ==== ' + (fails == 0 ? 'PASS ✓' : 'FAIL ✗ ($fails 失败)') + ' ($checks 项) ====');
 		#if js

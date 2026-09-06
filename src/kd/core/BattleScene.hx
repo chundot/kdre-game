@@ -18,6 +18,8 @@ class BattleScene {
 	public var root:h2d.Object;
 	var itemsRoot:h2d.Object = null;              // KO 掉落道具层 (挂 charRoot 下, 角色绘制其上)
 	var itemSprites:Array<h2d.Bitmap> = [];
+	var weaponRoot:h2d.Object = null;             // 场上武器层 (sub_490D23; 按 wy 插入排序的近似: 统一垫在角色下)
+	var weaponSprites:Array<kd.gfx.WeaponSprite> = [];
 	public var battle:Battle;
 	public var stage:kd.stage.StageView;
 	public var hud:BattleHud;
@@ -149,6 +151,7 @@ class BattleScene {
 			// 相机可视窗口 = 屏幕宽 320 (原版逻辑屏), 窄场景取场景宽
 			battle.viewW = stage.stageW < 320 ? stage.stageW : 320;
 			battle.map = stage.map;
+			battle.initWeapons(); // 布武器 (sub_4647F2/4654DA: UseWeaponNum 槽, 随机类型/威力/格子从天而降)
 			// 镜头初值居中 (sub_488CCB L67274: scroll = 场宽/2−160); 原版先定镜头再出生,
 			// 角色按屏幕锚点相对镜头落位 (sub_452E9A 锚点 → sub_48655E screen→world)
 			battle.initCamera();
@@ -709,6 +712,31 @@ class BattleScene {
 			}
 		} else if( itemSprites.length > 0 ) {
 			for( b in itemSprites ) b.visible = false;
+		}
+		// 武器绘制 (sub_490D23 71031): WeaponCG 帧合成; 被持武器跟手 (手部锚点待精核, 暂 +6px 前方 -8px 上)
+		if( battle.weapons.length > 0 && Assets.weaponBmp != null && stage != null && stage.charRoot != null && battle.map != null ) {
+			if( weaponRoot == null || weaponRoot.parent != stage.charRoot ) weaponRoot = new h2d.Object(stage.charRoot);
+			while( weaponSprites.length < battle.weapons.length ) weaponSprites.push(new kd.gfx.WeaponSprite(weaponRoot));
+			var way = battle.map.anchorY();
+			for( i in 0...weaponSprites.length ) {
+				var ws = weaponSprites[i];
+				if( i >= battle.weapons.length ) { ws.visible = false; continue; }
+				var w = battle.weapons[i];
+				if( !w.active ) { ws.visible = false; continue; }
+				var px:Float = w.x / 100.0;
+				var py:Float = way + (w.y + w.z) / 100.0;
+				if( w.state == kd.core.WeaponEnt.HELD && w.holder != null ) {
+					var h = w.holder;
+					px = h.wx / 100.0 + h.facing * 6;
+					py = way + (h.wy + h.wz) / 100.0 - 8;
+				}
+				ws.x = Math.floor(px);
+				ws.y = Math.floor(py);
+				ws.visible = !w.blink || Std.int(logicTick / 4) % 2 == 0;
+				ws.setFrameById(w.frame, w.dir == 0);
+			}
+		} else if( weaponSprites.length > 0 ) {
+			for( ws in weaponSprites ) ws.visible = false;
 		}
 		// 绘制顺序按纵深重排 (addChild 移到顶层: wy 最小者最先画 = 最远)
 		if( stage != null && stage.charRoot != null ) {

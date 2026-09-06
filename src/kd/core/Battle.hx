@@ -191,7 +191,7 @@ class Battle {
 				if( it.age < 300 ) f.maxHp += 32;
 			case 15: f.invuln = 600 * v5; // +172 无敌计时 (10598-10612: +177 免索敌 + +176 闪烁)
 			case 16: f.weapon += 15 * v5;
-			case 17: {} // +510 武投: 复刻无字段 (武器系统未实装), 仅保留掉落
+			case 17: f.wt += 15 * v5; // +510 武投 (sub_41F52F 基数, Fighter.wt)
 			case 18: { f.punch += 10 * v5; f.kick += 10 * v5; f.thw += 10 * v5; f.weapon += 10 * v5; }
 			case 19: // 3(或开武器数 4)选一 +15 (LABEL_11/13/15/30/32)
 				var k = Std.random(kd.core.Config.weaponCount > 0 ? 4 : 3);
@@ -227,6 +227,161 @@ class Battle {
 		}
 	}
 
+	// ---------- 武器/投射物 (manager+7524 每槽 196B; sub_4914CC/sub_49507B; 2026-09 逆向) ----------
+
+	public var weapons:Array<WeaponEnt> = [];
+
+	/** 开局布武器 (L50793-50799: 槽数=UseWeaponNum, 随机类型/威力/格子, 从天而降) */
+	public function initWeapons() {
+		weapons = [];
+		var n = kd.core.Config.weaponCount;
+		for( i in 0...n ) weapons.push(WeaponEnt.spawnSky(this));
+	}
+
+	public function fieldWidth():Int return stage != null ? stage.stageW : 496;
+	public function fieldDepth():Int return map != null ? map.depthPx() : 176;
+
+	/** 随机合法格 (sub_4654DA 51032: 非坑/墙; 返回 ×100 坐标) */
+	public function randomGroundCell():{ x:Int, y:Int } {
+		var wpx = fieldWidth(), dpx = fieldDepth();
+		for( tries in 0...64 ) {
+			var xp = 40 + Std.random(wpx - 80);
+			var d2 = dpx - 20;
+			if( d2 < 1 ) d2 = 1;
+			var yp = 10 + Std.random(d2);
+			var g = map != null && map.data != null ? map.groundPx(xp, yp) : 0;
+			if( g != kd.stage.StageMap.PIT && g != kd.stage.StageMap.WALL ) return { x: xp * 100, y: yp * 100 };
+		}
+		return { x: Std.int(wpx / 2) * 100, y: Std.int(dpx / 2) * 100 };
+	}
+
+	/** 地面高度 ×100 (PIT/WALL → -1; 与 Fighter physics 的 groundZ=g*100 同义) */
+	public function groundZAt(x:Int, y:Int):Int {
+		if( map == null || map.data == null ) return 0;
+		var g = map.groundPx(Std.int(x / 100), Std.int(y / 100));
+		return (g == kd.stage.StageMap.PIT || g == kd.stage.StageMap.WALL) ? -1 : g * 100;
+	}
+
+	/** 武器索敌 (sub_464229 50562): 躺地 |dx|≤800/|dy|≤500/|dz|≤600; 飞行(2/5, 球含3) |dx|≤1600/|dz|≤2400; 取最近 */
+	public function findWeaponNear(f:Fighter, aerial:Bool):WeaponEnt {
+		var best:WeaponEnt = null, bd = 0x7fffffff;
+		for( w in weapons ) {
+			if( !w.active ) continue;
+			var flying = w.state == WeaponEnt.FLY || w.state == WeaponEnt.HOVER || (w.wtype == 12 && w.state == WeaponEnt.ROLL);
+			if( w.state != WeaponEnt.LIE && !flying ) continue;
+			if( flying && !aerial && w.state != WeaponEnt.ROLL ) continue; // 飞行武器只有空中能接
+			var lim = flying && w.state != WeaponEnt.ROLL;
+			var dx = f.wx - w.x, dy = f.wy - w.y, dz = f.wz - w.z;
+			if( Math.abs(dx) > (lim ? 1600 : 800) || Math.abs(dy) > 500 || Math.abs(dz) > (lim ? 2400 : 600) ) continue;
+			var d = dx * dx + dy * dy + dz * dz;
+			if( d < bd ) { bd = d; best = w; }
+		}
+		return best;
+	}
+
+	/** 拾取/接管 (L11017-11043 + sub_41F24C 21538): 地面 SA=28+WeaponGet; 空中接 Tsukami+吸动量 */
+	public function pickupWeapon(f:Fighter, w:WeaponEnt, aerial:Bool) {
+		w.state = WeaponEnt.HELD;
+		w.holder = f;
+		w.thrown = false;
+		w.hitOk = false;
+		w.vx = w.vy = w.vz = 0;
+		w.ax = w.ay = w.az = 0;
+		w.dir = f.facing > 0 ? 1 : 0;
+		f.heldWeapon = w;
+		f.holdWeapon = true;
+		if( aerial ) {
+			f.velX += Std.int(w.vx / 2); // 动量吸收 (L21551-21577 近似)
+			kd.res.SoundBank.playSe("Tsukami");
+		} else {
+			f.setState(Aids.PICKUP_WEAPON);
+			kd.res.SoundBank.playSe("WeaponGet");
+		}
+	}
+
+	/** 掉武器 (sub_41F6DE 21705 + sub_494979): 受击等落回 state3 滚动 */
+	public function dropWeapon(f:Fighter) {
+		var w = f.heldWeapon;
+		if( w == null ) return;
+		f.heldWeapon = null;
+		f.holdWeapon = false;
+		w.holder = null;
+		w.state = WeaponEnt.ROLL;
+		w.roll = 0;
+		w.thrown = false;
+		w.hitOk = false;
+		w.x = f.wx; w.y = f.wy; w.z = f.wz;
+		w.vx = -f.facing * 120;
+		w.vy = 0;
+		w.vz = 0;
+	}
+
+	/** 投出 (143/171..198 释放 tick → sub_4917E7 71392); WP12 定向投选面前最近敌人 */
+	public function throwWeapon(f:Fighter) {
+		var w = f.heldWeapon;
+		if( w == null ) return;
+		f.heldWeapon = null;
+		f.holdWeapon = false;
+		if( w.wtype == 12 ) {
+			var best:Fighter = null, bd = 0x7fffffff;
+			for( t in fighters ) {
+				if( t == f || t.dead || t.team == f.team ) continue;
+				var d = Std.int(Math.abs(t.wx - f.wx)) + Std.int(Math.abs(t.wy - f.wy));
+				if( d < bd ) { bd = d; best = t; }
+			}
+			w.track = best;
+		}
+		w.throwFrom(f, f.actionId);
+	}
+
+	/** 武器→斗士命中 (LABEL_203 40671-40761): 接击窗口优先; 伤害=4×+192/防 (背袭×85/100, 爆炸无视防御) */
+	function weaponHits() {
+		for( w in weapons ) {
+			if( !w.active ) continue;
+			if( w.state != WeaponEnt.FLY && w.state != WeaponEnt.BOOM ) continue;
+			for( i in 0...fighters.length ) {
+				if( i >= w.hitReg.length ) break;
+				var f = fighters[i];
+				if( f.dead || f == w.thrower || w.hitReg[i] ) continue;
+				// 接击 (L10801-10811 + sub_4238DE 23603): +222 窗口内对投出武器 → 接住收编
+				if( w.thrown && f.catchTimer > 0 ) {
+					w.hitReg[i] = true;
+					pickupWeapon(f, w, true);
+					continue;
+				}
+				var dx = Math.abs(f.wx - w.x), dy = Math.abs(f.wy - w.y), dz = Math.abs(f.wz - w.z);
+				if( dx > 1000 || dy > 500 || dz > 1200 ) continue; // TODO(sub_464550): 精确矩形
+				// 爆炸: 倒地者免疫 (v67 != 8 门, L40690), 伤害 = +192 直读不除防御
+				if( w.state == WeaponEnt.BOOM && f.actionId >= Aids.HELD_FRONT && f.actionId <= Aids.HELD_SIDE2 ) continue;
+				w.hitReg[i] = true;
+				var dmg:Int;
+				if( w.state == WeaponEnt.BOOM ) {
+					dmg = w.dmg;
+				} else {
+					var d = defenseStat(f);
+					if( (w.vx > 0 ? 1 : -1) == f.facing ) d = Std.int(d * 85 / 100); // 背袭: 弹从背后追上
+					if( d <= 0 ) d = 1;
+					dmg = Std.int(4 * w.dmg / d);
+					if( dmg <= 0 ) dmg = 1;
+				}
+				f.hurt(dmg, w.thrower != null ? w.thrower : f, w.kType);
+				if( w.state == WeaponEnt.FLY ) w.vx = -Std.int(w.vx / 2); // 偏转 (sub_494754 72492)
+			}
+		}
+	}
+
+	/** 逐 tick 武器状态机 (sub_4914CC) + 全丢重生 (L40390-40401/74474-74486) */
+	function updateWeapons() {
+		var lost = 0;
+		for( w in weapons ) {
+			w.update();
+			if( w.active && w.state == WeaponEnt.LIE && groundZAt(w.x, w.y) < 0 ) lost++;
+		}
+		if( weapons.length > 0 && lost >= weapons.length )
+			for( w in weapons )
+				if( w.active && w.state == WeaponEnt.LIE ) w.toRespawn();
+	}
+
 	public function tickBattle() {
 		// 镜头块位于 C 逻辑 tick 体前部 (sub_448929 L40313, 角色更新前); 结算期冻结 (状态机离开 case 11 后不再进 sub_448929)
 		if( !finished ) updateCamera();
@@ -237,6 +392,7 @@ class Battle {
 		for( f in fighters ) {
 			if( !inputLock && f.playerIdx >= 0 && f.input != null && f.brain == null ) f.input.sample();
 			f.tick();
+			if( f.catchTimer > 0 ) f.catchTimer--; // +222 接击窗口 (L10801-10811)
 		}
 
 		// 2. 状态提交 (sub_408F50: pending → animTick=1 / animTick++ / 帧 tick 逻辑 / 链式提交)
@@ -281,6 +437,10 @@ class Battle {
 		}
 		detectAttacks();
 		resolveHolds();
+
+		// 5b. 武器/投射物 (C: 命中判定 LABEL_203 40671-40761 → 状态机 sub_4914CC 每tick)
+		weaponHits();
+		updateWeapons();
 
 		// 6. 队伍全灭顺序 (先灭先记) + 生存模式 CPU 延迟换人
 		trackElim();
@@ -420,47 +580,60 @@ class Battle {
 	function attackPower(f:Fighter):Int {
 		var air = f.airborne;
 		return switch( f.actionId ) {
-			case 123, 127: air ? f.kick + Std.int(f.kick * f.jmp / 200) : f.kick;
-			case 124, 128: air ? f.punch + Std.int(f.punch * f.jmp / 200) : f.punch;
-			case 129: f.kick + Std.int(f.kick * f.agl * f.jmp / 10000);
-			case 130: f.punch + Std.int(f.punch * f.agl * f.jmp / 10000);
-			case 125: f.kick + Std.int(f.kick * f.agl / 200);  // 125 奔跑踢 tick1 (27009-27012), 无流派减半
+			case 123, 127: air ? f.kickVal() + Std.int(f.kickVal() * f.jmpVal() / 200) : f.kickVal();
+			case 124, 128: air ? f.punchVal() + Std.int(f.punchVal() * f.jmpVal() / 200) : f.punchVal();
+			case 129: f.kickVal() + Std.int(f.kickVal() * f.aglVal() * f.jmpVal() / 10000);
+			case 130: f.punchVal() + Std.int(f.punchVal() * f.aglVal() * f.jmpVal() / 10000);
+			case 125: f.kickVal() + Std.int(f.kickVal() * f.aglVal() / 200);  // 125 奔跑踢 tick1 (27009-27012), 无流派减半
 			// 126 奔跑拳 tick1 (27163-27176): 攻方流派1(拳 TY1) 整式减半 — 减半条件是 +195 流派, 非 +188 体格
-			case 126: f.type == 1 ? Std.int((f.punch + Std.int(f.punch * f.agl / 200)) / 2)
-				: f.punch + Std.int(f.punch * f.agl / 200);
-			case 134: Std.int((f.stateArg0 == 1 ? f.kick : f.punch) * 3 / 2);
-			case 144: air ? Std.int(f.kick * f.jmp / 200) + Std.int(f.kick / 2) : Std.int(f.kick / 2);
-			case 145: air ? Std.int(f.punch * f.jmp / 200) + Std.int(f.punch / 2) : Std.int(f.punch / 2);
-			case 146: f.kick + Std.int(f.kick / 10);
-			case 155: Std.int(f.kick * 3 / 2) + Std.int(f.kick * f.agl / 200);
-			case 165: air ? Std.int(f.punch * f.jmp / 100) + Std.int(f.punch * 7 / 5)
-				: Std.int(f.punch * 7 / 5) + Std.int(f.punch * f.agl / 200);
-			case 166: Std.int(f.punch * f.agl / 200) + Std.int(f.punch / 3);
+			case 126: f.type == 1 ? Std.int((f.punchVal() + Std.int(f.punchVal() * f.aglVal() / 200)) / 2)
+				: f.punchVal() + Std.int(f.punchVal() * f.aglVal() / 200);
+			// 134 近身: 徒手 1.5×拳或腿 (按 +436); 持械 (26558-26611): (拳×1.5×威力词/100+50)/2
+			case 134: f.holdWeapon && f.heldWeapon != null
+				? Std.int((Std.int(Std.int(f.punchVal() * 3 / 2) * f.heldWeapon.power / 100) + 50) / 2)
+				: Std.int((f.stateArg0 == 1 ? f.kickVal() : f.punchVal()) * 3 / 2);
+			case 144: air ? Std.int(f.kickVal() * f.jmpVal() / 200) + Std.int(f.kickVal() / 2) : Std.int(f.kickVal() / 2);
+			// 145 持械 (29037-29058): 拳×威力词/200 (空中 + 拳×跳力/200); 徒手同型用拳
+			case 145: f.holdWeapon && f.heldWeapon != null
+				? (air ? Std.int(f.punchVal() * f.jmpVal() / 200) + Std.int(f.punchVal() * f.heldWeapon.power / 200)
+					: Std.int(f.punchVal() * f.heldWeapon.power / 200))
+				: (air ? Std.int(f.punchVal() * f.jmpVal() / 200) + Std.int(f.punchVal() / 2) : Std.int(f.punchVal() / 2));
+			case 146: f.kickVal() + Std.int(f.kickVal() / 10);
+			case 155: Std.int(f.kickVal() * 3 / 2) + Std.int(f.kickVal() * f.aglVal() / 200);
+			case 165: air ? Std.int(f.punchVal() * f.jmpVal() / 100) + Std.int(f.punchVal() * 7 / 5)
+				: Std.int(f.punchVal() * 7 / 5) + Std.int(f.punchVal() * f.aglVal() / 200);
+			case 166: Std.int(f.punchVal() * f.aglVal() / 200) + Std.int(f.punchVal() / 3);
 			// 57 骑乘/58 投技 tick1 伤害基数 ×投/100 (13809-13813/14444 区): TY0→28/38, 1→27/35, 2→26/30, 3→30/40
-			case 57: Std.int((switch( f.type ) { case 1: 27; case 2: 26; case 3: 30; default: 28; }) * f.thw / 100);
-			case 58: Std.int((switch( f.type ) { case 1: 35; case 2: 30; case 3: 40; default: 38; }) * f.thw / 100);
+			case 57: Std.int((switch( f.type ) { case 1: 27; case 2: 26; case 3: 30; default: 28; }) * f.thwVal() / 100);
+			case 58: Std.int((switch( f.type ) { case 1: 35; case 2: 30; case 3: 40; default: 38; }) * f.thwVal() / 100);
 			// 其余特技招: 无 +240 记录, 拳系按拳/踢系按踢 (近似)
-			case 97, 160, 161, 162, 163, 179, 187, 200: f.punch;
-			case 152, 157, 159, 177: f.kick;
-			case 167: f.thw;
+			case 97, 160, 161, 162, 163, 179, 187, 200: f.punchVal();
+			case 152, 157, 159, 177: f.kickVal();
+			case 167: f.thwVal();
 			// 132/133/139 跳砸 tick1 (case 0x84/0x85/0x8B 共用体 27362-27428): stat×1.2 + stat×跳力/200 (133 拳/132·139 踢)
-			case 132, 139: Std.int(f.kick * 12 / 10) + Std.int(f.kick * f.jmp / 200);
-			case 133: Std.int(f.punch * 12 / 10) + Std.int(f.punch * f.jmp / 200);
-			// 181/182 四段连击 (case 0xB5 32712-33050; 182 补完镜像换拳基数): tick1 拳/腿×75%
-			// (空中 + ×跳力/200), 末段窗 (TY 收尾 tick 22/25/23/25) 起 ×85% 覆写 (L33036-33040 等)
-			case 181: f.animTick >= [22, 25, 23, 25, 22][f.type] && !air ? Std.int(f.kick * 85 / 100)
-				: air ? Std.int(f.kick * f.jmp / 200) + Std.int(f.kick * 3 / 4) : Std.int(f.kick * 3 / 4);
-			case 182: f.animTick >= [22, 25, 23, 25, 22][f.type] && !air ? Std.int(f.punch * 85 / 100)
-				: air ? Std.int(f.punch * f.jmp / 200) + Std.int(f.punch * 3 / 4) : Std.int(f.punch * 3 / 4);
+			case 132, 139: Std.int(f.kickVal() * 12 / 10) + Std.int(f.kickVal() * f.jmpVal() / 200);
+			case 133: Std.int(f.punchVal() * 12 / 10) + Std.int(f.punchVal() * f.jmpVal() / 200);
+			// 181/182 连打: tick1 +240=stat×75% (空中 + stat×跳力/200), 收尾重击窗起 ×85% 覆写
+			// (181 case 0xB5 末窗 22/25/23/25; 182 哨兵块 34737-35217 终结 tick 20/20/23/23, L34839/34924/35012)
+			case 181: f.animTick >= [22, 25, 23, 25, 22][f.type] && !air ? Std.int(f.kickVal() * 85 / 100)
+				: air ? Std.int(f.kickVal() * f.jmpVal() / 200) + Std.int(f.kickVal() * 3 / 4) : Std.int(f.kickVal() * 3 / 4);
+			case 182: f.animTick >= [20, 20, 23, 23, 20][f.type] ? Std.int(f.punchVal() * 85 / 100)
+				: air ? Std.int(f.punchVal() * f.jmpVal() / 200) + Std.int(f.punchVal() * 3 / 4) : Std.int(f.punchVal() * 3 / 4);
 			// 135 痉挛体撞人自带攻击数据 (28011-28016): +240=10, +248=2 (hitType 已映射); 89 无此块 → 4×0/def
 			case 135: 10;
 			case 89: 0;
 			// 专用投本体 90/93/101 无 +240 (伤害走 sub_41261C 直扣/受害侧), 不经命中管线
 			case 90, 93, 101, 110, 111, 115: 0;
 			// 169 人体弹: 对第三方威力 = +240 (tick1=+242, 每 tick +1, 31263/31305; 落地自伤另用 +242)
-			case 169: f.projAtk > 0 ? f.projAtk : f.punch;
-			case 170, 174, 175, 176: f.weapon > 0 ? f.weapon : f.punch;
-			default: f.punch;
+			case 169: f.projAtk > 0 ? f.projAtk : f.punchVal();
+			// 142 武器拳 (27438-27468): 基数 = type1?拳:+508 (+空中×跳/250), ×威力词/100+50, type1 ÷2
+			// 170/174/175 武器横扫/上挑/下砸 — +240 写入点未核, 用 142 式近似
+			case 142, 170, 174, 175: weaponStrikePower(f);
+			case 176: f.weaponVal() > 0 ? f.weaponVal() : f.punchVal();
+			// 143/171..198 投掷变体前段 (27696-27701): +240 = 威力词×+508/100 (弹伤害在掷出时另算)
+			case 143, 171, 172, 173, 180, 183, 184, 185, 186, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198:
+				f.heldWeapon != null ? Std.int(f.heldWeapon.power * f.weaponVal() / 100) : f.punchVal();
+			default: f.punchVal();
 		};
 	}
 
@@ -544,6 +717,18 @@ class Battle {
 		return true;
 	}
 
+	/** 武器攻击基数 (sub_426990 case 0x8E 27438-27468):
+	 *  基数 = type1?拳(+502):武器(+508), 空中 +跳×基数/250; ×武器威力词(+190)/100 + 50; type1 再 ÷2。 */
+	function weaponStrikePower(f:Fighter):Int {
+		var w = f.heldWeapon;
+		var t = w != null ? w.wtype : 0;
+		var base = t == 1 ? f.punchVal() : f.weaponVal();
+		if( f.airborne ) base += Std.int(f.jmpVal() * base / 250);
+		if( w == null ) return base;
+		var d = Std.int(base * w.power / 100) + 50;
+		return t == 1 ? Std.int(d / 2) : d;
+	}
+
 	/** 连打/多段系段首 memset 判定 (145 变体差近似取默认周期)。仅当本 tick 提交机推进过
 	 * (冻结中段机停 L12652, memset 不执行); 置 armed 的时点在 tickBattle 统一扫, 命中时消耗。 */
 	function isMemsetTick(atk:Fighter):Bool {
@@ -551,7 +736,9 @@ class Battle {
 		return switch( atk.actionId ) {
 			case 144, 145: t % 4 == 0;
 			case 166: t == 2 || t == 8 || t == 16 || t == 22;
-			case 181, 182: atk.type == 2 ? (t == 4 || t == 11 || t == 18) : t % 4 == 0;
+			case 181: atk.type == 2 ? (t == 4 || t == 11 || t == 18) : t % 4 == 0;
+			// 182 memset 实测 (34779/34864/34952/35039): TY0 {4,12,22}, TY1 {4,11,18}, TY2/3 {4,12,23}
+			case 182: switch( atk.type ) { case 0: t == 4 || t == 12 || t == 22; case 1: t == 4 || t == 11 || t == 18; default: t == 4 || t == 12 || t == 23; };
 			default: false;
 		};
 	}
@@ -603,10 +790,13 @@ class Battle {
 			case 156: 5;
 			case 201: 7;
 			case 144, 145, 148, 160, 168, 170, 177, 188: -1;
+			// 武器投掷变体前段 +248=1 近似 (C 写点未逐项核; 142/174/175/198 已在上方 0 组, 弹伤害走 +195=5)
+			case 143, 171, 172, 173, 180, 183, 184, 185, 186, 189, 190, 191, 192, 193, 194, 195, 196, 197: 1;
 			case 166: atk.animTick >= 22 ? 2 : -1;
-			// 四段连击: tick1 写 +248=255(连打) → 前段无停顿/轻击分级; 末段窗起写 0 (L32728/L33005,
-			// TY1 L32764=25, TY2 L32840=23, TY3 L32922=25) → 只有收尾重踢有停顿与击飞
-			case 181, 182: atk.animTick >= [22, 25, 23, 25, 22][atk.type] ? 0 : -1;
+			// 连打: tick1 写 +248=255(连打) → 前段无停顿/轻击分级; 收尾重击相位起写 0
+			// (181 末窗 22/25/23/25; 182 +248=0 相位: TY0 F21@22, TY1 F25@20, TY2 F25@23, TY3 F28@23)
+			case 181: atk.animTick >= [22, 25, 23, 25, 22][atk.type] ? 0 : -1;
+			case 182: atk.animTick >= [22, 20, 23, 23, 22][atk.type] ? 0 : -1;
 			case 91: atk.animTick >= 113 ? 1 : atk.animTick >= 75 ? 3 : 2;
 			default: 0;
 		}

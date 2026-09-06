@@ -42,6 +42,8 @@ class Fighter {
 	public var lieExtCount:Int = 0;        // +472 倒地加时衰减计数 (sub_41F1A3, 上限 20)
 	public var throwFrom:Fighter = null;   // +316 投掷来源 (136/137/138 首触撞击伤害 credit)
 	public var holdWeapon:Bool = false;        // +480 持械
+	public var heldWeapon:kd.core.WeaponEnt = null; // +480 指针 → 武器对象 (manager+7524 槽)
+	public var catchTimer:Int = 0;             // +222 接击窗口 (L10801-10811: 空手按键置 3, 特技 0x85 置 6)
 
 	// ---- 世界坐标 (定点: 100单位=1px) ----
 	public var wx:Int = 12000;                 // +328 X
@@ -193,10 +195,33 @@ class Fighter {
 		}
 	}
 
-	/** 拥有特技判定 (sub_41BA53 20009: 逐项比对 +520..522 指令 ID 列表) */
+	/** 拥有特技判定 (sub_41BA53 20009: 逐项比对 +520..522 指令 ID 列表;
+	 * 例外 (20015-20017): 流派4 (双截龙系 +195==4) 自动持有 0x00..0x0A/0x10/0x17; 变身期 0x26 失效未复刻 (无 95) */
 	public function hasSkill(id:Int):Bool {
+		if( type == 4 ) return id <= 0x0A || id == 0x10 || id == 0x17;
 		return specials.indexOf(id) >= 0;
 	}
+
+	// ---- 特技属性 getter (C 在 getter 内做被动加成: sub_41CB3B L20475 / sub_417924 L18295 / sub_41CA5F L20458 / sub_41D067 L20647) ----
+	/** 低血增幅五档 ×100 (0x82/0x83 共用档位: <10%→150 … <50%→110; 端点见 docs L408, 中间档近似) */
+	public function lowHpMul():Int {
+		if( maxHp <= 0 ) return 100;
+		var r = Std.int(hp * 100 / maxHp);
+		return r < 10 ? 150 : r < 20 ? 135 : r < 30 ? 125 : r < 40 ? 115 : r < 50 ? 110 : 100;
+	}
+	public function punchVal():Int return hasSkill(0x82) ? Std.int(punch * lowHpMul() / 100) : punch;
+	public function kickVal():Int return hasSkill(0x82) ? Std.int(kick * lowHpMul() / 100) : kick;
+	public function thwVal():Int return hasSkill(0x82) ? Std.int(thw * lowHpMul() / 100) : thw;
+	public function weaponVal():Int return hasSkill(0x82) ? Std.int(weapon * lowHpMul() / 100) : weapon;
+	public function wtVal():Int return hasSkill(0x82) ? Std.int(wt * lowHpMul() / 100) : wt;
+	/** 敏捷 (0x84 いだてん: 奔跑增幅 ×5/4 — +448 计时项未核, 常数近似) */
+	public function aglVal():Int {
+		return hasSkill(0x84) && actionId == Aids.RUN && !airborne ? Std.int(agl * 5 / 4) : agl;
+	}
+	/** 跳力 (0x86 くうちゅうさっぽう ×3/2; 连跳 +238 门未核) */
+	public function jmpVal():Int return hasSkill(0x86) ? Std.int(jmp * 3 / 2) : jmp;
+	/** 防御 (0x83 そこぢから低血增幅) */
+	public function defVal():Int return hasSkill(0x83) ? Std.int(defense * lowHpMul() / 100) : defense;
 
 	public var defense:Int = 0;
 
@@ -289,6 +314,12 @@ class Fighter {
 				} else airControl();
 			case Aids.WALK:
 				if( !airborne ) {
+					// 捡武器门 (L10814-10828): 行走 + 按住拳/踢 + 空手; 道具优先 (C 先 sub_456B0D 后 sub_464229)
+					if( battle != null && !holdWeapon && holding == null && input != null && (input.aDown || input.bDown)
+						&& battle.findItemNear(this) == null ) {
+						var wpn = battle.findWeaponNear(this, false);
+						if( wpn != null ) { battle.pickupWeapon(this, wpn, false); return; }
+					}
 					handleGroundInput(true);
 				} else airControl();
 			case Aids.RUN: // 10: 地面奔跑 / 空中腾空循环 (同 ID 双义, 与原版一致)
@@ -893,6 +924,18 @@ class Fighter {
 				if( animTick == 1 ) {
 					comboMeter = 0;
 					comboTimer = 1; // 下一 tick 归零 → 装填霸体 (C +220=1)
+					// 0x8B ねたふり反杀 (L16395-16401): 起身 tick1 被骑 (+296) → 体 71, 骑者弹飞 72
+					if( hasSkill(0x8B) && steppedBy != null ) {
+						var rider = steppedBy;
+						steppedBy = null;
+						rider.mountTarget = null;
+						setState(Aids.HOIST);
+						rider.setStateHard(Aids.THROWN_F);
+						rider.velZ = -400;
+						rider.velX = -facing * 300;
+						rider.airborne = true;
+						return;
+					}
 				}
 				if( animTick == 1 && input != null ) {
 					var dx = (input.right ? 1 : 0) - (input.left ? 1 : 0);
@@ -956,10 +999,40 @@ class Fighter {
 					if( holding != null ) dropHeld();
 					setState(type == 0 ? Aids.IDLE : Aids.IDLE_WINK);
 				}
-			// 182 マッハパンチII (2026-09 补完): C 无 case 0xB6 — 原版拳树每次 A 都升级进 182 后
-			// 提交器清空全部输入使能位且无退出路径 (软锁死招, 11186-11204/12943/12958-12962);
-			// 复刻按 181 (case 0xB5, 32712-33050) 镜像补完为拳版四段连击, 无 tick 事件,
-			// 出招退出 = SeqDef 耗尽 transitionNext (TY0 ≥33 → air?50:4)。旧"tick21 抛体"块属 AID 86 误植, 删。
+			// 182 マッハパンチII: 真实实现在 sub_426990 哨兵块 34737-35217 (2026-09 再勘 — sub_4097FE 无 case 0xB6
+			// 仅指招中无输入处理, 非软锁; 退出/伤害/帧全在此块)。SE Karaburi 于出拳 tick
+			// (TY0 4/12/20, TY1 4/11/20, TY2/3 4/12/23 — L34836/34921/35009/35096, 与命中无关)。
+			case Aids.MACH_PUNCH:
+				if( animTick == 4 || animTick == 12
+					|| (animTick == 11 && type == 1)
+					|| (animTick == 20 && type <= 1)
+					|| (animTick == 23 && type >= 2) ) kd.res.SoundBank.playSe("Karaburi");
+				{
+					var end = SeqTable.transitionTick(actionId, type, bossType);
+					if( end > 0 && animTick >= end )
+						setState(SeqTable.transitionNext(actionId, airborne, bossType));
+				}
+			case Aids.PICKUP_WEAPON: // 28 捡武器 (10812-11043): tick≥12 → +237(方向按住)?10:3 (13414-13428)
+				if( animTick >= 12 ) {
+					var dirHeld = input != null && (input.left || input.right || input.up || input.down);
+					setState(dirHeld || airborne ? Aids.RUN : Aids.IDLE);
+				}
+			case Aids.WEAPON_PUNCH: // 142 武器拳 (27429-27610): 退出 heavy≥26 / type7≥15 / type1≥17 / 默认≥22 → air?50:3
+				{
+					var t = heldWeapon != null ? heldWeapon.wtype : 0;
+					var end = kd.core.WeaponEnt.isHeavy(t) ? 26 : (t == 1 ? 17 : (t == 7 ? 15 : 22));
+					if( animTick >= end ) setState(airborne ? Aids.GRAB1 : Aids.IDLE);
+				}
+			case Aids.WEAPON_THROW: // 143/171..198 共享 case 0xC6 (27690-27989): tick5 挥击音; 球 tick7 Throw01/tick10 掷出; 其余 tick9
+				if( heldWeapon != null ) {
+					var ball = heldWeapon.wtype == 12;
+					if( animTick == 5 ) kd.res.SoundBank.playSe(actionId == Aids.WEAPON_THROW ? "Karaburi" : "Special11"); // L27718 区
+					if( ball && animTick == 7 ) kd.res.SoundBank.playSe("Throw01"); // 定向投 (L27768 区)
+					if( animTick == (ball ? 10 : 9) ) battle.throwWeapon(this);
+					if( animTick >= (ball ? 25 : 22) ) setState(airborne ? Aids.GRAB1 : Aids.IDLE);
+				} else if( animTick >= 9 ) setState(airborne ? Aids.GRAB1 : Aids.IDLE);
+			case 170, 174, 175: // 武器横扫/上挑/下砸 (31377-31439 区): ≥24 → air?50:3
+				if( animTick >= 24 ) setState(airborne ? Aids.GRAB1 : Aids.IDLE);
 			case Aids.S40: // 40 腹击吹飞 (15375-15390): 每 tick +348=800 强制下坠; tick8 +436=1; 落地 +436≥1 → 46
 				velZ = 800;
 				if( animTick >= 8 ) stateArg0 = 1;
@@ -1106,7 +1179,8 @@ class Fighter {
 		var cPress = inp.pressedC || (brain != null && inp.cDown);
 		if( inp.pressedA && inp.cDown ) { grab(); return; }
 		if( inp.pressedC && inp.aDown ) { grab(); return; }
-		if( cPress ) { setState(Aids.GUARD); return; }
+		// 持械防御门 (L10847-10855): 空手可防; 0x89 ぶきガード 持轻武器 (∉{3,8,9,10,12,13}) 也可防
+		if( cPress && (!holdWeapon || canGuardWithWeapon()) ) { setState(Aids.GUARD); return; }
 		if( inp.pressedA && (!inp.bDown || groundOnly) ) { punchAttack(); return; }
 		if( inp.pressedB && (!inp.aDown || groundOnly) ) { kickAttack(); return; }
 	}
@@ -1150,8 +1224,9 @@ class Fighter {
 			if( battle.findPoundTarget(this) != null ) { attack(Aids.POUND_PUNCH); return; } // v38 → 133 (11365-11368)
 		}
 		var aid = Aids.GROUND_PUNCH;
+		if( holdWeapon ) { armedPunch(); return; } // 拳树武器分支 (11235-11274) 优先于徒手升级
 		if( hasSkill(2) ) aid = Aids.KICK_RUSH;
-		else if( hasSkill(0x2F) ) aid = Aids.HEAVY_KICK; // 0x2F マッハパンチII: 拳树出口无条件升级 (11196)
+		else if( hasSkill(0x2F) ) aid = Aids.MACH_PUNCH; // 0x2F マッハパンチII: 拳树出口无条件升级 (11196)
 		else if( hasSkill(0x12) ) aid = Aids.DASH_PUNCH_ALT;
 		attack(aid);
 	}
@@ -1185,6 +1260,7 @@ class Fighter {
 	/** 地面踢: 持人 B→投出 67/68 (11783-11800); 近身(弯腰态) → 134(+436=1); 殴打(v36) → 特技5?148:132; 远身 123 + 特技升级 (11802-11881) */
 	function kickGround() {
 		if( holdPartner != null ) { releaseThrow(true); return; }
+		if( holdWeapon ) { armedKick(); return; } // 踢树持械 (11632-11830): 默认 143 投掷, 冲刺特技→171..198
 		if( battle != null && battle.findBendTarget(this) != null ) { grabStrike(1); return; }
 		if( battle != null && battle.findPoundTarget(this) != null ) {
 			attack(hasSkill(5) ? 148 : Aids.POUND_KICK); return; // v36 → 特技5?148:132 (11814-11823)
@@ -1197,12 +1273,77 @@ class Fighter {
 
 	/**
 	 * 134 近身重击 (对弯腰态 15, 纯攻击无抓捕, sub_474032 索敌在调用侧)。
-	 * 2026-09 勘误: 182 不走此路径 — C 无 case 0xB6, 35224 抓投块属 AID 86 (L28623 门);
-	 * 182 由拳树出口无条件升级且原版为软锁死招, 复刻补完为拳版四段连击 (镜像 181)。
+	 * 2026-09 再勘: 182 真实块 = sub_426990 哨兵 34737-35217 (逐 TY 拳帧梯+伤害窗, 非软锁);
+	 * 35224 抓投块属 AID 86 (L28623 门); 182 由拳树出口无条件升级 (11196)。
 	 */
 	function grabStrike(kickVariant:Int) {
 		stateArg0 = kickVariant; // +436 (伤害 1.5×对应属性)
 		setState(Aids.GRAB_STRIKE);
+	}
+
+	/** 拳树持械分支 (L11235-11274): type12→143; 0x20/0x21+棒{0,6}→174/175; 2→145; 0x2F+type1→182; 0x1C→170; type1 近身→134; 默认 142 */
+	function armedPunch() {
+		var t = heldWeapon != null ? heldWeapon.wtype : 0;
+		if( t == 12 ) { attack(Aids.WEAPON_THROW); return; }
+		if( hasSkill(0x20) && kd.core.WeaponEnt.isStaff(t) ) { attack(174); return; }
+		if( hasSkill(0x21) && kd.core.WeaponEnt.isStaff(t) ) { attack(175); return; }
+		if( hasSkill(2) ) { attack(Aids.KICK_RUSH); return; }
+		if( hasSkill(0x2F) && t == 1 ) { attack(Aids.MACH_PUNCH); return; }
+		if( hasSkill(0x1C) ) { attack(170); return; }
+		if( t == 1 && battle != null && battle.findBendTarget(this) != null ) { grabStrike(0); return; }
+		attack(Aids.WEAPON_PUNCH);
+	}
+
+	/** 踢树持械 (L11632-11830): 默认 143 投掷; +237 冲刺 + 特技 → 171..198 变体 (表 L11643-11730) */
+	function armedKick() {
+		if( input != null && input.dashed ) {
+			var v = kickThrowVariant(airborne);
+			if( v > 0 ) { attack(v); return; }
+		}
+		attack(Aids.WEAPON_THROW);
+	}
+
+	/** 冲刺投掷变体表 (L11643-11730): 地/空两组; 0x46 → rand%18 随机 */
+	function kickThrowVariant(air:Bool):Int {
+		if( hasSkill(0x46) ) return 171 + Std.random(18);
+		if( air ) {
+			if( hasSkill(0x1E) ) return 172;
+			if( hasSkill(0x32) ) return 184;
+			if( hasSkill(0x34) ) return 186;
+			if( hasSkill(0x3C) ) return 189;
+			if( hasSkill(0x3E) ) return 191;
+			if( hasSkill(0x40) ) return 193;
+			if( hasSkill(0x42) ) return 195;
+			if( hasSkill(0x44) ) return 197;
+			if( hasSkill(0x45) ) return 198;
+		} else {
+			if( hasSkill(0x1D) ) return 171;
+			if( hasSkill(0x1F) ) return 173;
+			if( hasSkill(0x2C) ) return 180;
+			if( hasSkill(0x31) ) return 183;
+			if( hasSkill(0x33) ) return 185;
+			if( hasSkill(0x3D) ) return 190;
+			if( hasSkill(0x41) ) return 194;
+			if( hasSkill(0x43) ) return 196;
+		}
+		return 0;
+	}
+
+	/** 0x89 ぶきガード: 持轻武器可防御 (sub_4771C5 mode3 = ∉{3,8,9,10,12,13}) */
+	public function canGuardWithWeapon():Bool {
+		if( heldWeapon == null ) return false;
+		var t = heldWeapon.wtype;
+		return hasSkill(0x89) && !kd.core.WeaponEnt.isHeavy(t) && t != 12;
+	}
+
+	/** 武器类型 → SeqDef 变体键 (142/143 帧梯按武器类分套; 134/145 持械共用 100) */
+	function weaponFrameKey():Int {
+		var t = heldWeapon != null ? heldWeapon.wtype : 0;
+		if( kd.core.WeaponEnt.isHeavy(t) ) return 3;
+		if( t == 1 ) return 1;
+		if( t == 7 ) return 2;
+		if( t == 12 ) return 4;
+		return 0;
 	}
 
 	function startRun(dx:Int) {
@@ -1264,6 +1405,11 @@ class Fighter {
 	function airControl() {
 		momentumJumpDecay();
 		if( input == null ) return;
+		// 空中接武器 (L10814-10828 AID∈{7,8,10} 分支): 空中按住拳/踢 + 飞行武器在范围 → 接住
+		if( battle != null && !holdWeapon && holding == null && (input.aDown || input.bDown) ) {
+			var wpn = battle.findWeaponNear(this, true);
+			if( wpn != null ) { battle.pickupWeapon(this, wpn, true); return; }
+		}
 		var dx = (input.right ? 1 : 0) - (input.left ? 1 : 0);
 		if( dx != 0 ) {
 			facing = dx;
@@ -1829,6 +1975,7 @@ class Fighter {
 	public function attack(aid:Int) {
 		if( actionId == Aids.GUARD ) return;
 		if( isStrikeState(actionId) ) return; // 攻击中 (+404 关闭)
+		if( !holdWeapon ) catchTimer = hasSkill(0x85) ? 6 : 3; // +222 接击窗 (L10801-10811)
 		setState(aid);
 		kd.res.SoundBank.playSe("Karaburi");
 	}
@@ -2181,6 +2328,8 @@ class Fighter {
 			hitSlide = true;
 		}
 		var dir = wx >= from.wx ? 1 : -1;
+		// 掉武器 (12324-12325): 持械且新态≠14 → sub_41F6DE (霸体路径已在上方 return, 不掉)
+		if( holdWeapon && reactionStateOf(type) != Aids.KNOCKBACK_L && battle != null ) battle.dropWeapon(this);
 		var wasDown = actionId >= Aids.HELD_FRONT && actionId <= Aids.HELD_SIDE2; // 倒地体必被压回 46/47
 		reactTo(reactionStateOf(type), type, dir); // 致死伤同样分派反应 (12145-12238 无 hp 分支; 站立死亡为原版边缘态)
 		// 倒地追打加时 (12277-12292): 终态 46/47 且攻方 132/133 → +470+=18; 148 → +8 (sub_41F1A3)
@@ -2496,13 +2645,34 @@ class Fighter {
 			}
 		}
 
-		// 持械帧分支: 基础态 +135/215
+		// 持械帧基址 (sub_4097FE case3/4/5, 13122-13133/13495-13508): 重型{3,8,9,10,13}→135, WP12→215, 其余默认
 		var heldDelta = 0;
-		if( holdWeapon && (aid == Aids.IDLE || aid == Aids.WALK) ) heldDelta = 135;
+		if( holdWeapon && heldWeapon != null && (aid == Aids.IDLE || aid == Aids.WALK) )
+			heldDelta = kd.core.WeaponEnt.isHeavy(heldWeapon.wtype) ? 135 : (heldWeapon.wtype == 12 ? 215 : 0);
+
+		// 持械跳/落地帧 (case7 13303-13316: 重型 6/139, WP12 222(<8)/221(≥8); case50/51 13531-13543: WP12 同规则)
+		if( holdWeapon && heldWeapon != null ) {
+			var wpHeavy = kd.core.WeaponEnt.isHeavy(heldWeapon.wtype);
+			var wpBall = heldWeapon.wtype == 12;
+			var airAid = aid == Aids.TAKEOFF || aid == Aids.DASH || (aid == Aids.RUN && airborne);
+			if( wpHeavy && airAid ) {
+				frameId = tick < 8 ? 6 : 139;
+				return frameId;
+			}
+			if( wpBall && (airAid || aid == Aids.GRAB1 || aid == Aids.GRAB2) ) {
+				frameId = tick < 8 ? 222 : 221;
+				return frameId;
+			}
+		}
 
 		// 无帧状态 (SeqTable 未收录: 2/9/31/32/41 等, animations.md §2) 保留前一帧
 		// 受抓侧 (59/60) 变体按攻方流派 +324 (grab()/182 配对时写入 stateArg1)
 		var variant = (aid == Aids.HELD_AIR || aid == Aids.HELD_GROUND) ? stateArg1 : type;
+		if( holdWeapon && heldWeapon != null ) {
+			// 武器招帧梯按武器类分套: 变体键 = 100 + weaponFrameKey() (SeqTable ty 100..104)
+			if( aid == Aids.WEAPON_PUNCH || aid == Aids.WEAPON_THROW ) variant = 100 + weaponFrameKey();
+			else if( aid == Aids.GRAB_STRIKE || aid == Aids.KICK_RUSH ) variant = 100; // 持械 208..211 / 194..196 梯
+		}
 		var pk = SeqTable.pick(aid, tick, variant);
 		if( pk != null && pk.frame >= 0 ) {
 			var f = pk.frame;

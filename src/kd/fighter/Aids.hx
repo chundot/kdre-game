@@ -99,9 +99,9 @@ class Aids {
 	public static inline var UPDOWN_KICK = 177;  // 下上踢 (特技 0x23 / 纵向双击)
 	public static inline var WALL_BOUNCE_AIR = 179; // 空中下踢 (特技 0x25)
 	public static inline var QUAD_COMBO = 181;   // 四段连击 (踢侧特技 0x2E)
-	public static inline var HEAVY_KICK = 182;   // マッハパンチII (0x2F りき): 拳树出口无条件升级 (11196)。
-	                                             // C 无 case 0xB6 — 原版提交器清空输入使能且无退出 = 软锁死招;
-	                                             // 复刻补完为拳版四段连击 (镜像 181, 拳基数 75%/85%)
+	public static inline var MACH_PUNCH = 182;   // マッハパンチII (0x2F りき): 拳树出口无条件升级 (11196)。
+	                                             // 真实实现在 sub_426990 哨兵块 34737-35217 (2026-09 再勘, 非软锁):
+	                                             // 逐 TY 拳帧梯 + 伤害窗 (tick1 拳×75%, 终结 20/20/23/23 拳×85%), 退出 36/33/36/36
 	public static inline var RUN_ROLL_CRASH = 187; // 冲刺翻滚撞墙 (特技 0x35)
 	public static inline var CONVULSE = 135;    // 痉挛 (被 62 摇耍强制进入; ±180 走动, tick>240→42; 27990-28043)
 	public static inline var CONVULSE2 = 89;    // 痉挛短 (被 63 摇耍强制进入; tick>120→42)
@@ -127,4 +127,10 @@ class Aids {
 	public static inline var POUND_PUNCH = 133;     // 地面殴打·拳 (0x85; 跳砸, 拳×1.2+跳加成; 27362-27394)
 	public static inline var MOUNT_JUMP = 139;      // 骑乘中按 B 跳踩 (踢树 case 0x45, 11632-11637): 与 132 共 tick1 体;
 	                                                // 落地 +304 目标仍 44..47 → 回 69 重骑 (17537-17563); 特技 0x2A→100 未复刻
+
+	// ---- 武器系统 (manager+7524; 拾取 SA 27/28, 10814-11043; 持械分派 11235-11274/11632-11830) ----
+	public static inline var PICKUP_ITEM = 27;      // 捡道具 (KO 掉落; 2026-09 勘正非"空中受身")
+	public static inline var PICKUP_WEAPON = 28;    // 捡武器 (sub_41F24C 挂手 +480; tick≥12 → air?10:3)
+	public static inline var WEAPON_PUNCH = 142;    // 武器拳 (默认持械攻击; 帧按武器类型 4 套)
+	public static inline var WEAPON_THROW = 143;    // 武器投掷 (tick9/10 掷出; 171..198 变体共享 case 0xC6)
 }
