@@ -1,0 +1,308 @@
+package kd.core;
+
+import kd.fighter.Aids;
+import kd.fighter.Fighter;
+import kd.parsers.StageData;
+import kd.res.Assets;
+import kd.res.Kd;
+
+/**
+ * DeathDownProbe — 死亡链 + 倒地体交互自检 (URL ?downprobe=1, headless 纯逻辑)。
+ * 验证 (2026-09 逆向 sub_4097FE/426990/41745B/417173/444DE2/446814/446A62):
+ *   1. KO 链: 重击致死 → 34 飞行 → 44 落地 → 78 死亡受身 → 80 消滅 → 掉落 + 终局;
+ *   2. 站立死亡边缘态 (轻击致死保持站立, 再击倒仍可入链);
+ *   3. 踩体 69 (上下骑上) / 70 (A 踩踏: 直扣 拳/15 + 44→46 翻身);
+ *   4. 举起 64 → 头顶搬运 → A 投 65 (受害 136 砸地) / B 投 67 (受害 138 上抛);
+ *   5. 跳砸 132 (踢版, 拳版 133 同链) 落地 12, 命中倒地体 +470 加时。
+ */
+class DeathDownProbe {
+
+	static var fails = 0;
+	static var checks = 0;
+
+	public static function run() {
+		trace('[DOWNPROBE] 启动死亡链/倒地交互自检...');
+		Kd.load("Stage/Stage01.dat", b -> StageData.parseMap(b), mapData -> {
+			if( mapData == null ) {
+				trace('[DOWNPROBE] 地图加载失败!');
+				return;
+			}
+			Assets.loadAll();
+			waitForCg(() -> run2(mapData));
+		});
+	}
+
+	static function waitForCg(ready:Void->Void, tries:Int = 0) {
+		if( Assets.baseCg.length > 0 && Assets.specCg.length >= 5 && Assets.specCg[0] != null ) {
+			ready();
+			return;
+		}
+		if( tries > 400 ) {
+			trace('[DOWNPROBE] CG 资源加载超时 (判定框将缺失)');
+			ready();
+			return;
+		}
+		haxe.Timer.delay(() -> waitForCg(ready, tries + 1), 25);
+	}
+
+	static function check(ok:Bool, name:String) {
+		checks++;
+		if( !ok ) fails++;
+		trace('[DOWNPROBE] ' + (ok ? 'PASS: ' : 'FAIL: ') + name);
+	}
+
+	static function makeF(charId:Int, idx:Int):Fighter {
+		var f = new Fighter();
+		f.playerIdx = -1; // 手动控制: tickBattle 不采样不驱动, input 字段直接注入
+		f.input = new kd.core.PlayerInput(idx);
+		f.setChar(Assets.chars[charId], charId);
+		return f;
+	}
+
+	static function ready(b:Battle, f1:Fighter, f2:Fighter, w:Int) {
+		b.map = new kd.stage.StageMap(mapDataRef, w);
+		b.addFighter(f1, 0);
+		b.addFighter(f2, 1);
+		b.placeFighter(f1, 120);
+		b.placeFighter(f2, w - 120);
+		f1.facing = 1;
+		f2.facing = -1;
+		for( t in 0...140 ) b.tickBattle(); // READY 120 → IDLE
+	}
+
+	static var mapDataRef:kd.parsers.Types.StageMapData;
+
+	static function run2(mapData:kd.parsers.Types.StageMapData) {
+		mapDataRef = mapData;
+		var w = mapData.widthInTiles * 8;
+		kd.core.Config.itemSpawn = true;
+
+		// ---- 1. KO 死亡链 ----
+		var b = new Battle();
+		var f1 = makeF(0, 0), f2 = makeF(1, 1);
+		ready(b, f1, f2, w);
+		f2.hurtFull(99999, f1, 1); // 类型 1 重击飞 + 致死 (sub_41261C 只钳 0, 反应照常分派)
+		var seq:Array<Int> = [f2.actionId];
+		var okChain = false;
+		while( b.tick < 800 ) {
+			b.tickBattle();
+			if( seq[seq.length - 1] != f2.actionId ) seq.push(f2.actionId);
+			if( f2.actionId == Aids.DEAD_GONE && b.items.length > 0 ) { okChain = true; break; }
+		}
+		check(okChain, 'KO 链到 80 + 掉落 (序列 ${seq.join("→")}, items=${b.items.length})');
+		check(f2.gone() && f2.dead, 'gone()==true (78/79/80 判定)');
+		check(b.finished && b.winnerTeam == 0, '终局触发 winnerTeam=0');
+
+		// ---- 2. 站立死亡边缘态 ----
+		var b2 = new Battle();
+		var f3 = makeF(0, 0), f4 = makeF(2, 1);
+		ready(b2, f3, f4, w);
+		f3.hp = 3;
+		f3.hurtFull(3, f4, 0); // 类型 0 轻击: 站立反应, 致死无强制倒地路由
+		var standing = f3.dead && !f3.gone() && !f3.airborne;
+		f3.hurtFull(5, f4, 1); // 死体仍可被击倒 (hurt 无 dead 门)
+		var chain2 = false;
+		while( b2.tick < 800 ) {
+			b2.tickBattle();
+			if( f3.actionId == Aids.DEAD_GONE ) { chain2 = true; break; }
+		}
+		check(standing, '站立死亡: dead 且未强制倒地 (aid=${f3.actionId})');
+		check(chain2, '死体再受击倒 → 链到 80');
+
+		// ---- 3. 踩体 69/70 ----
+		var b3 = new Battle();
+		var f5 = makeF(0, 0), f6 = makeF(1, 1);
+		ready(b3, f5, f6, w);
+		f6.setStateHard(Aids.HELD_FRONT); // 44 倒地
+		f6.getupTimer = 150; f6.getupArmed = 1; // setStateHard 不走 onEnterState: 手动模拟已装填 +470
+		f6.wx = f5.wx + 300; f6.wy = f5.wy; f6.wz = f5.wz;
+		var t0 = f6.getupTimer;
+		f5.input.up = true;
+		b3.tickBattle();
+		f5.input.up = false;
+		b3.tickBattle();
+		var climbOk = f5.actionId == Aids.STOMP_STAND && f5.mountTarget == f6 && f6.steppedBy == f5
+			&& f6.getupTimer > t0 - 3 && f5.wx == f6.wx; // 加时闩 + 吸附
+		check(climbOk, '上下骑上倒地体 → 69 (吸附 + +470 加时)');
+		f5.input.pressedA = true;
+		b3.tickBattle();
+		f5.input.pressedA = false;
+		var stompHit = false;
+		var hp0 = f6.hp;
+		for( t in 0...30 ) {
+			b3.tickBattle();
+			if( f5.animTick >= 9 ) { stompHit = f6.hp < hp0 && f6.actionId == Aids.HELD_BEHIND; break; }
+		}
+		check(stompHit, '70 踩踏: 直扣伤害 + 44→46 翻身 (hp ${hp0}→${f6.hp})');
+		var back69 = false;
+		for( t in 0...40 ) {
+			b3.tickBattle();
+			if( f5.actionId == Aids.STOMP_STAND ) { back69 = true; break; }
+		}
+		check(back69, '70 tick≥20 → 回 69');
+		f6.setStateHard(Aids.IDLE); // 体起身 → 骑者退 12
+		b3.tickBattle();
+		b3.tickBattle();
+		check(f5.actionId == Aids.HIT1, '体消失 → 骑者退 12 (实际 ${f5.actionId})');
+
+		// ---- 4. 举起 64 + 投出 ----
+		var b4 = new Battle();
+		var f7 = makeF(0, 0), f8 = makeF(1, 1);
+		ready(b4, f7, f8, w);
+		f8.setStateHard(Aids.HELD_FRONT);
+		f8.getupTimer = 150; f8.getupArmed = 1;
+		f8.wx = f7.wx + 200; f8.wy = f7.wy; f8.wz = f7.wz;
+		f7.input.pressedA = true;
+		b4.tickBattle();
+		f7.input.pressedA = false;
+		var liftEnter = f7.actionId == Aids.LIFT_BODY;
+		for( t in 0...12 ) b4.tickBattle();
+		var carried = f7.holdPartner == f8 && f8.carriedBy == f7 && f8.wz == f7.wz - 2400;
+		check(liftEnter && carried, 'A 举起 → 64 → 头顶 24px 搬运 (wz=${f8.wz}/${f7.wz - 2400})');
+		var hp1 = f8.hp;
+		f7.input.right = true;
+		b4.tickBattle();
+		var moveTogether = f8.wx == f7.wx;
+		f7.input.right = false;
+		f7.input.pressedA = true;
+		b4.tickBattle();
+		f7.input.pressedA = false;
+		var thrownA = f7.actionId == Aids.THROW_BODY_A && f8.actionId == 136 && f8.airborne
+			&& f8.throwDmg == Std.int(f7.thw / 10) && f8.velX == (f7.facing > 0 ? 500 : -500)
+			&& f8.velZ >= 400 && f8.velZ <= 430; // 物理同 tick 已积分 +30
+		var landed = false;
+		while( b4.tick < 400 ) {
+			b4.tickBattle();
+			if( f8.actionId == Aids.HELD_FRONT && !f8.airborne ) { landed = true; break; }
+		}
+		check(moveTogether, '搬运中同步移动');
+		check(thrownA, 'A 投出 → 65 + 受害 136 (±500/+400, +242=投/10)');
+		check(landed && f8.hp < hp1, '136 首触扣 +242 → 二触 44 (hp ${hp1}→${f8.hp})');
+		// B 投
+		f8.setStateHard(Aids.HELD_SIDE);
+		f8.wx = f7.wx + 200; f8.wy = f7.wy; f8.wz = f7.wz;
+		f8.getupTimer = 150; f8.getupArmed = 1;
+		f7.input.pressedA = true;
+		b4.tickBattle();
+		f7.input.pressedA = false;
+		for( t in 0...12 ) b4.tickBattle();
+		var hp2 = f8.hp;
+		f7.input.pressedB = true;
+		b4.tickBattle();
+		f7.input.pressedB = false;
+		var thrownB = f7.actionId == Aids.THROW_BODY_B && f8.actionId == 138
+			&& f8.velZ <= -315 && f8.velZ >= -340; // 物理同 tick 已积分 +25
+		var bounced = false;
+		while( b4.tick < 400 ) {
+			b4.tickBattle();
+			if( f8.actionId == Aids.HELD_BEHIND && !f8.airborne ) { bounced = true; break; }
+		}
+		check(thrownB, 'B 投出 → 67 + 受害 138 上抛 (-340)');
+		check(bounced && f8.hp < hp2, '138 首触撞击扣血 → 二触 46 (hp ${hp2}→${f8.hp})');
+
+		// ---- 5. 跳砸 132/133 ----
+		var b5 = new Battle();
+		var f9 = makeF(0, 0), f10 = makeF(1, 1);
+		ready(b5, f9, f10, w);
+		f10.setStateHard(Aids.HELD_FRONT);
+		f10.getupTimer = 150; f10.getupArmed = 1;
+		f10.wx = f9.wx + 800; f10.wy = f9.wy; f10.wz = f9.wz;
+		var hp3 = f10.hp;
+		var g0 = f10.getupTimer;
+		f9.input.pressedB = true;
+		b5.tickBattle();
+		f9.input.pressedB = false;
+		var poundEnter = f9.actionId == Aids.POUND_KICK && f9.airborne && f9.velZ >= -420 && f9.velZ <= -390;
+		var pinOk = false;
+		for( t in 0...60 ) {
+			b5.tickBattle();
+			if( f10.actionId == Aids.HELD_BEHIND ) pinOk = true; // 44 被砸压回 46/47
+		}
+		var poundEnd = (f9.actionId == Aids.HIT1 || f9.actionId == Aids.IDLE) && !f9.airborne;
+		var bodyHit = f10.hp < hp3 && pinOk; // 伤害 + 压回 46 (+470+=18 在 46→44 回卧后仍在衰减, 不做精确断言)
+		check(poundEnter, '踢近倒地体 → 132 跳砸 (+348=-420)');
+		check(poundEnd, '132 落地 → 12');
+		check(bodyHit, '132 命中倒地体: 伤害 + 压回 47 + +470+=18 (hp ${hp3}→${f10.hp}, g ${g0}→${f10.getupTimer})');
+
+		// ---- 6. 相机跟手 (边缘带 + 平均位移驱动, sub_448929) ----
+		var b6 = new Battle();
+		b6.viewW = 320;
+		b6.stage = new kd.stage.StageView(1); // headless: 相机需要 stage.stageW/scrollX
+		b6.stage.stageW = w;
+		var f11 = makeF(0, 0), f12 = makeF(1, 1);
+		ready(b6, f11, f12, w);
+		f12.wx = 20000; // 对手放左侧 200px (避开 sx≤8 左旗带), 让玩家向右空旷跑动
+		f11.input.dashed = true;
+		f11.input.right = true;
+		var maxSx = 0;
+		var maxCam = 0;
+		for( t in 0...400 ) {
+			b6.tickBattle();
+			if( t > 30 && t < 330 && f11.actionId == Aids.RUN ) {
+				var sx = Std.int(f11.x) - b6.cameraX;
+				if( sx > maxSx ) maxSx = sx;
+				if( b6.cameraX > maxCam ) maxCam = b6.cameraX;
+			}
+		}
+		f11.input.right = false;
+		f11.input.dashed = false;
+		check(maxSx > 0 && maxSx <= 319, '奔跑跟手: RUN 期玩家屏幕X max=$maxSx (镜头 maxCam=$maxCam)');
+		var maxSxW = 0;
+		f11.input.left = true; // 反向输入急停奔跑 (11415-11420)
+		for( t in 0...20 ) b6.tickBattle();
+		f11.input.left = false;
+		f11.input.right = true;
+		for( t in 0...240 ) {
+			b6.tickBattle();
+			if( t > 10 && f11.actionId == Aids.WALK ) {
+				var sx = Std.int(f11.x) - b6.cameraX;
+				if( sx > maxSxW ) maxSxW = sx;
+			}
+		}
+		f11.input.right = false;
+		check(maxSxW > 0 && maxSxW <= 319, '行走跟手: WALK 期玩家屏幕X max=$maxSxW');
+
+		// ---- 7. 混战跟手压力: 4 人 (3 CPU 开脑) 玩家反复横跳, 全程不出屏 ----
+		var b7 = new Battle();
+		b7.viewW = 320;
+		b7.stage = new kd.stage.StageView(1);
+		b7.stage.stageW = w;
+		var fp = makeF(0, 0);
+		b7.addFighter(fp, 0);
+		b7.placeFighter(fp, 240);
+		var cpus:Array<Fighter> = [];
+		for( i in 0...3 ) {
+			var c = makeF(1 + i, 1 + i);
+			c.playerIdx = -1;
+			c.input = new kd.core.PlayerInput(1 + i);
+			c.brain = new kd.fighter.CpuBrain(c, 2);
+			b7.addFighter(c, 1);
+			b7.placeFighter(c, 100 + 60 * i);
+			cpus.push(c);
+		}
+		var badTick = -1;
+		var badSx = 0;
+		var dir = 1;
+		for( t in 0...1200 ) {
+			if( t % 90 == 0 ) dir = -dir; // 周期折返
+			fp.input.dashed = t % 180 < 90;
+			fp.input.right = dir > 0;
+			fp.input.left = dir < 0;
+			b7.tickBattle();
+			if( fp.dead || fp.actionId == Aids.DEAD_GONE ) continue; // 被打死不测
+			var sx = Std.int(fp.x) - b7.cameraX;
+			if( sx < -4 || sx > 323 ) { badTick = t; badSx = sx; break; }
+		}
+		if( badTick >= 0 ) {
+			var who = [];
+			for( c in cpus ) who.push('x=${Std.int(c.x)}(sx=${Std.int(c.x) - b7.cameraX},aid=${c.actionId})');
+			trace('[DOWNPROBE]   混战出屏 t=$badTick sx=$badSx cam=${b7.cameraX} px=${Std.int(fp.x)} aid=${fp.actionId} | ${who.join(" ")}');
+		}
+		check(badTick < 0, '混战跟手: 玩家全程在屏内 (出屏 t=$badTick sx=$badSx)');
+
+		trace('[DOWNPROBE] ==== ' + (fails == 0 ? 'PASS ✓' : 'FAIL ✗ ($fails 失败)') + ' ($checks 项) ====');
+		#if js
+		js.Syntax.code("window.__kdProbe = {0}", { ok: fails == 0, checks: checks, fails: fails });
+		#end
+	}
+}

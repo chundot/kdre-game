@@ -117,10 +117,10 @@ class BattleScene {
 			battle.placeFighter(f1, 120);
 			battle.placeFighter(f2, stage.stageW > 0 ? stage.stageW - 120 : 340);
 
-			// 七面楚歌: 追加 CPU 同队 (team 1)
+			// 七面楚歌: 追加 CPU 同队 (team 1); C mode4 调色板 = 队伍字节+1 (39157-39160 else 支) → 02p
 			for( i in 0...extraCpus ) {
 				var ci = Std.int(Math.random() * Assets.chars.length);
-				var pi = Std.int(Math.random() * 13);
+				var pi = 1;
 				var fc = makeFighter(ci, pi, 10 + i, null);
 				fc.brain = new kd.fighter.CpuBrain(fc, 2);
 				fc.facing = fc.x < f1.x ? 1 : -1;
@@ -230,9 +230,10 @@ class BattleScene {
 				: (mode == 0 && s < rosterPlayers ? s : -1);
 			var isHuman = controller >= 0 && controller < kd.core.Config.keyBindings.length;
 			var input = isHuman ? new kd.core.PlayerInput(controller) : null;
-			var pal = s < rosterPals.length ? rosterPals[s] : s;
-			pal %= Assets.palettes.length;
-			var f = makeFighter(rosterChars[s] % Assets.chars.length, pal, s, input);
+			var charId = rosterChars[s] % Assets.chars.length;
+			// 勝抜き (C mode2) 调色板 = 肤色组 (39155: mode!=0&&!=4 → -1 → skin+1), 非队伍槽
+			var pal = Assets.chars[charId].skinId;
+			var f = makeFighter(charId, pal, s, input);
 			if( isHuman ) f.playerIdx = controller;
 			if( s < rosterTypes.length ) applyFightType(f, rosterTypes[s], pal);
 			if( mode == 3 && s < rosterHps.length ) f.hp = Std.int(Math.min(f.maxHp, Math.max(0, rosterHps[s])));
@@ -262,13 +263,15 @@ class BattleScene {
 	/** サバイバル开局固定 8 槽：玩家槽0，对 CPU 槽1..7。 */
 	function buildSurvivalFighters() {
 		var playerChar = rosterChars.length > 0 ? rosterChars[0] : p1CharId;
-		var f1 = makeFighter(playerChar % Assets.chars.length, p1Pal, 0, input1);
-		if( rosterTypes.length > 0 ) applyFightType(f1, rosterTypes[0], p1Pal);
+		// 生存 (C mode3) 调色板 = 肤色组 (39155), 同故事
+		var p1Skin = Assets.chars[playerChar % Assets.chars.length].skinId;
+		var f1 = makeFighter(playerChar % Assets.chars.length, p1Skin, 0, input1);
+		if( rosterTypes.length > 0 ) applyFightType(f1, rosterTypes[0], p1Skin);
 		battle.addFighter(f1, 0);
 		pendingSpawn.push({ f: f1, slot: 0 });
 		for( s in 1...8 ) {
 			var charId = randomSurvivalChar(null);
-			var pal = s % Assets.palettes.length;
+			var pal = Assets.chars[charId].skinId;
 			var f = makeFighter(charId, pal, s, null);
 			f.playerIdx = -1;
 			f.brain = new kd.fighter.CpuBrain(f, 2);
@@ -327,12 +330,11 @@ class BattleScene {
 
 	function rerollSurvivalCpu(f:Fighter) {
 		var slot = battle.fighters.indexOf(f);
-		var pal = (slot < 0 ? 1 : slot) % Assets.palettes.length;
 		var charId = randomSurvivalChar(f);
 		f.setChar(Assets.chars[charId], charId);
 		f.playerIdx = -1;
 		applySurvivalScale(f, true);
-		spObject(f, f.sprite, pal);
+		spObject(f, f.sprite, Assets.chars[charId].skinId); // 调色板随新角色肤色组 (C 39155)
 	}
 
 	function makeFighter(charId:Int, palIdx:Int, idx:Int, input:Null<kd.core.PlayerInput>):Fighter {
@@ -399,7 +401,9 @@ class BattleScene {
 				f.team = s;
 				var sp = new FighterSprite(root);
 				f.sprite = sp;
-				spObject(f, sp, s); // 调色板按场内队伍槽
+				// 故事模式调色板 = 肤色组 (C 39154 故事/生存传 -1 → +194=+193+1, 20331; 非队伍色。
+				// 旧实现按队伍槽 → 敌方全体 02p, 火焰帧 (33/123) 的固定索引被映射成蓝而非粉)
+				spObject(f, sp, kd.res.Assets.chars[f.charId].skinId);
 				stage.addCharSprite(sp);
 				battle.addFighter(f, s);
 				pendingSpawn.push({ f: f, slot: slot });
@@ -422,7 +426,7 @@ class BattleScene {
 			f.team = 0;
 			var sp = new FighterSprite(root);
 			f.sprite = sp;
-			spObject(f, sp, 0);
+			spObject(f, sp, Assets.chars[cid].skinId); // 最终战同故事: 肤色组 (C 39155)
 			stage.addCharSprite(sp);
 			battle.addFighter(f, 0);
 			pendingSpawn.push({ f: f, slot: m });
@@ -441,7 +445,7 @@ class BattleScene {
 			f.team = 1;
 			var sp = new FighterSprite(root);
 			f.sprite = sp;
-			spObject(f, sp, 1);
+			spObject(f, sp, Assets.chars[cid].skinId); // 最终战敌人: 肤色组 (C 39155)
 			stage.addCharSprite(sp);
 			battle.addFighter(f, 1);
 			pendingSpawn.push({ f: f, slot: 2 + e });
@@ -512,7 +516,8 @@ class BattleScene {
 	 */
 	function spawnHitFx(t:Fighter) {
 		if( t.sprite == null || stage == null ) return;
-		if( !Config.damageDisplay ) return; // ダメージひょうじ OFF
+		// 火花不受 PutDamage 门控 (C 特效池 sub_4561A5 独立于弹字; 门只管数字生成/更新/绘制)
+		var showDigits = Config.damageDisplay;
 		var root = new h2d.Object(stage.charRoot); // 世界容器: 与角色同卷动 (挂屏幕层 = 卷动大偏移)
 		var sparks:Array<h2d.Bitmap> = [];
 		if( Assets.effect01 != null ) {
@@ -523,7 +528,7 @@ class BattleScene {
 			}
 		}
 		var cells = 2; // %2d 最小宽 2
-		if( Assets.damageFont != null ) {
+		if( showDigits && Assets.damageFont != null ) {
 			var n = t.lastDamage;
 			if( n <= 0 ) n = 1;
 			var digits = Std.string(n);
@@ -647,8 +652,6 @@ class BattleScene {
 					sp.y = f0 ? -4 : 0;                // root 已含 −32
 				}
 			}
-			// 角色每帧 addChild 置顶重排 (纵深排序), 弹出物须跟随置顶
-			stage.charRoot.addChild(p.obj);
 			i++;
 		}
 		// 卷动每帧应用 (倒计时期间也生效)
@@ -725,6 +728,10 @@ class BattleScene {
 		if( stage != null && stage.charRoot != null ) {
 			for( f in sorted )
 				if( f.sprite != null && f.sprite.parent == stage.charRoot ) stage.charRoot.addChild(f.sprite);
+			// 伤害数字/火花最后置顶 (C sub_43F1F8 绘制门 L41040-41046 在角色绘制循环之后:
+			// 旧实现重挂在角色置顶重排之前 → 数字被角色遮挡、火花"只在特定情况"可见, 2026-09 勘误)
+			for( p in popups )
+				if( p.obj.parent == stage.charRoot ) stage.charRoot.addChild(p.obj);
 			// 判定框调试覆盖: 攻击框红 / 受击框绿 (脚点原点, y 向下为正 — 与 attackBox/hurtBox 同源)
 			if( debugBox ) {
 				if( debugGfx == null ) debugGfx = new h2d.Graphics(stage.charRoot);

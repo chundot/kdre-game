@@ -33,6 +33,10 @@ class Main extends hxd.App {
 				kd.core.JumpTest.run();
 				return;
 			}
+			if( js.Browser.location.search.indexOf("downprobe=1") >= 0 ) {
+				kd.core.DeathDownProbe.run();
+				return;
+			}
 			#end
 			game = new kd.core.Game(this);
 			#if js

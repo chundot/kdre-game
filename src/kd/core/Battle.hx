@@ -438,6 +438,9 @@ class Battle {
 			case 97, 160, 161, 162, 163, 179, 187, 200: f.punch;
 			case 152, 157, 159, 177, 181: f.kick;
 			case 167: f.thw;
+			// 132/133 跳砸地面殴打 tick1 (27362-27427): stat×1.2 + stat×跳力/200 (133 拳/132 踢)
+			case 132: Std.int(f.kick * 12 / 10) + Std.int(f.kick * f.jmp / 200);
+			case 133: Std.int(f.punch * 12 / 10) + Std.int(f.punch * f.jmp / 200);
 			// 135 痉挛体撞人自带攻击数据 (28011-28016): +240=10, +248=2 (hitType 已映射); 89 无此块 → 4×0/def
 			case 135: 10;
 			case 89: 0;
@@ -687,6 +690,44 @@ class Battle {
 			return t;
 		}
 		return null;
+	}
+
+	/** 举起索敌 (sub_446814 39307-39361): 44/45 且 pending 同值, |dx|≤600 |dy|≤500 wz 相等, 存活非+177 非被举; 无队伍过滤 */
+	public function findLiftTarget(f:Fighter):Fighter {
+		for( t in fighters ) {
+			if( t == f || t.dead || t.carriedBy != null ) continue;
+			if( t.actionId != Aids.HELD_FRONT && t.actionId != Aids.HELD_SIDE ) continue;
+			if( t.subActionId != t.actionId ) continue; // +428==+432 (39317 区)
+			if( t.invuln > 0 ) continue; // +177
+			if( Math.abs(t.wx - f.wx) > 600 || Math.abs(t.wy - f.wy) > 500 || t.wz != f.wz ) continue;
+			return t;
+		}
+		return null;
+	}
+
+	/** 地面殴打索敌 (sub_446A62 39363-39440 a3=0): 44..47, |dx|≤1600 |dy|≤500, wz 相等, 非携带/被携 */
+	public function findPoundTarget(f:Fighter):Fighter {
+		for( t in fighters ) {
+			if( t == f ) continue;
+			if( t.actionId < Aids.HELD_FRONT || t.actionId > Aids.HELD_SIDE2 ) continue;
+			if( Math.abs(t.wx - f.wx) > 1600 || Math.abs(t.wy - f.wy) > 500 || t.wz != f.wz ) continue;
+			return t;
+		}
+		return null;
+	}
+
+	/** 踩体索敌 (sub_444DE2 38635-38703 + sub_41B65C 19872-19885): 44/45, |dz|≤1600 |dx|<600 |dy|≤500, 异队最近, 存活/无人踩/未被举 */
+	public function findClimbTarget(f:Fighter):Fighter {
+		var best:Fighter = null, bd = 0x7fffffff;
+		for( t in fighters ) {
+			if( t == f || t.team == f.team ) continue;
+			if( t.actionId != Aids.HELD_FRONT && t.actionId != Aids.HELD_SIDE ) continue;
+			if( t.dead || t.carriedBy != null || t.steppedBy != null || t.invuln > 0 ) continue;
+			if( Math.abs(t.wz - f.wz) > 1600 || Math.abs(t.wx - f.wx) >= 600 || Math.abs(t.wy - f.wy) > 500 ) continue;
+			var d = t.wx - f.wx; if( d < 0 ) d = -d;
+			if( d < bd ) { bd = d; best = t; } // 取 |dx| 最近
+		}
+		return best;
 	}
 
 	/** 投技/抓持释放全部内置于 Fighter.tickState (57/58 TY 计时, 182 tick21, 59/60 受害者脚本) */

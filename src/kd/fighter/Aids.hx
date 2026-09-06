@@ -112,4 +112,15 @@ class Aids {
 	public static inline var VICTIM_SPIKE = 111;   // 93 受害: 约束吸附攻前上抛, 攻 tick36 释放→169
 	public static inline var VICTIM_TRIPLE = 115;  // 101 受害: 约束吸附吃三拳 (tick9/25/41), 41 自身击飞→29
 	public static inline var BODY_PROJECTILE = 169; // 人体弹 (111 释放落点): 威力=+242 随飞行增长, 撞第三方走命中管线, 落地→13
+
+	// ---- 倒地体交互 (sub_402C05 拳/踢树 + sub_4097FE/426990, 2026-09 逆向) ----
+	public static inline var LIFT_BODY = 64;        // 举起倒地体 (0x40; F6, tick>8 挂接 sub_41714D; 15727-15761)
+	public static inline var THROW_BODY_A = 65;     // A 投出·地面 (F29 恒, tick>20→4; 15776-15790)
+	public static inline var THROW_BODY_AIR = 66;   // A 投出·空中 (F29, 落地 default→13)
+	public static inline var THROW_BODY_B = 67;     // B 投出·地面 (F29, tick>20→4; 15762-15775)
+	public static inline var THROW_BODY_B_AIR = 68; // B 投出·空中
+	public static inline var STOMP_STAND = 69;      // 骑上倒地体 (0x45; F56 吸附站桩, 仅 A 键; 13559-13585)
+	public static inline var STOMP_HIT = 70;        // 骑乘踩踏 (0x46; F57→F58, tick8 直扣 拳/15, ≥20→69; 13586-13630)
+	public static inline var POUND_KICK = 132;      // 地面殴打·踢 (0x84; 跳砸, 踢×1.2+跳加成; 27395-27427)
+	public static inline var POUND_PUNCH = 133;     // 地面殴打·拳 (0x85; 跳砸, 拳×1.2+跳加成; 27362-27394)
 }
