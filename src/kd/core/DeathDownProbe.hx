@@ -483,6 +483,36 @@ class DeathDownProbe {
 		check(riseFrame == 25, '133 上升段帧 25 (got $riseFrame)');
 		check(fallFrame == 54, '133 下落段帧 54 肘击 (got $fallFrame)');
 
+		// ---- 14. KO 掉落 (AID 80 tick==1 → onFighterGone, sub_456A74 45180-45193) ----
+		var b14 = new Battle();
+		var f27 = makeF(0, 0), f28 = makeF(1, 1);
+		ready(b14, f27, f28, w);
+		f28.setStateHard(Aids.HELD_SIDE); // 45 仰卧
+		f28.scriptDamage(9999, f27, null); // 致死 → ko() → 死亡前置 78/79
+		var gone14 = false;
+		for( t in 0...200 ) {
+			b14.tickBattle();
+			if( f28.actionId == Aids.DEAD_GONE ) { gone14 = true; break; }
+		}
+		check(gone14, '死亡链 45→78/79→80 消滅 (tick${f28.animTick})');
+		check(b14.items.length > 0, '80 tick==1 随机掉落 (items=${b14.items.length})');
+		// 拾取: 行走按住 A 经过道具 (sub_456B0D 近距 |dx|≤16)
+		if( b14.items.length > 0 ) {
+			var it14 = b14.items[0];
+			f27.wx = Std.int(it14.x * 100) - 800;
+			f27.wy = Std.int(it14.y * 100);
+			f27.input.right = true;
+			f27.input.aDown = true;
+			var picked14 = false;
+			for( t in 0...60 ) {
+				b14.tickBattle();
+				if( b14.items.length == 0 ) { picked14 = true; break; }
+			}
+			f27.input.right = false;
+			f27.input.aDown = false;
+			check(picked14, '行走按住 A → 拾取道具移除 (SA=27)');
+		}
+
 		trace('[DOWNPROBE] ==== ' + (fails == 0 ? 'PASS ✓' : 'FAIL ✗ ($fails 失败)') + ' ($checks 项) ====');
 		#if js
 		js.Syntax.code("window.__kdProbe = {0}", { ok: fails == 0, checks: checks, fails: fails });

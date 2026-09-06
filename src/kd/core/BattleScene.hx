@@ -676,6 +676,8 @@ class BattleScene {
 			sp.syncHeldWeapon(f);
 			// Pixel Perfect: 锚点取整, 避免 8x8 切片落在半像素上产生细线缝隙
 			sp.x = Math.floor(f.wx / 100);
+			// +475 命中停顿抖动 (sub_40230C 10112-10113/10279-10280): 仅绘制期 x±1px (按朝向), 画后还原不落坐标
+			if( f.hitSlide && f.hitStop > 0 && (f.hitStop & 1) == 0 ) sp.x += f.facing > 0 ? 1 : -1;
 			sp.y = Math.floor(footY(f));
 			// 影子钉在该纵深行的地面高度上 (与身体腾空无关, sub_40230C)。
 			// shadowGfx 是精灵子节点: 世界坐标必须换算成相对精灵的局部坐标,

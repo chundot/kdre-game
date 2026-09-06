@@ -266,8 +266,8 @@ class Fighter {
 		// AI 决策/输入读取/动作分派整段 return — 命中反应 +432 pending 因此不会被下一 tick 的
 		// 走动/攻击指令覆盖 (站立受击偶发显示走动动画的根因); 归 0 清 +475 后放行该 tick 分派
 		if( hitStop > 0 ) {
-			// 冻结滑动 (sub_40230C L10113-10114): +475 且 +474 偶数 (判定先于倒数) → 顺击退方向瞬移 100px
-			if( hitSlide && (hitStop & 1) == 0 ) wx += stateArg0 == 1 ? 100 : -100;
+			// +475 滑动是纯绘制抖动 (sub_40230C 10112-10113 画前 +328±100 按朝向偏移, 10279-10280 画后还原),
+			// 不写模拟坐标 — 直写会绕过 X 阻挡落进高格, 下一 tick 贴地吸附把身体瞬拉上高地 (受击瞬移根因)
 			hitStop--;
 			if( hitStop == 0 ) hitSlide = false; // L10383-10384 归 0 清 +475
 			if( hitStop > 0 ) return;
@@ -486,7 +486,7 @@ class Fighter {
 				if( stateArg0 == 1 && animTick == 2 ) {
 					var src = battle != null && stateArg1 >= 0 && stateArg1 < battle.fighters.length
 						? battle.fighters[stateArg1] : null;
-					if( src != null ) scriptDamage(throwDamage(src.thw, defense), src, "Hit03");
+					if( src != null ) scriptDamage(throwDmg, src, "Hit03"); // 反受伤 = 自身 +242 全额 (14932)
 					else kd.res.SoundBank.playSe("Hit03");
 				}
 				if( animTick >= 10 && !airborne ) setState(Aids.HELD_SIDE);
@@ -757,9 +757,9 @@ class Fighter {
 					setState(Aids.HIT_GUARD);
 				} else if( heldBy != null ) {
 					var h = heldBy;
-					// 摔击 (14745/14887): TY1 tick24 → Hit02, TY0 tick24 → Hit03; TY2 伤害由攻方落地事件结算
+					// 摔击 (14745/14887): TY1 tick24 → Hit02, TY0 tick24 → Hit03; 全额 = tick1 预写 +242; TY2 由攻方落地事件结算
 					if( animTick == 24 && stateArg1 != 2 && stateArg1 != 3 )
-						scriptDamage(throwDamage(h.thw, defense), h, stateArg1 == 1 ? "Hit02" : "Hit03");
+						scriptDamage(throwDmg, h, stateArg1 == 1 ? "Hit02" : "Hit03");
 					// TY2 (功夫): 攻方未落地 (+436==0) 且 ≥20 → 受害转向背对攻方 (14776 区 +223 翻转)
 					if( stateArg1 == 2 && animTick >= 20 && h.airborne ) facing = h.facing > 0 ? -1 : 1;
 					if( true ) { // C 无 dead 门 (14745 区): 死亡后照常释放/落地 → 死亡前置路由 78/79
@@ -806,9 +806,9 @@ class Fighter {
 					wz = h.wz - 1300; // z = 攻 z − 1300 (骑在上方 13px)
 					velX = velY = velZ = 0;
 					bufX = bufY = 0;
-					// 骑乘周期伤害: (tick-1)%15==5 → 3×+242/4 (14205, 不记攻方 credit 由 scriptDamage 近似)
+					// 骑乘周期伤害: (tick-1)%15==5 → 3×(+242)/4 (14205, 不记攻方 credit 由 scriptDamage 近似)
 					if( animTick <= 45 && (animTick - 1) % 15 == 5 )
-						scriptDamage(Std.int(throwDamage(h.thw, defense) * 3 / 4), h);
+						scriptDamage(Std.int(throwDmg * 3 / 4), h);
 					if( animTick == 51 ) {
 						// 释放 → 38 (14215-14227): +372=±350, +348=-500, +360=30 → 落地分派 44/45
 						h.holding = null;
@@ -821,7 +821,7 @@ class Fighter {
 					}
 				} else if( heldBy != null ) {
 					var h = heldBy;
-					var dmg = throwDamage(h.thw, defense);
+					var dmg = throwDmg; // +242 (57 tick1 预写): TY1 tick5/24 分段、TY3/TY0 摔击全额均取此值
 					switch( stateArg1 ) {
 						case 1: // TY1 拳击 (14233-14270): tick5 +242/3, tick24 2×+242/3 (Hit02); tick28 → 44
 							if( animTick == 5 || animTick == 24 )
@@ -855,6 +855,13 @@ class Fighter {
 					}
 				}
 			case Aids.GRAB_MOUNT: // 57 骑乘压制 (13809-14149)
+				if( animTick == 1 && holding != null && holding.heldBy == this ) {
+					// 57 tick1 预写受害 +242 (13810-13842): 投×TY% (28/27/26/30) ×(+258: 1→×12/10, 2→×7/10), 经压缩
+					var pct = switch( type ) { case 1: 27; case 2: 26; case 3: 30; default: 28; };
+					var b = Std.int(thwVal() * pct / 100);
+					if( grab258 == 1 ) b = Std.int(b * 12 / 10) else if( grab258 == 2 ) b = Std.int(b * 7 / 10);
+					holding.throwDmg = compressThrow(b);
+				}
 				if( bossType == 1 ) {
 					// 美铃真骑乘 (13848-13879): tick1 清受害约束 (位置改受害自同步);
 					// 帧 53/54/55 循环 → ≥46:56 → ≥50:57; tick51 释放 (+304=0); tick68 退出翻面向 3
@@ -964,6 +971,13 @@ class Fighter {
 				// TY3 tick16 释放后攻方脚本继续到 ≥44 (C 无 +304 配对破坏退出)
 				if( holding != null && holding.heldBy == this ) {
 					var t = holding;
+					if( animTick == 1 ) {
+						// 58 tick1 预写受害 +242 (14445-14477): 投×TY% (38/35/30/40) ×(+258 修正), 经压缩
+						var pct = switch( type ) { case 1: 35; case 2: 30; case 3: 40; default: 38; };
+						var b = Std.int(thwVal() * pct / 100);
+						if( grab258 == 1 ) b = Std.int(b * 12 / 10) else if( grab258 == 2 ) b = Std.int(b * 7 / 10);
+						t.throwDmg = compressThrow(b);
+					}
 					switch( type ) {
 						case 1: // TY1 拳击 (14489-14530): tick1 举头顶 (dz=-24), tick10 放下
 							if( animTick == 1 ) t.dragTo(7, 0, 0, -24);
@@ -1061,6 +1075,8 @@ class Fighter {
 						setState(SeqTable.transitionNext(actionId, airborne, bossType));
 				}
 			case Aids.RUN_KICK: // 125 奔跑踢: TY3 翻越空翻帧 + TY0/1/2/4 计时退出
+				tryDashJumpCancel();
+				if( actionId != Aids.RUN_KICK ) return; // 被跳打断 (10961-10968) — 余下按新态下 tick 处理
 				if( type == 3 && stateArg0 != 0 )
 					frameOverride = (animTick - stateArg0 >= 8) ? 35 : 34; // +436=+444 命中翻越: F(tick−436≥8)?35:34 (27084-27121)
 				{
@@ -1070,6 +1086,7 @@ class Fighter {
 				}
 			default:
 				if( isStrikeState(actionId) ) {
+					tryDashJumpCancel(); // {125,126,166,97} 冲刺攻击跳打断 (10961-10968)
 					var end = SeqTable.transitionTick(actionId, type, bossType);
 					if( end > 0 && animTick >= end )
 						setState(SeqTable.transitionNext(actionId, airborne, bossType));
@@ -1357,12 +1374,28 @@ class Fighter {
 	}
 
 	/** 起跳 (sub_402C05 10955-11005): P+K 同按; 跑动/空中惯性时用动作 8, 否则动作 7 */
+	/** 冲刺攻击跳打断 (§2.6 10961-10968 跳门): {125,126,166,97} 中 A+B 同按 → SA=8 惯性跳 (跳 > 攻击优先) */
+	function tryDashJumpCancel() {
+		if( input == null ) return;
+		switch( actionId ) {
+			case Aids.RUN_KICK, Aids.RUN_PUNCH, Aids.RUN_SPIN, Aids.BOSS_COMBO:
+			default: return;
+		}
+		if( !((input.pressedA && input.bDown) || (input.pressedB && input.aDown)) ) return;
+		tryJump((input.right ? 1 : 0) - (input.left ? 1 : 0), (input.down ? 1 : 0) - (input.up ? 1 : 0));
+	}
+
+	/** 起跳 (sub_402C05 10955-11005): P+K 同按; 跑动/空中惯性时用动作 8, 否则动作 7 */
 	public function tryJump(dx:Int, dy:Int) {
 		var inp = input;
 		if( inp == null ) return;
 		var both = (inp.pressedA && inp.bDown) || (inp.pressedB && inp.aDown);
 		if( !both ) return;
-		var momentumJump = actionId == Aids.RUN || actionId == Aids.DASH || airborne;
+		// SA=8 惯性跳门列表 {10,8,125,126,131,166,97} (10961-10968): 冲刺攻击中起跳保留 velX (跳打断)
+		var momentumJump = airborne || switch( actionId ) {
+			case Aids.RUN, Aids.DASH, Aids.RUN_KICK, Aids.RUN_PUNCH, Aids.RUN_SPIN, Aids.BOSS_COMBO: true;
+			default: false;
+		};
 		shortHopDone = false;
 		airborne = true;
 		velZ = jumpVz();
@@ -1512,7 +1545,8 @@ class Fighter {
 		if( battle != null && battle.stage != null && battle.stage.stageW > 0 ) {
 			var wxPx = Std.int(wx / 100);
 			var nearWorld = wxPx < 8 || wxPx >= battle.stage.stageW - 8;
-			if( battle.mode != 2 || brain == null || nearWorld ) {
+			// C 门 = 近图缘 ∥ 人类 ∥ mode≠3(生存) — 复刻编号 4=生存 (车轮战 CPU 从屏外入场, 仅图缘钳制)
+			if( battle.mode != 4 || brain == null || nearWorld ) {
 				var sx = wxPx - battle.cameraX;
 				if( sx < 8 ) {
 					mvx = (battle.cameraX + 8) * 100 - Std.int(wx);
@@ -1777,9 +1811,13 @@ class Fighter {
 				startFreeFall();
 			} else if( g != kd.stage.StageMap.WALL ) {
 				// groundRefPx/g 均为 px, DROP_TOL=800 为 1/100 像素: 换算后比较 (C 17850-17852 脚底离地 ≥800=8px 转下落)
-				if( (groundRefPx - g) * 100 >= DROP_TOL ) {
+				var diff = (groundRefPx - g) * 100; // >0 地低于脚(落差) / <0 地高于脚
+				if( diff >= DROP_TOL ) {
 					// 脚底离地 ≥8px: 转下落 (C <800 吸附, 17850-17852)
 					startFreeFall();
+				} else if( diff < -800 ) {
+					// 地比脚高 >8px: C LABEL_565 (17848-17849) 吸附支要求高差 ≤ 步坎容差 v99 —
+					// 正常移动到不了这种格 (X/Y 闸门拦截), 只有直写坐标可达; 不吸附不拉扯, 保留 z 由 X 推进出格
 				} else {
 					wz = -g * 100;
 					groundRefPx = g;
@@ -2169,7 +2207,7 @@ class Fighter {
 		var v = holding;
 		dropHeld();
 		if( v == null ) return;
-		v.scriptDamage(throwDamage(thw, v.defense), this, "Hit03");
+		v.scriptDamage(v.throwDmg, this, "Hit03"); // 全额 = 57/58 tick1 预写 +242 (17839-17845/17719-17731)
 		if( v.dead ) return;
 		v.stateArg2 = 1; // 释放标记: 60 阻止空转 IDLE (落地分派 → 44); 59 TY2 下覆写为 2 走弹起链
 		v.airborne = true;
@@ -2188,9 +2226,23 @@ class Fighter {
 	 * 编排直扣血 (sub_41261C 16536-16554): 投技链/骑乘续伤/摇耍/反弹等脚本伤害。
 	 * 与 hurtFull 的区别: 不走受击反应分派 (受害者保持被持态)、无命中停顿、不动霸体/连击计量。
 	 */
-	/** 摔投/脚本伤害: 4×投掷力/防御 (防御下限 1) — 原版各脚本伤害点内联同一式, 收拢避免多份互拷 */
-	public static function throwDamage(thw:Int, def:Int):Int {
-		return Std.int(4 * thw / Math.max(1, def));
+	/** +242 写端压缩 (sub_41EF8A 21419-21458): ≤32 原值; >32 = (3200 + Σ max(800/(k+2),1) + max(100·r/(n+2),1))/100,
+	 *  n=(基−32)/8 段数、r=余数 — 每满 8 点的第 k 段只收益 8/(k+2) (400/266/160/114… 递减), 等效软上限 ~55 */
+	public static function compressThrow(base:Int):Int {
+		if( base <= 0 ) return 1;
+		if( base <= 32 ) return base;
+		var n = Std.int((base - 32) / 8), r = (base - 32) % 8;
+		var sum = 3200;
+		for( k in 0...n ) {
+			var seg = Std.int(800 / (k + 2));
+			if( seg < 1 ) seg = 1;
+			sum += seg;
+		}
+		var rem = Std.int(100 * r / (n + 2));
+		if( rem < 1 ) rem = 1;
+		sum += rem;
+		var v = Std.int(sum / 100);
+		return v < 1 ? 1 : v;
 	}
 
 	/** 被举同步 (sub_417780 18243-18250): 坐标=搬运者位 (头顶 24px), 速度全清, +388 随搬运者, 跳过地形 */
@@ -2733,10 +2785,10 @@ class Fighter {
 			}
 		}
 
-		// 132/133/139 空中下踢/跳砸/跳踩 (docs §4.1 表): 无 SeqDef, 按垂直速度分帧 —
-		// 上升(+348<0)帧 25 (普通跳跃), 过最高点下落(≥0)才切换 55/54/54 肘击/下踢帧
+		// 132/133/139 空中下踢/跳砸/跳踩 (sub_426990 case 0x84/0x85/0x8B 27362-27435): 无 SeqDef, 按垂直速度分帧 —
+		// 上升(+348<0)帧 25 (普通跳跃), 过最高点下落(≥0): 132/139 (下踢/跳踩) → 55, 133 (跳砸肘) → 54
 		if( aid == Aids.POUND_KICK || aid == Aids.POUND_PUNCH || aid == Aids.MOUNT_JUMP ) {
-			frameId = velZ >= 0 ? (aid == Aids.POUND_KICK ? 55 : 54) : 25;
+			frameId = velZ >= 0 ? ((aid == Aids.POUND_KICK || aid == Aids.MOUNT_JUMP) ? 55 : 54) : 25;
 			return frameId;
 		}
 

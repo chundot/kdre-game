@@ -130,13 +130,15 @@ class Battle {
 	public var items:Array<{ x:Float, y:Float, z:Int, type:Int, age:Int }> = [];
 
 	/**
-	 * 战士消滅 (AID 80 tick==1, sub_4097FE 16257-16298): mode 0/1/4 + UseItem + 非空中 → 22 类均匀随机掉落。
-	 * 排除门 (16266-16296): mode4 半数场次剔 8..14; 未开武器数剔 16/17; 无 ≥2 人队伍剔 21。
+	 * 战士消滅 (AID 80 tick==1, sub_4097FE 16257-16298): UseItem + 非空中 → 22 类均匀随机掉落。
+	 * C 模式门 = {0 故事, 1 対戦, 4 勝抜き} (生存 C3 无掉落) — 复刻编号错位: 3=トーナメント(=C1),
+	 * 4=生存(=C3), 勝抜き未实现 → 门 = {0,1,3}; noHeavy (C mode4 半数剔 8..14) 随勝抜き一并 absent。
+	 * 其余排除门 (16266-16296): 未开武器数剔 16/17; 无 ≥2 人队伍剔 21。
 	 */
 	public function onFighterGone(f:Fighter) {
-		if( mode != 0 && mode != 1 && mode != 4 ) return;
+		if( mode != 0 && mode != 1 && mode != 3 ) return;
 		if( !kd.core.Config.itemSpawn || f.airborne ) return;
-		var noHeavy = mode == 4 && Std.random(2) == 0;
+		var noHeavy = false; // C mode4=勝抜き 半数剔 8..14 — 勝抜き未实现
 		var noWeapon = kd.core.Config.weaponCount <= 0;
 		var hasDuo = false;
 		for( t in fighters ) {

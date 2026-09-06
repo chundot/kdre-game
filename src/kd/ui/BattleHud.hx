@@ -296,7 +296,8 @@ class BattleHud extends h2d.Object {
 			if( showRank ) {
 				if( rankTexts[slotIdx] == null || rankShown[slotIdx] != f.rankMarker ) {
 					if( rankTexts[slotIdx] != null ) rankTexts[slotIdx].remove();
-					rankTexts[slotIdx] = KFont.drawText(hudRoot, 79 * (i % 4) + 30, 28 * Std.int(i / 4) + 12, Std.string(f.rankMarker) + "位");
+					// 名次代替血条画在同一 HUD 行 (L38461-38464): 数字 @ xLeft+30 (xLeft=79*(槽%4)+8)、y = v28+12 (v28=28*(槽/4)+182)
+					rankTexts[slotIdx] = KFont.drawText(hudRoot, 79 * (slotIdx % 4) + 38, 28 * Std.int(slotIdx / 4) + 194, Std.string(f.rankMarker) + "位");
 					rankShown[slotIdx] = f.rankMarker;
 				}
 				rankTexts[slotIdx].visible = true;

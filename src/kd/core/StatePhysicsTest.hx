@@ -20,11 +20,16 @@ class StatePhysicsTest {
 		var crossingOk = testGroundCrossing(map);
 		var wallOk = testWallBounce();
 		var shadowOk = testShadowVisibility();
-		var ok = seqOk && inputOk && damageOk && claimOk && guardOk && knockdownOk && crossingOk && wallOk && shadowOk;
+		var teleportOk = testTeleportGuard(map);
+		var throwOk = testThrowDamage();
+		var dashOk = testDashCancel();
+		var ok = seqOk && inputOk && damageOk && claimOk && guardOk && knockdownOk && crossingOk && wallOk && shadowOk
+			&& teleportOk && throwOk && dashOk;
 
 		trace('[STATEPHYS] ==== ${ok ? "PASS ✓" : "FAIL ✗"} '
 			+ '(seq=$seqOk input=$inputOk dmg=$damageOk claim=$claimOk '
-			+ 'guard=$guardOk knockdown=$knockdownOk crossing=$crossingOk wall=$wallOk shadow=$shadowOk) ====');
+			+ 'guard=$guardOk knockdown=$knockdownOk crossing=$crossingOk wall=$wallOk shadow=$shadowOk '
+			+ 'teleport=$teleportOk throw242=$throwOk dashcancel=$dashOk) ====');
 		return {
 			ok: ok,
 			seq: seqOk,
@@ -35,7 +40,10 @@ class StatePhysicsTest {
 			knockdown: knockdownOk,
 			crossing: crossingOk,
 			wall: wallOk,
-			shadow: shadowOk
+			shadow: shadowOk,
+			teleport: teleportOk,
+			throw242: throwOk,
+			dashcancel: dashOk
 		};
 	}
 
@@ -251,6 +259,101 @@ class StatePhysicsTest {
 		var ok = launched && committed && rolled && sawProne && sawGetup && tgt.actionId == Aids.IDLE
 			&& !tgt.airborne;
 		return report('击飞落地→42 翻滚→44/45 卧倒→48 起身→待机 全链', ok);
+	}
+
+	/** 受击瞬移双防线 (2026-09): ①+475 滑动纯绘制不写 wx (sub_40230C 10112/10279 画后还原);
+	 *  ②贴地吸附对"地比脚高 >8px"不拉扯 (LABEL_565 17848-17849 吸附支要求高差 ≤ 步坎容差) */
+	static function testTeleportGuard(map:kd.stage.StageMap):Bool {
+		var step = findStep(map);
+		if( step == null ) return report('受击瞬移防线 (地图无台阶, 跳过)', true);
+		var f = new Fighter();
+		f.setStateHard(Aids.IDLE);
+		// ② 直写坐标落入高格 (旧滑动 bug 残留态): 吸附不得把身体拉上高地
+		f.wx = step.hx * 100 + 50;
+		f.wy = step.y * 100 + 50;
+		f.wz = -step.gLow * 100;
+		f.groundRefPx = step.gLow;
+		f.airborne = false;
+		f.velX = f.velY = f.velZ = 0;
+		f.gravity = 0;
+		f.physics(map, _ -> {});
+		var noPull = f.wz == -step.gLow * 100 && f.groundRefPx == step.gLow;
+		// ① hitSlide + hitStop: tick 内不再直写 wx (滑动已移绘制期)
+		f.wx = step.lx * 100 + 50;
+		f.wz = -step.gLow * 100;
+		f.groundRefPx = step.gLow;
+		f.hitStop = 6;
+		f.hitSlide = true;
+		f.stateArg0 = 1;
+		var wx0 = f.wx;
+		f.tick();
+		var noSlide = f.wx == wx0 && f.hitStop == 5;
+		return report('受击瞬移防线: 高格不吸附 + hitSlide 不落坐标', noPull && noSlide);
+	}
+
+	/** 找 x 向 >8px 台阶 (低格 lx / 高格 hx 同纵深行), 排除 PIT/WALL */
+	static function findStep(map:kd.stage.StageMap):Null<{ lx:Int, hx:Int, y:Int, gLow:Int, gHigh:Int }> {
+		var y = 8;
+		while( y < map.depthPx() ) {
+			var x = 8;
+			while( x < map.stageW - 8 ) {
+				var g0 = map.groundPx(x, y), g1 = map.groundPx(x + 8, y);
+				if( g0 != kd.stage.StageMap.PIT && g0 != kd.stage.StageMap.WALL
+					&& g1 != kd.stage.StageMap.PIT && g1 != kd.stage.StageMap.WALL && g1 - g0 > 8 )
+					return { lx: x, hx: x + 8, y: y, gLow: g0, gHigh: g1 };
+				x += 8;
+			}
+			y += 8;
+		}
+		return null;
+	}
+
+	/** +242 投伤害链 (sub_41EF8A 21419-21458 压缩式 + 57 tick1 预写 13810-13842) */
+	static function testThrowDamage():Bool {
+		var c = Fighter.compressThrow;
+		var ok = c(0) == 1 && c(20) == 20 && c(32) == 32 && c(40) == 36 && c(48) == 38 && c(100) == 47;
+		var b = new Battle();
+		var atk = new Fighter();
+		var v = new Fighter();
+		b.addFighter(atk, 0);
+		b.addFighter(v, 1);
+		atk.thw = 40;
+		atk.type = 0;
+		atk.grab258 = 0;
+		atk.input = new kd.core.PlayerInput(-1); // tick() 输入门: input==null 时状态机不跑
+		v.setStateHard(Aids.HELD_AIR);
+		v.heldBy = atk;
+		atk.holding = v;
+		atk.setStateHard(Aids.GRAB_MOUNT);
+		b.tickBattle(); // 状态机由 battle 驱动 (tickState), animTick==1 触发 57 tick1 预写
+		ok = ok && v.throwDmg == 11; // 40×28% = 11 (grab258=0 无修正, ≤32 不压缩)
+		atk.grab258 = 1;
+		atk.setStateHard(Aids.GRAB_MOUNT);
+		b.tickBattle();
+		ok = ok && v.throwDmg == 13; // 11×12/10 (13832-13838: 骑乘 +258==1)
+		return report('+242 压缩式与 57 tick1 预写 (投×流派%)', ok);
+	}
+
+	/** 冲刺攻击跳打断 (§2.6 10961-10968 跳门 {125,126,131,166,97}): 125 中 A+B 同按 → SA=8 惯性跳 */
+	static function testDashCancel():Bool {
+		var b = new Battle();
+		var f = new Fighter();
+		b.addFighter(f, 0);
+		f.input = new kd.core.PlayerInput(-1);
+		f.setStateHard(Aids.RUN_KICK);
+		f.input.aDown = true; // 持住拳键 + 新按踢键 → both 判定成立
+		f.input.pressedB = true;
+		b.tickBattle();
+		var ok = f.actionId == Aids.DASH && f.airborne && f.velZ < 0;
+		// 对照: 单键 (无双按) 不触发跳门 — 125 保持原态
+		var f2 = new Fighter();
+		b.addFighter(f2, 0);
+		f2.input = new kd.core.PlayerInput(-1);
+		f2.setStateHard(Aids.RUN_KICK);
+		f2.input.pressedB = true;
+		b.tickBattle();
+		ok = ok && f2.actionId == Aids.RUN_KICK && !f2.airborne;
+		return report('125 跳打断 → SA=8, 单键不触发跳门', ok);
 	}
 
 	static function testShadowVisibility():Bool {
