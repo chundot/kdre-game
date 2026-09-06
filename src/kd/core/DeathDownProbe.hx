@@ -300,6 +300,105 @@ class DeathDownProbe {
 		}
 		check(badTick < 0, '混战跟手: 玩家全程在屏内 (出屏 t=$badTick sx=$badSx)');
 
+		// ---- 8. 国夫投技 169 人体弹落地链 (17377-17433): 首触自伤+反弹, 二触 44/45 ----
+		var b8 = new Battle();
+		var f13 = makeF(0, 0), f14 = makeF(1, 1);
+		ready(b8, f13, f14, w);
+		f14.setStateHard(Aids.BODY_PROJECTILE); // 顶点释放等价态 (93 tick36 → 111 → 169)
+		f14.facing = 1;
+		f14.wx = f13.wx + 3000; f14.wy = f13.wy; f14.wz = -8000; // 离人 30px 空中, 模拟吸附跳顶点
+		f14.airborne = true;
+		f14.velX = 700; f14.velZ = 700; f14.gravity = 0;
+		f14.throwDmg = 20; f14.projAtk = 20;
+		f14.stateArg0 = 0;
+		var hp6 = f14.hp;
+		var bounced169 = false;
+		while( b8.tick < 600 ) {
+			b8.tickBattle();
+			if( f14.actionId == Aids.BODY_PROJECTILE && f14.velZ == -400 ) { bounced169 = true; break; }
+		}
+		check(bounced169 && f14.hp < hp6, '169 首触: Hit03 自伤 ${hp6}→${f14.hp} + 反弹 vz=-400');
+		var layFlat = false;
+		while( b8.tick < 900 ) {
+			b8.tickBattle();
+			if( !f14.airborne && (f14.actionId == Aids.HELD_FRONT || f14.actionId == Aids.HELD_SIDE) ) { layFlat = true; break; }
+		}
+		check(layFlat, '169 二触 → 44/45 平躺 (aid=${f14.actionId}, 原 13 已勘误)');
+
+		// ---- 9. 骑乘按 B → 139 跳踩, 落地体仍倒地 → 回 69 (11632-11637/17537-17563) ----
+		var b9 = new Battle();
+		var f15 = makeF(0, 0), f16 = makeF(1, 1);
+		ready(b9, f15, f16, w);
+		f16.setStateHard(Aids.HELD_FRONT);
+		f16.getupTimer = 150; f16.getupArmed = 1; // setStateHard 不走提交装填, 手动等价
+		f16.wx = f15.wx + 100; f16.wy = f15.wy; f16.wz = f15.wz;
+		f15.mountTarget = f16;
+		f15.setStateHard(Aids.STOMP_STAND);
+		f15.input.pressedB = true;
+		b9.tickBattle();
+		f15.input.pressedB = false;
+		var jumpOk = f15.actionId == Aids.MOUNT_JUMP && f15.airborne && f15.velZ >= -420 && f15.velZ <= -390;
+		var hp7 = f16.hp;
+		var remount = false;
+		for( t in 0...90 ) {
+			b9.tickBattle();
+			if( f15.actionId == Aids.STOMP_STAND && !f15.airborne ) { remount = true; break; }
+		}
+		check(jumpOk, '69+B → 139 跳踩 (+348=-420)');
+		check(f16.hp < hp7 || f16.actionId == Aids.HELD_BEHIND, '139 踩击命中身下体 (hp ${hp7}→${f16.hp}, aid=${f16.actionId})');
+		check(remount && f15.mountTarget == f16, '139 落地体仍倒地 → 回 69 重骑');
+
+		// ---- 10. マッハパンチII 182 (拳树出口 0x2F 无条件升级 11196; 补完镜像 181) ----
+		var machF = -1;
+		for( i in 0...Assets.chars.length )
+			if( Assets.chars[i].specials.indexOf(0x2F) >= 0 ) { machF = i; break; }
+		var b10 = new Battle();
+		var f17 = makeF(machF, 0), f18 = makeF(0, 1);
+		ready(b10, f17, f18, w);
+		f18.wx = f17.wx + 600; f18.wy = f17.wy; f18.wz = f17.wz;
+		f17.input.pressedA = true;
+		b10.tickBattle();
+		f17.input.pressedA = false;
+		var machOk = f17.actionId == Aids.HEAVY_KICK;
+		var hp8 = f18.hp;
+		var hitCnt = 0;
+		var machEnd = false;
+		for( t in 0...60 ) {
+			b10.tickBattle();
+			if( f18.hitThisTick ) hitCnt++;
+			if( t > 12 && (f17.actionId == Aids.IDLE_WINK || f17.actionId == Aids.IDLE) && !f17.airborne ) { machEnd = true; break; }
+		}
+		check(machF >= 0 && machOk, 'りき(charId=$machF) 按 A → 182 マッハパンチII');
+		check(hitCnt > 0 && f18.hp < hp8, '182 段击命中 ${hitCnt} 次 (hp ${hp8}→${f18.hp})');
+		check(machEnd, '182 ≤37 tick 正常退出 (原版此处为软锁, 复刻补完)');
+
+		// ---- 11. 格挡削血不弹字 (12062-12071 直写 +214, 不经 sub_41261C) ----
+		var b11 = new Battle();
+		var f19 = makeF(0, 0), f20 = makeF(1, 1);
+		ready(b11, f19, f20, w);
+		var pops = 0;
+		b11.onHurt = function(_) pops++;
+		f20.setStateHard(Aids.GUARD);
+		f20.input.cDown = true;
+		f20.wx = f19.wx + 300; f20.wy = f19.wy; f20.wz = f19.wz;
+		f20.facing = -1;
+		for( t in 0...5 ) b11.tickBattle();
+		var ghp = f20.hp;
+		f19.input.pressedA = true;
+		b11.tickBattle();
+		f19.input.pressedA = false;
+		for( t in 0...45 ) b11.tickBattle(); // 攻方吃 6 tick 命中停顿, 等拳完整收招
+		check(f20.actionId == Aids.GUARD && f20.hp < ghp && pops == 0, '格挡削血 hp ${ghp}→${f20.hp} 且无弹字 (onHurt=${pops})');
+		f20.setStateHard(Aids.IDLE);
+		f20.input.cDown = false;
+		f20.wx = f19.wx + 300; f20.wy = f19.wy; f20.wz = f19.wz; // 格挡击退已滑出拳程, 重新贴脸
+		var hp9 = f20.hp;
+		f19.input.pressedA = true;
+		b11.tickBattle();
+		f19.input.pressedA = false;
+		for( t in 0...45 ) b11.tickBattle();
+		check(f20.hp < hp9 && pops == 1, '普通命中弹字对照 (hp ${hp9}→${f20.hp}, onHurt=${pops})');
+
 		trace('[DOWNPROBE] ==== ' + (fails == 0 ? 'PASS ✓' : 'FAIL ✗ ($fails 失败)') + ' ($checks 项) ====');
 		#if js
 		js.Syntax.code("window.__kdProbe = {0}", { ok: fails == 0, checks: checks, fails: fails });

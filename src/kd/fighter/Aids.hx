@@ -99,7 +99,9 @@ class Aids {
 	public static inline var UPDOWN_KICK = 177;  // 下上踢 (特技 0x23 / 纵向双击)
 	public static inline var WALL_BOUNCE_AIR = 179; // 空中下踢 (特技 0x25)
 	public static inline var QUAD_COMBO = 181;   // 四段连击 (踢侧特技 0x2E)
-	public static inline var HEAVY_KICK = 182;   // 指令抓投 (拳侧特技 0x2F マッハパンチII; 0xB6 无 case, 哨兵 else 35224)
+	public static inline var HEAVY_KICK = 182;   // マッハパンチII (0x2F りき): 拳树出口无条件升级 (11196)。
+	                                             // C 无 case 0xB6 — 原版提交器清空输入使能且无退出 = 软锁死招;
+	                                             // 复刻补完为拳版四段连击 (镜像 181, 拳基数 75%/85%)
 	public static inline var RUN_ROLL_CRASH = 187; // 冲刺翻滚撞墙 (特技 0x35)
 	public static inline var CONVULSE = 135;    // 痉挛 (被 62 摇耍强制进入; ±180 走动, tick>240→42; 27990-28043)
 	public static inline var CONVULSE2 = 89;    // 痉挛短 (被 63 摇耍强制进入; tick>120→42)
@@ -111,7 +113,7 @@ class Aids {
 	public static inline var VICTIM_SCREW = 110;   // 90 受害: 无约束环绕飞行, 首落扣血弹开, 二落→44
 	public static inline var VICTIM_SPIKE = 111;   // 93 受害: 约束吸附攻前上抛, 攻 tick36 释放→169
 	public static inline var VICTIM_TRIPLE = 115;  // 101 受害: 约束吸附吃三拳 (tick9/25/41), 41 自身击飞→29
-	public static inline var BODY_PROJECTILE = 169; // 人体弹 (111 释放落点): 威力=+242 随飞行增长, 撞第三方走命中管线, 落地→13
+	public static inline var BODY_PROJECTILE = 169; // 人体弹 (111 释放落点): +240 对第三方 每 tick +1; 首触 (未撞人) Hit03+自伤+242 弹 vz=-400, 二触 44/45 (17377-17433)
 
 	// ---- 倒地体交互 (sub_402C05 拳/踢树 + sub_4097FE/426990, 2026-09 逆向) ----
 	public static inline var LIFT_BODY = 64;        // 举起倒地体 (0x40; F6, tick>8 挂接 sub_41714D; 15727-15761)
@@ -123,4 +125,6 @@ class Aids {
 	public static inline var STOMP_HIT = 70;        // 骑乘踩踏 (0x46; F57→F58, tick8 直扣 拳/15, ≥20→69; 13586-13630)
 	public static inline var POUND_KICK = 132;      // 地面殴打·踢 (0x84; 跳砸, 踢×1.2+跳加成; 27395-27427)
 	public static inline var POUND_PUNCH = 133;     // 地面殴打·拳 (0x85; 跳砸, 拳×1.2+跳加成; 27362-27394)
+	public static inline var MOUNT_JUMP = 139;      // 骑乘中按 B 跳踩 (踢树 case 0x45, 11632-11637): 与 132 共 tick1 体;
+	                                                // 落地 +304 目标仍 44..47 → 回 69 重骑 (17537-17563); 特技 0x2A→100 未复刻
 }

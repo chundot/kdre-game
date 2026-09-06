@@ -357,6 +357,11 @@ class Battle {
 			atk.bufX = Std.int(atk.bufX / -2);
 			atk.velZ = -300;
 		}
+		// 169 人体弹命中第三方 (12533/12563): 弹体 +436=1 (触地 ++→2 → 不反弹直接 44/45) + 空中 vx/=2
+		if( atk.actionId == Aids.BODY_PROJECTILE ) {
+			atk.stateArg0 = 1;
+			if( atk.airborne ) atk.velX = Std.int(atk.velX / 2);
+		}
 		// onHurt 由 Fighter 侧各实扣血路径触发 (hurtFull 霸体/普通、防御削血、scriptDamage、
 		// 地形 damageType) — 此处不再代发, 否则普通命中双触发 (2026-09 勘正)
 	}
@@ -436,18 +441,24 @@ class Battle {
 			case 58: Std.int((switch( f.type ) { case 1: 35; case 2: 30; case 3: 40; default: 38; }) * f.thw / 100);
 			// 其余特技招: 无 +240 记录, 拳系按拳/踢系按踢 (近似)
 			case 97, 160, 161, 162, 163, 179, 187, 200: f.punch;
-			case 152, 157, 159, 177, 181: f.kick;
+			case 152, 157, 159, 177: f.kick;
 			case 167: f.thw;
-			// 132/133 跳砸地面殴打 tick1 (27362-27427): stat×1.2 + stat×跳力/200 (133 拳/132 踢)
-			case 132: Std.int(f.kick * 12 / 10) + Std.int(f.kick * f.jmp / 200);
+			// 132/133/139 跳砸 tick1 (case 0x84/0x85/0x8B 共用体 27362-27428): stat×1.2 + stat×跳力/200 (133 拳/132·139 踢)
+			case 132, 139: Std.int(f.kick * 12 / 10) + Std.int(f.kick * f.jmp / 200);
 			case 133: Std.int(f.punch * 12 / 10) + Std.int(f.punch * f.jmp / 200);
+			// 181/182 四段连击 (case 0xB5 32712-33050; 182 补完镜像换拳基数): tick1 拳/腿×75%
+			// (空中 + ×跳力/200), 末段窗 (TY 收尾 tick 22/25/23/25) 起 ×85% 覆写 (L33036-33040 等)
+			case 181: f.animTick >= [22, 25, 23, 25, 22][f.type] && !air ? Std.int(f.kick * 85 / 100)
+				: air ? Std.int(f.kick * f.jmp / 200) + Std.int(f.kick * 3 / 4) : Std.int(f.kick * 3 / 4);
+			case 182: f.animTick >= [22, 25, 23, 25, 22][f.type] && !air ? Std.int(f.punch * 85 / 100)
+				: air ? Std.int(f.punch * f.jmp / 200) + Std.int(f.punch * 3 / 4) : Std.int(f.punch * 3 / 4);
 			// 135 痉挛体撞人自带攻击数据 (28011-28016): +240=10, +248=2 (hitType 已映射); 89 无此块 → 4×0/def
 			case 135: 10;
 			case 89: 0;
 			// 专用投本体 90/93/101 无 +240 (伤害走 sub_41261C 直扣/受害侧), 不经命中管线
 			case 90, 93, 101, 110, 111, 115: 0;
-			// 169 人体弹: 攻击力 = +242 (tick1 写入, 每 3 tick 增长, 31303-31305)
-			case 169: f.throwDmg > 0 ? f.throwDmg : f.punch;
+			// 169 人体弹: 对第三方威力 = +240 (tick1=+242, 每 tick +1, 31263/31305; 落地自伤另用 +242)
+			case 169: f.projAtk > 0 ? f.projAtk : f.punch;
 			case 170, 174, 175, 176: f.weapon > 0 ? f.weapon : f.punch;
 			default: f.punch;
 		};
@@ -540,8 +551,7 @@ class Battle {
 		return switch( atk.actionId ) {
 			case 144, 145: t % 4 == 0;
 			case 166: t == 2 || t == 8 || t == 16 || t == 22;
-			// 181 四段连击: tick%4 (L32976; TY2 三段各 7 tick → 仅 4/11/18, L32816)
-			case 181: atk.type == 2 ? (t == 4 || t == 11 || t == 18) : t % 4 == 0;
+			case 181, 182: atk.type == 2 ? (t == 4 || t == 11 || t == 18) : t % 4 == 0;
 			default: false;
 		};
 	}
@@ -596,7 +606,7 @@ class Battle {
 			case 166: atk.animTick >= 22 ? 2 : -1;
 			// 四段连击: tick1 写 +248=255(连打) → 前段无停顿/轻击分级; 末段窗起写 0 (L32728/L33005,
 			// TY1 L32764=25, TY2 L32840=23, TY3 L32922=25) → 只有收尾重踢有停顿与击飞
-			case 181: atk.animTick >= [22, 25, 23, 25, 22][atk.type] ? 0 : -1;
+			case 181, 182: atk.animTick >= [22, 25, 23, 25, 22][atk.type] ? 0 : -1;
 			case 91: atk.animTick >= 113 ? 1 : atk.animTick >= 75 ? 3 : 2;
 			default: 0;
 		}

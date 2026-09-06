@@ -231,8 +231,11 @@ class BattleScene {
 			var isHuman = controller >= 0 && controller < kd.core.Config.keyBindings.length;
 			var input = isHuman ? new kd.core.PlayerInput(controller) : null;
 			var charId = rosterChars[s] % Assets.chars.length;
-			// 勝抜き (C mode2) 调色板 = 肤色组 (39155: mode!=0&&!=4 → -1 → skin+1), 非队伍槽
-			var pal = Assets.chars[charId].skinId;
+			// 调色板文件号 = +194 (20337 直接拼 NNpPalette.bin): 対戦 (C mode0) = 队伍字节+1 (39156);
+			// 勝抜き (C mode2) = nn>=人类数 ? 人类数 : 0 (38959-38962) → 人类 01p / CPU 全 02p。
+			// 2026-09 勘误: +193 是队伍桶序号 (sub_4575B4), 非 Skin 列 — Skin 列只作 +498 SkinColor 覆盖键
+			var pal = mode == 3 ? (isHuman ? 0 : rosterPlayers)
+				: (s < rosterTeams.length ? rosterTeams[s] : s) + 1;
 			var f = makeFighter(charId, pal, s, input);
 			if( isHuman ) f.playerIdx = controller;
 			if( s < rosterTypes.length ) applyFightType(f, rosterTypes[s], pal);
@@ -263,15 +266,15 @@ class BattleScene {
 	/** サバイバル开局固定 8 槽：玩家槽0，对 CPU 槽1..7。 */
 	function buildSurvivalFighters() {
 		var playerChar = rosterChars.length > 0 ? rosterChars[0] : p1CharId;
-		// 生存 (C mode3) 调色板 = 肤色组 (39155), 同故事
-		var p1Skin = Assets.chars[playerChar % Assets.chars.length].skinId;
-		var f1 = makeFighter(playerChar % Assets.chars.length, p1Skin, 0, input1);
-		if( rosterTypes.length > 0 ) applyFightType(f1, rosterTypes[0], p1Skin);
+		// 生存 (C mode3) 调色板: 玩家 01p (nn=0<人类数), CPU 02p (nn>=1 → +193=人类数, 38959-38962)
+		var p1Pal = 0;
+		var f1 = makeFighter(playerChar % Assets.chars.length, p1Pal, 0, input1);
+		if( rosterTypes.length > 0 ) applyFightType(f1, rosterTypes[0], p1Pal);
 		battle.addFighter(f1, 0);
 		pendingSpawn.push({ f: f1, slot: 0 });
 		for( s in 1...8 ) {
 			var charId = randomSurvivalChar(null);
-			var pal = Assets.chars[charId].skinId;
+			var pal = 1; // 生存 CPU = 02p (C 38959-38962: +193=人类数)
 			var f = makeFighter(charId, pal, s, null);
 			f.playerIdx = -1;
 			f.brain = new kd.fighter.CpuBrain(f, 2);
@@ -334,7 +337,7 @@ class BattleScene {
 		f.setChar(Assets.chars[charId], charId);
 		f.playerIdx = -1;
 		applySurvivalScale(f, true);
-		spObject(f, f.sprite, Assets.chars[charId].skinId); // 调色板随新角色肤色组 (C 39155)
+		spObject(f, f.sprite, 1); // 生存 CPU = 02p (C 38959-38962: +193=人类数); SkinColor 覆盖键仍随 Skin 列
 	}
 
 	function makeFighter(charId:Int, palIdx:Int, idx:Int, input:Null<kd.core.PlayerInput>):Fighter {
@@ -401,9 +404,10 @@ class BattleScene {
 				f.team = s;
 				var sp = new FighterSprite(root);
 				f.sprite = sp;
-				// 故事模式调色板 = 肤色组 (C 39154 故事/生存传 -1 → +194=+193+1, 20331; 非队伍色。
-				// 旧实现按队伍槽 → 敌方全体 02p, 火焰帧 (33/123) 的固定索引被映射成蓝而非粉)
-				spObject(f, sp, kd.res.Assets.chars[f.charId].skinId);
+				// 故事模式调色板 = 队伍桶+1 (2026-09 勘误: +193 = sub_4575B4 队伍桶序号, 38919 写入;
+				// 故事传 -1 → 20331 +194=+193+1): 玩家队 01p, 三支敌队 02p/03p/04p。
+				// Skin 列只决定 +498 SkinColor 覆盖键 (spObject 内 applySkin), 与底色调色板文件无关
+				spObject(f, sp, s + 1);
 				stage.addCharSprite(sp);
 				battle.addFighter(f, s);
 				pendingSpawn.push({ f: f, slot: slot });
@@ -426,7 +430,7 @@ class BattleScene {
 			f.team = 0;
 			var sp = new FighterSprite(root);
 			f.sprite = sp;
-			spObject(f, sp, Assets.chars[cid].skinId); // 最终战同故事: 肤色组 (C 39155)
+			spObject(f, sp, 0); // 最终战玩家队 = 队伍桶 0 → 01p (C 38919/20331)
 			stage.addCharSprite(sp);
 			battle.addFighter(f, 0);
 			pendingSpawn.push({ f: f, slot: m });
@@ -445,7 +449,7 @@ class BattleScene {
 			f.team = 1;
 			var sp = new FighterSprite(root);
 			f.sprite = sp;
-			spObject(f, sp, Assets.chars[cid].skinId); // 最终战敌人: 肤色组 (C 39155)
+			spObject(f, sp, 1); // 最终战敌人统一队伍 1 → 02p (C 38919/20331)
 			stage.addCharSprite(sp);
 			battle.addFighter(f, 1);
 			pendingSpawn.push({ f: f, slot: 2 + e });
@@ -496,7 +500,7 @@ class BattleScene {
 
 	// ---- 打击表现: 伤害数字 (DamageFont) + 火花 (Effect01) ----
 	// 弹出物每帧锚定被击者 (C 结构 +12=角色指针, sub_43F1F8 绘制时取当前投影坐标)
-	var popups:Array<{ obj:h2d.Object, t:Int, f:Fighter, cells:Int, sparks:Array<h2d.Bitmap> }> = [];
+	var popups:Array<{ obj:h2d.Object, t:Int, f:Fighter, cells:Int }> = [];
 
 	// ---- 手动快进 (sub_448929 L41063-41116): 全人类角色 AID==80 时解锁 (回放门 dword_4B9974 复刻无);
 	// 步长 +2488 init=100 钳 [10,900], <100 ±10 / ≥100 ±100; 每帧 +2492+=步长, 每 ≥100 跑 1 逻辑 tick (L40294-40303)
@@ -511,22 +515,15 @@ class BattleScene {
 	 * 命中反馈 (sub_446744 生成门 = 实扣血>0, L39281-39305; ini 门 [Config] PutDamage
 	 * dword_4B99F0 L43016 → Config.damageDisplay):
 	 *   伤害数字 sub_43F1F8 (L35997-36046): 每位 8x8 = DamageFont 值*8 格, x=屏幕x−12 起 8px 进位,
-	 *   "%2d" 右对齐 (前导空格只进位不画); 火花 = 类型1: Effect01 格 0/1/2 (8x8) 各 2 帧 (L30450 区,
-	 *   偏移随朝向翻转, 帧0 再 −4,−4) — 旧实现切 (16,0,16,16) 把 4 个 8x8 火花格拼成一帧。
+	 *   "%2d" 右对齐 (前导空格只进位不画)。
+	 * 2026-09 勘误: 普通命中**无火花** — Effect01 类型 1 (命中闪光) 只由招式 91 升龙连打
+	 * (case 0x5B, L30417-30456) 与 92 地面连砸 (case 0x5C, L30575-30648) 的脚本点生成,
+	 * 受击反应/命中管线内没有任何火花写点 (sub_4561A5 全部 12 调用点核查)。
 	 */
 	function spawnHitFx(t:Fighter) {
 		if( t.sprite == null || stage == null ) return;
-		// 火花不受 PutDamage 门控 (C 特效池 sub_4561A5 独立于弹字; 门只管数字生成/更新/绘制)
 		var showDigits = Config.damageDisplay;
 		var root = new h2d.Object(stage.charRoot); // 世界容器: 与角色同卷动 (挂屏幕层 = 卷动大偏移)
-		var sparks:Array<h2d.Bitmap> = [];
-		if( Assets.effect01 != null ) {
-			for( k in 0...3 ) {
-				var sp = new h2d.Bitmap(Assets.effect01.sub(k * 8, 0, 8, 8), root);
-				sp.visible = false;
-				sparks.push(sp);
-			}
-		}
 		var cells = 2; // %2d 最小宽 2
 		if( showDigits && Assets.damageFont != null ) {
 			var n = t.lastDamage;
@@ -543,7 +540,7 @@ class BattleScene {
 		}
 		root.x = Math.floor(t.wx / 100) - 12;
 		root.y = footY(t) - 32;
-		popups.push({ obj: root, t: 0, f: t, cells: cells, sparks: sparks });
+		popups.push({ obj: root, t: 0, f: t, cells: cells });
 	}
 
 	/** FRAME:/SPEED:% 叠加层 (L41106-41116): ASCII @ (0, yTop)/(0, yTop+8), 0x20 黑底;
@@ -641,17 +638,6 @@ class BattleScene {
 			var py = footY(p.f) - 32 - Std.int(p.t / 2);
 			if( py < 0 ) py = 0;
 			p.obj.y = py;
-			var dir = p.f.facing > 0 ? 1 : -1;
-			for( k in 0...p.sparks.length ) {
-				var on = p.t < 6 && Std.int(p.t / 2) == k;
-				var sp = p.sparks[k];
-				sp.visible = on;
-				if( on ) {
-					var f0 = p.t < 2;
-					sp.x = (f0 ? -10 : -6) * dir + 12; // root 已含 −12: 相对偏移 = 受害者相对 +12 (C 只减一次)
-					sp.y = f0 ? -4 : 0;                // root 已含 −32
-				}
-			}
 			i++;
 		}
 		// 卷动每帧应用 (倒计时期间也生效)
