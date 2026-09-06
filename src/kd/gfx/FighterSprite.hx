@@ -46,6 +46,8 @@ class FighterSprite extends h2d.Object {
 	// 池
 	var partPool:Array<h2d.Bitmap> = [];
 	var headPool:Array<h2d.Bitmap> = [];
+	/** 被持武器 (子节点, 在当前帧 weaponLayer 处插层合成 — C sub_40230C 10186-10197) */
+	var weaponSpr:kd.gfx.WeaponSprite = null;
 
 	public var frameId:Int = -1;
 	public var flipped:Bool = false; // 面朝右(false 朝右) — 语义: flipHorizontal 镜像
@@ -104,9 +106,34 @@ class FighterSprite extends h2d.Object {
 		if( hide ) {
 			for( b in partPool ) b.visible = false;
 			for( b in headPool ) b.visible = false;
+			if( weaponSpr != null ) weaponSpr.visible = false;
 		} else if( curFrame != null ) {
 			setFrame(curFrame, flipped); // setFrame 全量重建切片可见性
 		}
+	}
+
+	/**
+	 * 被持武器每帧同步 (C 绘制侧 sub_498F3D 每次 draw 重算 +20):
+	 * 帧号 = 持械姿势表 dword_4B7180[11×存储类型 + 姿势类(当前帧记录 +10)];
+	 * 锚点 = 帧记录 +11/+13 (dat 为左向基准, 朝右取负 — 加载器镜像对 L60238-60241);
+	 * 相对角色原点 (x=手部横偏, y=手部纵偏), 无旋转 — WeaponCG 只有 flipX/flipY。
+	 */
+	public function syncHeldWeapon(f:kd.fighter.Fighter) {
+		if( weaponSpr == null ) weaponSpr = new kd.gfx.WeaponSprite(this);
+		var w = f.heldWeapon;
+		if( blinkHide || w == null || !f.holdWeapon || curFrame == null ) {
+			if( weaponSpr.visible ) weaponSpr.visible = false;
+			return;
+		}
+		if( curFrame.poseClass == 0 ) { // 姿势类 0 该帧不画武器 (sub_40230C 10188 门)
+			if( weaponSpr.visible ) weaponSpr.visible = false;
+			return;
+		}
+		var right = f.facing > 0; // +424: 0=左 1=右 (docs L152)
+		weaponSpr.visible = true;
+		weaponSpr.x = right ? -curFrame.handX : curFrame.handX;
+		weaponSpr.y = right ? -curFrame.handY : curFrame.handY;
+		weaponSpr.setFrameById(kd.core.WeaponEnt.heldFrame(w.wtype, curFrame.poseClass), right);
 	}
 
 	public function setFrame(f:CharGraphicFrame, flipH:Bool = false) {
@@ -188,17 +215,22 @@ class FighterSprite extends h2d.Object {
 			}
 		}
 
-		// Layer 驱动的分层合成 (sub_4788FA / characterRenderer.ts)
-		var targetHeadLayer = f.layer;
-		var totalLayers = Std.int(Math.max(f.parts.length, targetHeadLayer + 1));
-		for( i in 0...totalLayers ) {
-			if( i == targetHeadLayer ) {
-				emitHead();
-			}
-			if( i < f.parts.length ) {
-				emitPart(f.parts[i]);
-			}
+	// Layer 驱动的分层合成 (sub_4788FA / characterRenderer.ts)
+	var targetHeadLayer = f.layer;
+	var totalLayers = Std.int(Math.max(f.parts.length, targetHeadLayer + 1));
+	// 被持武器插入层 (帧记录 +15, sub_475EB0==i; ≥部件数 → 最前)
+	var wl = (weaponSpr != null && weaponSpr.visible && f.weaponLayer >= 0) ? f.weaponLayer : -1;
+	if( wl > f.parts.length ) wl = f.parts.length;
+	for( i in 0...totalLayers ) {
+		if( i == targetHeadLayer ) {
+			emitHead();
 		}
+		if( i < f.parts.length ) {
+			emitPart(f.parts[i]);
+		}
+		if( i == wl ) addChild(weaponSpr); // 重挂 = 插到已画内容之上、未画部件之下
+	}
+	if( wl >= totalLayers && weaponSpr != null && weaponSpr.visible ) addChild(weaponSpr);
 
 		if( boxGfx != null ) boxGfx.remove();
 		if( showBoxes ) {

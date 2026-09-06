@@ -211,10 +211,12 @@ class StatePhysicsTest {
 		f.setStateHard(Aids.RUN);
 		f.wx = 700; // null-map 平面边界 minX=800
 		f.physics(null, _ -> {});
-		f.commitState(); // 撞墙分派写 pending → 提交
-		var ok = f.actionId == Aids.LAUNCH_L && f.actionId != Aids.AIR_DASH_KICK
-			&& f.airborne && f.stateArg0 == 1;
-		return report('RUN 撞墙进入 AID34，绝不复用 AID131', ok);
+		f.commitState();
+		// C 图缘分派 (17004-17076) 仅 178/179/120 反弹 — 奔跑撞图缘 = 位置钳制不换态;
+		// 34 分派在格阻挡路径 tileBlockHit (17257-17264: 地面 {10,135,89,120} + {178,179})
+		var ok = f.actionId == Aids.RUN && f.wx == 800 && f.airborne == false
+			&& f.actionId != Aids.AIR_DASH_KICK && f.actionId != Aids.LAUNCH_L;
+		return report('RUN 撞图缘仅钳制不停表 (34 分派在格阻挡路径, 178/179/120 才反弹)', ok);
 	}
 
 	/** 击飞 → 落地分派 → 42 倒地翻滚 → 44/45(+470) → 48 起身 → 待机 的完整链 */

@@ -118,6 +118,36 @@ class WeaponEnt {
 	}
 
 	/**
+	 * 持械姿势表 dword_4B7180 (KD.exe .data VA 0x4B7180, 2026-09 提取; sub_498F3D L74512-74537 /
+	 * sub_4967E4 case1 L73436-73457 消费): 扁平 14 类型 × 11 姿势类, WORD 下标 = 11×存储类型 + 姿势类。
+	 * 姿势类 = 角色当前 CG 帧记录 +10 (sub_425B70); 值 = WeaponCG 帧号 (无基址加算, 被持 +22 恒 0)。
+	 * 姿势类 0 该帧不画武器 (sub_40230C 10188 门); 类型 0 类 0 的 43905 为表前杂散数据 (永不消费)。
+	 */
+	public static var HELD_POSES:Array<Int> = [
+		43905, 0, 2, 2, 2, 2, 2, 8, 9, 9, 10,
+		13, 3, 6, 3, 4, 5, 3, 21, 3, 3, 11,
+		3, 7, 7, 7, 7, 7, 7, 22, 7, 7, 12,
+		7, 24, 25, 26, 25, 24, 24, 23, 24, 24, 24,
+		24, 34, 35, 35, 35, 35, 35, 36, 37, 37, 38,
+		39, 48, 48, 48, 48, 48, 48, 53, 49, 50, 51,
+		52, 57, 58, 58, 58, 58, 58, 59, 60, 60, 61,
+		62, 65, 65, 65, 65, 65, 65, 67, 65, 65, 66,
+		65, 69, 70, 71, 70, 69, 69, 72, 0, 0, 0,
+		0, 80, 81, 82, 83, 80, 80, 84, 0, 0, 0,
+		0, 96, 97, 98, 97, 96, 96, 99, 0, 0, 0,
+		0, 111, 111, 111, 111, 111, 111, 123, 111, 111, 117,
+		111, 173, 157, 157, 157, 157, 157, 157, 157, 157, 157,
+		157, 180, 181, 182, 181, 181, 181, 183, 0, 0, 0,
+	];
+
+	/** 被持武器帧 (poseClass 已由调用方保证 ≠0); 越界/表值 0 → 0 (C 越界读到表后零填充) */
+	public static function heldFrame(wtype:Int, poseClass:Int):Int {
+		var idx = 11 * wtype + poseClass;
+		if( wtype < 0 || wtype > 13 || poseClass < 0 || idx >= HELD_POSES.length ) return 0;
+		return HELD_POSES[idx];
+	}
+
+	/**
 	 * 投出 (sub_4917E7 71392; 调用方 = 持械投掷 AID 143/171..198 的释放 tick):
 	 * 伤害 = (基数(+510) + 冲刺?敏×基数/250 + 空中?跳×基数/250) × (威力 + [0x85&&type12 ? 50:0]) / 100 + 50,
 	 * 再按变体 AID 修正 {184:+25% 186:+15% 191:+10% 192:+20% 194:+10% 195/171:÷2 172:×3/4 198:×0.5..2}。
@@ -150,6 +180,7 @@ class WeaponEnt {
 		blink = false;
 		if( isBomb(wtype) ) fuse = 300 + Std.random(300); // 引信 300..599 tick (L71579-71581)
 		dir = f.facing > 0 ? 1 : 0;
+		var dirS = dir == 0 ? -1 : 1; // +164 是 0/1 朝向码, 速度须用带符号朝向
 		snapAid = f.actionId;
 		thrower = f;
 		holder = null;
@@ -164,11 +195,11 @@ class WeaponEnt {
 			vx = Std.int(dx / d * 160);
 			vy = Std.int(dy / d * 160);
 		} else switch( wtype ) {
-			case 2: vx = 150 * dir; vz = -860; az = 30;
-			case 3: vx = 250 * dir; vz = -300; az = 30;
-			case 8, 9, 10, 13: vx = 300 * dir; vz = -180; az = 30;
+			case 2: vx = 150 * dirS; vz = -860; az = 30;
+			case 3: vx = 250 * dirS; vz = -300; az = 30;
+			case 8, 9, 10, 13: vx = 300 * dirS; vz = -180; az = 30;
 			default:
-				var spd = 2 * base + 320 + Std.int(f.velX / 100 * dir);
+				var spd = 2 * base + 320 + Std.int(f.velX / 100 * dirS);
 				if( spd < 440 ) spd = 440;
 				if( spd > 1000 ) spd = 1000;
 				if( variantAid == 185 ) spd = Std.int(spd / 4);
@@ -179,8 +210,8 @@ class WeaponEnt {
 					if( spd > 800 ) spd = 800;
 				}
 				if( variantAid == 198 ) spd = Std.random(2) == 0 ? 10 : -10;
-				vx = spd * dir;
-				if( variantAid == 189 ) { vx = 0; ax = 10000 * dir; }
+				vx = spd * dirS;
+				if( variantAid == 189 ) { vx = 0; ax = 10000 * dirS; }
 				if( variantAid == 180 ) vz = -Std.int(vx * 3 / 4);
 				if( f.airborne ) vz = -Std.int(vx / 2);
 		}

@@ -48,7 +48,15 @@ typedef CharGraphicFrame = {
 	layer:Int,
 	parts:Array<FramePart>,
 	damageBox:HitboxRect,
-	hitBox:HitboxRect
+	hitBox:HitboxRect,
+	/** v2 扩展: 记录 +10 持械姿势类 (0=该帧不画武器, sub_425B70 L24781) */
+	poseClass:Int,
+	/** v2 扩展: 记录 +11 手部 x 偏移 (左向基准像素, 右向取负, sub_4758D0 L57813) */
+	handX:Int,
+	/** v2 扩展: 记录 +13 手部 y 偏移 (z 向, 负=上, sub_4758F0 L57819) */
+	handY:Int,
+	/** v2 扩展: 记录 +15 武器插入图层号 (sub_475EB0 L58057) */
+	weaponLayer:Int
 }
 
 typedef CharacterDef = {

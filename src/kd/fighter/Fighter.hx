@@ -924,6 +924,7 @@ class Fighter {
 				if( animTick == 1 ) {
 					comboMeter = 0;
 					comboTimer = 1; // 下一 tick 归零 → 装填霸体 (C +220=1)
+					getupArmed = 1; // tick1 重挂 +471 装填武装 (L16394) — 立即再倒地时能重新装填, 否则秒起
 					// 0x8B ねたふり反杀 (L16395-16401): 起身 tick1 被骑 (+296) → 体 71, 骑者弹飞 72
 					if( hasSkill(0x8B) && steppedBy != null ) {
 						var rider = steppedBy;
@@ -1505,6 +1506,26 @@ class Fighter {
 		bufY = 0;
 		var wxInt = Std.int(wx / 100); // +388 位移基线 (L17313-17316)
 
+		// --- 屏幕缘推回 (17003-17020): 门 = 近图缘 ∥ 人类(+164==0) ∥ 非生存模式; 本 tick X 位移
+		// 改写为落到屏幕 [8,311] 的修正量 — 手控角色跑不出屏幕; 被钳 tick +388 加回 velX (v93) 保持镜头驱动
+		var screenClamp = false;
+		if( battle != null && battle.stage != null && battle.stage.stageW > 0 ) {
+			var wxPx = Std.int(wx / 100);
+			var nearWorld = wxPx < 8 || wxPx >= battle.stage.stageW - 8;
+			if( battle.mode != 2 || brain == null || nearWorld ) {
+				var sx = wxPx - battle.cameraX;
+				if( sx < 8 ) {
+					mvx = (battle.cameraX + 8) * 100 - Std.int(wx);
+					if( velX < 0 && decX > 0 ) velX = 0;
+					screenClamp = true;
+				} else if( sx >= 312 ) {
+					mvx = (battle.cameraX + 311) * 100 - Std.int(wx);
+					if( velX > 0 && decX < 0 ) velX = 0;
+					screenClamp = true;
+				}
+			}
+		}
+
 		// --- X 方向逐像素推进 (17079-17227) ---
 		if( mvx != 0 ) moveAxisX(st, mvx);
 
@@ -1515,11 +1536,11 @@ class Fighter {
 		var minX = 800, maxX = (st != null ? st.stageW - 8 : 496) * 100;
 		if( wx < minX ) {
 			wx = minX;
-			if( !airborne ) wallHit(-1);
+			edgeDispatch(-1);
 		}
 		if( wx > maxX ) {
 			wx = maxX;
-			if( !airborne ) wallHit(1);
+			edgeDispatch(1);
 		}
 		if( st != null ) {
 			var maxWy = st.depthPx() * 100 - 1;
@@ -1527,27 +1548,89 @@ class Fighter {
 			if( wy > maxWy ) wy = maxWy;
 		}
 		dispX = Std.int(wx / 100) - wxInt; // 实际整数位移 = 相机驱动量 (ΣΔfloor ≡ 位置总位移, 钉住带内角色)
+		if( screenClamp ) dispX += Std.int(velX / 100); // v93: 被钳 tick 驱动量加回意图速度 (L17313-17316)
 
 		// --- Z: 高度积分 / 落地 / 吸附 ---
 		integrateZ(st, fell);
 	}
 
-	/** 撞墙分派 (sub_4126CE 17257-17264 表 = {178,179,10,135,89,120}): 125/126 不在内 — 撞墙仅阻挡
-	 *  (擂台垫转身 L17240-17252 未复刻); 147/155/158/187/104 → 速度反转; 其余仅阻挡 */
-	function wallHit(sign:Int) {
+	/** 格阻挡分派 (sub_4126CE 17228-17311, 优先序): ①撞入伤害格 ②弹性垫 terrain==1 反向继续冲刺
+	 *  (17240-152: 翻 +424/+372/+352, 保持奔跑, AID∈{10,125,126,135,89}) ③34 表 = {178,179} ∪
+	 *  地面{10,135,89,120} — 34 把人抛回 (撞飞倒地); 音效+自伤仅 178/120 子支 (17266-17270, 10/135/89 无声)。 */
+	function tileBlockHit(st:kd.stage.StageMap, cx:Int, cy:Int, sign:Int) {
+		bumpFloor(st, cx, cy);
+		var cell = st.cellOf(cx, cy);
+		var ter = cell != null ? cell.terrainType : -1;
+		if( ter == 1 && !airborne ) {
+			switch( actionId ) {
+				case Aids.RUN, 125, 126, 135, 89:
+					facing = -facing;
+					velX = -velX;
+					decX = -decX;
+					return;
+				default:
+			}
+		}
+		var hit34 = switch( actionId ) {
+			case 178, 179: true;
+			case Aids.RUN, 135, 89, 120: !airborne;
+			default: false;
+		}
+		if( hit34 ) {
+			enterWallBounce(sign);
+			switch( actionId ) {
+				case 178, 179, 120: kd.res.SoundBank.playSe("Down02");
+				default:
+			}
+			return;
+		}
 		switch( actionId ) {
-			case Aids.RUN, 135, 89, 178, 179:
-				enterWallBounce(sign);
-				kd.res.SoundBank.playSe("Down02"); // 吹飞撞墙音 (sub_4126CE 17039/17268, 20632 同)
-			case 147, 155, 158, 187, 104:
+			case 147, 155, 158, 187, 104: // 冲刺系撞墙反转 (docs §3.4 保留)
 				velX = -velX;
 				decX = -decX;
-			default:
-				// 其余状态仅阻挡 (61 反弹小跳待抓投链细化)
+			default: // 其余状态纯位置阻挡 (不改态不清速, 每 tick 顶墙重判)
 		}
 	}
 
-	/** X 推进: 步行台阶容差 400, 坡邻接 1200 直接吸 Z, 更高阻挡 */
+	/** 图缘分派 (17004-17076 v52 支): 147/187/104 速度反转; 178/179/120 → 34 (音仅 178/120);
+	 *  61 反弹小跳 (+436=1, vx=/2, vz=-300, g30)。 */
+	function edgeDispatch(sign:Int) {
+		switch( actionId ) {
+			case 147, 187:
+				velX = -velX;
+			case 104:
+				facing = -facing;
+				velX = -velX;
+			case 178, 179, 120:
+				enterWallBounce(sign);
+				switch( actionId ) {
+					case 178, 120: kd.res.SoundBank.playSe("Down02");
+					default:
+				}
+			case Aids.HIT_GUARD: // 61
+				stateArg0 = 1;
+				velX = Std.int(-velX / 2);
+				velZ = -300;
+				gravity = 30;
+			default:
+		}
+	}
+
+	/** 34 撞墙反弹入场 (docs L399): vx=±200 反向 / vz=-500 / g40 → 抛起后落地转 44/45 (撞飞倒地) */
+	function enterWallBounce(sign:Int):Void {
+		stateArg0 = sign < 0 ? 1 : 0; // +436 = (vx<0)
+		setState(Aids.LAUNCH_L); // +432=34, 下一 tick 提交 (物理写 pending 与原版同拍)
+		facing = -sign;
+		velX = -sign * 200;
+		decX = 0;
+		iceLagX = 0;
+		airborne = true;
+		velZ = -500;
+		gravity = 40;
+	}
+
+	/** X 推进 (sub_4126CE 17079-17227): 地面态步坎 ≤400 可爬 (坡邻接 ≤1200 直接吸 Z),
+	 *  空中态脚低于目标格顶即挡 (L17118 v49≤0 — 击退不会飘上高地块); 阻挡 → tileBlockHit。 */
 	function moveAxisX(st:kd.stage.StageMap, mv:Int) {
 		var sign = mv > 0 ? 1 : -1;
 		var remain = mv < 0 ? -mv : mv;
@@ -1558,28 +1641,25 @@ class Fighter {
 			if( st == null ) {
 				wx = nx;
 			} else {
-				var gNew = st.groundPx(Std.int(nx / 100), Std.int(wy / 100));
-				if( gNew == kd.stage.StageMap.WALL ) {
-					// 普通墙碰撞进入 34；131 是冲刺跳踢，不能复用为墙反弹。
-					bumpFloor(st, Std.int(nx / 100)); // 电网围栏: 撞入触发 (17228-17239)
-					wallHit(sign);
+				var cx = Std.int(nx / 100);
+				var cy = Std.int(wy / 100);
+				var gNew = st.groundPx(cx, cy);
+				var blocked = gNew == kd.stage.StageMap.WALL;
+				if( !blocked && gNew != kd.stage.StageMap.PIT ) {
+					var bd = gNew * 100 - feetPx;
+					if( airborne ) blocked = bd > 0;
+					else blocked = bd > SLOPE_TOL; // 地面: ≤1200 可爬 (400 内平坎 + 坡邻接吸附带)
+				}
+				if( blocked ) {
+					tileBlockHit(st, cx, cy, sign);
 					break;
 				}
 				if( gNew != kd.stage.StageMap.PIT && !airborne ) {
-					var diff = gNew * 100 - feetPx;                  // 目标地面相对脚底
-					var tol = STEP_TOL;
-					var slopeOk = diff > tol && diff <= SLOPE_TOL;
-					if( diff > tol ) {
-						if( !(slopeOk && !airborne) ) {
-							bumpFloor(st, Std.int(nx / 100));        // 高坎阻挡: 同样结算撞入伤害线
-							break;
-						}
-					}
+					var diff = gNew * 100 - feetPx;
 					if( diff < -DROP_TOL ) {
-						// 跨到明显更低的地面: 转下落 (LABEL_565 → SA=50, 保留态除外)
-						startFreeFall();
+						startFreeFall(); // 跨到明显更低地面: 转下落 (LABEL_565), 仍推进
 					} else {
-						// 上坎/坡道/小落差: 直接把 Z 吸附到新地面 (sub_4126CE ★坡道自动抬升)
+						// 上坎/坡道/小落差: Z 吸附到新地面 (sub_4126CE 坡道自动抬升)
 						wz = -gNew * 100;
 						velZ = 0;
 						gravity = 0;
@@ -1593,19 +1673,8 @@ class Fighter {
 		}
 	}
 
-	function enterWallBounce(sign:Int):Void {
-		stateArg0 = sign < 0 ? 1 : 0;
-		setState(Aids.LAUNCH_L); // +432=34 (撞墙反弹), 下一 tick 提交 (物理写 pending 与原版同拍)
-		facing = -sign;
-		velX = -sign * 280;
-		decX = sign * 14;
-		// 当前复刻尚未接入原版完整的墙反弹物理分派，先给 34 一个可落地的小弧线。
-		airborne = true;
-		velZ = -300;
-		gravity = 30;
-	}
-
-	/** Y 纵深: 行走允许 ≤8px 台阶换行; 更高行阻挡; 空中不许插入比脚低的地板 */
+	/** Y 纵深 (17090-17100): 行走允许 ≤8px 台阶换行 (v88>799 阻挡); 空中脚低于目标行格顶即挡
+	 *  (v88>0); 被挡触发撞入伤害线, 不触发 34 表 (L17257 要求 v106)。 */
 	function moveAxisY(st:kd.stage.StageMap, mv:Int) {
 		if( st == null ) {
 			wy += mv;
@@ -1627,11 +1696,11 @@ class Fighter {
 				var curG = st.groundPx(Std.int(wx / 100), Std.int(wy / 100));
 				var diff = gNew - curG;
 				if( diff > 0 ) {
-					blocked = diff * 100 > DEPTH_STEP_TOL; // 目标行更高且超容差: 阻挡
+					blocked = diff * 100 >= DEPTH_STEP_TOL; // 目标行更高且 ≥8px: 阻挡 (v88>799)
 				}
 			} else {
-				// 空中: 不许移进脚下地板以下 (插进地面)
-				if( -wz < gNew * 100 - 400 ) blocked = true;
+				// 空中: 脚低于目标行格顶即挡 (C v88>0, L17090-17097)
+				if( -wz < gNew * 100 ) blocked = true;
 			}
 			if( blocked ) {
 				bumpFloor(st, Std.int(wx / 100), Std.int(ny / 100)); // Y 向阻挡同触发撞入伤害线 (C 17236-17239)
@@ -2197,7 +2266,6 @@ class Fighter {
 		if( from != null && from != this ) from.addKi(Std.int(dmg / 5) + 1);
 		hp -= dmg;
 		lastDamage = dmg;
-		if( dmg > maxHitDamage ) maxHitDamage = dmg;
 		if( se != null ) kd.res.SoundBank.playSe(se);
 		if( hp <= 0 ) { hp = 0; ko(); } // 只钳 0 不写状态 (16536-16554); 死亡前置按 AID 路由
 		if( battle != null ) battle.onHurt(this);
@@ -2305,7 +2373,8 @@ class Fighter {
 		}
 		hp -= dmg;
 		lastDamage = dmg;
-		if( dmg > maxHitDamage ) maxHitDamage = dmg; // +246 (12276-12281)
+		var ra = reactionStateOf(type);
+		if( ra >= Aids.S33 && ra <= Aids.S40 && dmg > maxHitDamage ) maxHitDamage = dmg; // +246 仅重击飞反应 33..40 (L12275-12281)
 		guardHits = 0;
 		// 连击计量 (12085-12095): +216 += 伤害≥3?伤害:3; 窗口 +220==0 时装 180 (字节 0xB4)
 		comboMeter += dmg >= 3 ? dmg : 3;
@@ -2329,9 +2398,9 @@ class Fighter {
 		}
 		var dir = wx >= from.wx ? 1 : -1;
 		// 掉武器 (12324-12325): 持械且新态≠14 → sub_41F6DE (霸体路径已在上方 return, 不掉)
-		if( holdWeapon && reactionStateOf(type) != Aids.KNOCKBACK_L && battle != null ) battle.dropWeapon(this);
+		if( holdWeapon && ra != Aids.KNOCKBACK_L && battle != null ) battle.dropWeapon(this);
 		var wasDown = actionId >= Aids.HELD_FRONT && actionId <= Aids.HELD_SIDE2; // 倒地体必被压回 46/47
-		reactTo(reactionStateOf(type), type, dir); // 致死伤同样分派反应 (12145-12238 无 hp 分支; 站立死亡为原版边缘态)
+		reactTo(ra, type, dir); // 致死伤同样分派反应 (12145-12238 无 hp 分支; 站立死亡为原版边缘态)
 		// 倒地追打加时 (12277-12292): 终态 46/47 且攻方 132/133 → +470+=18; 148 → +8 (sub_41F1A3)
 		if( wasDown && from != null ) {
 			if( from.actionId == Aids.POUND_KICK || from.actionId == Aids.POUND_PUNCH ) lieExtend(18);
@@ -2485,7 +2554,6 @@ class Fighter {
 		if( dmg > 0 ) {
 			hp -= dmg;
 			lastDamage = dmg;
-			if( dmg > maxHitDamage ) maxHitDamage = dmg;
 			if( hp <= 0 ) {
 				hp = 0;
 				ko();
@@ -2663,6 +2731,13 @@ class Fighter {
 				frameId = tick < 8 ? 222 : 221;
 				return frameId;
 			}
+		}
+
+		// 132/133/139 空中下踢/跳砸/跳踩 (docs §4.1 表): 无 SeqDef, 按垂直速度分帧 —
+		// 上升(+348<0)帧 25 (普通跳跃), 过最高点下落(≥0)才切换 55/54/54 肘击/下踢帧
+		if( aid == Aids.POUND_KICK || aid == Aids.POUND_PUNCH || aid == Aids.MOUNT_JUMP ) {
+			frameId = velZ >= 0 ? (aid == Aids.POUND_KICK ? 55 : 54) : 25;
+			return frameId;
 		}
 
 		// 无帧状态 (SeqTable 未收录: 2/9/31/32/41 等, animations.md §2) 保留前一帧

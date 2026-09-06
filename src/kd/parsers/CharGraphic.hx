@@ -28,6 +28,11 @@ class CharGraphic {
 			var headOffsetY = 0;
 			var layer = 0;
 			var flags = [0, 0, 0, 0, 0];
+			// v2 扩展 4B (sub_40197E 9779-9786): +10 姿势类 / +11 手x / +13 手y / +15 武器插入层
+			var poseClass = 0;
+			var handX = 0;
+			var handY = 0;
+			var weaponLayer = 0;
 
 			if( !isWp ) {
 				facePattern = b.get(offset);
@@ -40,7 +45,15 @@ class CharGraphic {
 				flags = [facePattern, headOffsetX, headOffsetY, flipFlags, layer];
 				offset += 5;
 
-				if( version == 2 ) offset += 4;
+				if( version == 2 ) {
+					poseClass = b.get(offset);
+					handX = b.get(offset + 1);
+					if( handX >= 128 ) handX -= 256;
+					handY = b.get(offset + 2);
+					if( handY >= 128 ) handY -= 256;
+					weaponLayer = b.get(offset + 3);
+					offset += 4;
+				}
 			}
 
 			var partCount = 2;
@@ -88,7 +101,11 @@ class CharGraphic {
 				layer: layer,
 				parts: parts,
 				damageBox: damageBox,
-				hitBox: hitBox
+				hitBox: hitBox,
+				poseClass: poseClass,
+				handX: handX,
+				handY: handY,
+				weaponLayer: weaponLayer
 			});
 		}
 		return frames;

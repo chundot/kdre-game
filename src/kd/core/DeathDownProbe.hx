@@ -456,6 +456,33 @@ class DeathDownProbe {
 		}
 		check(hitOk, '投掷弹命中 → 扣血 (hp ${hp11}→${f22.hp})');
 
+		// ---- 13. 133 跳砸帧相 (docs §4.1: 上升帧 25, 过最高点下落才切 54 肘击; 132→55) ----
+		var b13 = new Battle();
+		var f23 = makeF(0, 0), f24 = makeF(1, 1);
+		ready(b13, f23, f24, w);
+		f24.setStateHard(Aids.HELD_SIDE); // 附近倒地体 → A 出 133 (11365-11368)
+		f24.getupTimer = 120; // setStateHard 不走装填链, 手动续倒地计时防秒起
+		f24.wx = f23.wx + 1000; f24.wy = f23.wy; f24.wz = f23.wz; // 600<dx≤1600: 举人窗之外, 跳砸窗之内
+		f23.input.pressedA = true;
+		b13.tickBattle();
+		f23.input.pressedA = false;
+		var aidPress = f23.actionId;
+		var poundOk = aidPress == Aids.POUND_PUNCH;
+		f23.resolveFrame();
+		var riseFrame = f23.frameId;
+		var fallFrame = -1;
+		for( t in 0...90 ) {
+			b13.tickBattle();
+			if( f23.velZ >= 0 && f23.actionId == Aids.POUND_PUNCH ) {
+				f23.resolveFrame();
+				fallFrame = f23.frameId;
+				break;
+			}
+		}
+		check(poundOk, '倒地体旁按 A → 133 跳砸 (按下当拍 aid=$aidPress, f24=${f24.actionId})');
+		check(riseFrame == 25, '133 上升段帧 25 (got $riseFrame)');
+		check(fallFrame == 54, '133 下落段帧 54 肘击 (got $fallFrame)');
+
 		trace('[DOWNPROBE] ==== ' + (fails == 0 ? 'PASS ✓' : 'FAIL ✗ ($fails 失败)') + ' ($checks 项) ====');
 		#if js
 		js.Syntax.code("window.__kdProbe = {0}", { ok: fails == 0, checks: checks, fails: fails });

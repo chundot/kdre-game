@@ -672,6 +672,8 @@ class BattleScene {
 			// 78/79 死亡受身闪烁 (+176=tick/5%2 本体隔帧跳绘, 15860/10151)
 			sp.applyBlink((f.actionId == Aids.DEAD_PRONE || f.actionId == Aids.DEAD_SUPINE)
 				&& Std.int(f.animTick / 5) % 2 == 1);
+			// 被持武器: 角色精灵内按当前帧姿势类/手部锚点插层绘制 (sub_40230C 10186-10197)
+			sp.syncHeldWeapon(f);
 			// Pixel Perfect: 锚点取整, 避免 8x8 切片落在半像素上产生细线缝隙
 			sp.x = Math.floor(f.wx / 100);
 			sp.y = Math.floor(footY(f));
@@ -723,17 +725,13 @@ class BattleScene {
 				if( i >= battle.weapons.length ) { ws.visible = false; continue; }
 				var w = battle.weapons[i];
 				if( !w.active ) { ws.visible = false; continue; }
+				if( w.state == kd.core.WeaponEnt.HELD ) { ws.visible = false; continue; } // 被持: 角色精灵内插层绘制 (sub_44325C 38147 排除)
 				var px:Float = w.x / 100.0;
 				var py:Float = way + (w.y + w.z) / 100.0;
-				if( w.state == kd.core.WeaponEnt.HELD && w.holder != null ) {
-					var h = w.holder;
-					px = h.wx / 100.0 + h.facing * 6;
-					py = way + (h.wy + h.wz) / 100.0 - 8;
-				}
 				ws.x = Math.floor(px);
 				ws.y = Math.floor(py);
 				ws.visible = !w.blink || Std.int(logicTick / 4) % 2 == 0;
-				ws.setFrameById(w.frame, w.dir == 0);
+				ws.setFrameById(w.frame, w.dir == 1); // +164: 0=左 1=右; dat 为左向基准, 朝右镜像
 			}
 		} else if( weaponSprites.length > 0 ) {
 			for( ws in weaponSprites ) ws.visible = false;
