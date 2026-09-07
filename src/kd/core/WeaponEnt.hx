@@ -101,8 +101,9 @@ class WeaponEnt {
 
 	/**
 	 * 战斗开始布武器 (sub_4647F2 尾循环 50793-50799 → sub_464194 → sub_490BDC 落下支 L70993-70999):
-	 * 随机合法格 + fall 标志=1 → z=−100×地面高、+12=0 **直接躺地** (非天降); +20 保持槽复位 0 —
-	 * 原版开局所有未动过的武器都画帧 0 (类型帧只在被掷出/击飞滚动后才出现), 重生路径才走天降。
+	 * 随机合法格 + fall=1 → z=−100×地面高、+12=+16=0 **直接躺地** (非天降)。
+	 * +20 由 state0 else 支 (L74471) 在首个 tick 写为持械姿势表姿势类 7 列 = 各类型专属躺地图
+	 * (2026-09 勘正: 旧记「+20 冻结帧 0」系漏看 else 支); +164 出生不写 (首战清零内存 → 0=原值盒)。
 	 */
 	public static function spawnInitial(b:Battle):WeaponEnt {
 		var w = new WeaponEnt(b);
@@ -114,8 +115,9 @@ class WeaponEnt {
 		w.x = cell.x; w.y = cell.y;
 		w.z = -b.groundZAt(w.x, w.y);
 		w.vx = w.vy = w.vz = w.ax = w.ay = w.az = 0;
-		w.frame = 0;
+		w.frame = HELD_POSES[11 * w.wtype + 7];
 		w.variant = 0;
+		w.dir = 0;
 		return w;
 	}
 
@@ -243,6 +245,9 @@ class WeaponEnt {
 		phase++;
 		switch( state ) {
 			case LIE:
+				// state0 else 支 (L74460-74472): 每 tick +20 重写为姿势表姿势类 7 列 (躺地图按类型);
+				// +22 不清 (type9/10 投掷落地的变体残量保留, 再拾时 L74523 清 0)
+				frame = heldFrame(wtype, 7);
 				if( isBomb(wtype) && fuse > 0 ) {
 					fuse--;
 					if( fuse <= 0 ) explode();
@@ -309,8 +314,8 @@ class WeaponEnt {
 	}
 
 	/**
-	 * 飞行/滚动类型帧 (sub_4967E4 state2/3 共用块; 相位 +156 在 L73462 先 ++ 再进 switch, 故各式用本 tick 值)。
-	 * 躺地 state0 跳过整块 → +20 冻结在停止运动前的最后一帧; 战斗开始未动过 = 槽复位帧 0。
+	 * 飞行/滚动类型帧 (sub_4967E4 if(+12) 真=state2/3 共用块; 相位 +156 在 L73462 先 ++ 再进 switch)。
+	 * 躺地 state0 走 if 的 else 支 (L74460-74494) 每 tick 查姿势类 7 列 — 见 update() LIE case。
 	 * type9/10 帧基固定、变体写 +22 (绘制帧 = +20+(s8)+22); 其余类型直写 +20 (+22 恒 0)。
 	 * type12 按 +8 掷出变体的特例支 (173/184/185/0xBA/0xC1/0xC5/0xC6, L74030-74152) 近似取默认。
 	 */

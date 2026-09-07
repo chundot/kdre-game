@@ -89,23 +89,36 @@ class Battle {
 		if( rankCounter > 0 && !survivalMode ) rankCounter++;
 	}
 
-	/** 在指定 X 的可行走地面放置角色 (取最靠前的非坑行) */
+	/** 在指定 X 放置到默认纵深行 (row0 = 深度中点, sub_452E9A 2 人支) */
 	public function placeFighter(f:Fighter, xPx:Int) {
 		placeFighterRow(f, xPx, 0);
 	}
 
+	/** 出生纵深行像素 (sub_486189 L66040-66043 默认值): row0=4×H(深度中点), row1=9×(8H/10)≈0.87 深, row2=3×(8H/10)≈0.3 深 */
+	public function rowYPx(row:Int):Int {
+		var dpx = fieldDepth();
+		return switch( row ) {
+			case 1: 9 * Std.int(dpx / 10);
+			case 2: 3 * Std.int(dpx / 10);
+			default: 4 * Std.int(dpx / 8);
+		}
+	}
+
 	/**
-	 * 在指定 X、指定纵深行 (1=倒数第三行, 2=倒数第二行, 0=默认搜索) 放置角色;
-	 * 目标行不可站立时回退到 placeFighter 的全行搜索 (sub_452E9A 出生行 + sub_48655E 落位)。
+	 * 在指定 X、指定纵深行放置角色 (sub_452E9A 出生行 → sub_48655E → sub_41C432 直写;
+	 * 世界 wy = 行值本身)。原版不避坑直写, 复刻仅在该格不可站立时就近退让 (安全网)。
 	 */
 	public function placeFighterRow(f:Fighter, xPx:Int, depthRow:Int) {
 		f.wx = xPx * 100;
+		var wyWant = rowYPx(depthRow);
+		var wantRow = Std.int(wyWant / 8);
 		if( map != null && map.data != null ) {
 			var rows = map.data.heightInTiles;
-			var order:Array<Int> = [];
-			if( depthRow > 0 ) order.push(rows - 4 + depthRow);
-			// 优先从正数第 2 排到前排寻找可站立地面 (避免被塞进最上方顶墙)
-			for( r in 0...rows ) order.push((rows - 2 - r + rows) % rows);
+			var order:Array<Int> = [wantRow];
+			for( d in 1...rows ) {
+				order.push(wantRow + d);
+				order.push(wantRow - d);
+			}
 			for( row in order ) {
 				if( row < 0 || row >= rows ) continue;
 				var wyPx = row * 8 + 4;
@@ -118,12 +131,9 @@ class Battle {
 					return;
 				}
 			}
-			f.wy = (rows - 2) * 800 + 400;
-			f.wz = 0;
-		} else {
-			f.wy = 17600;
-			f.wz = 0;
 		}
+		f.wy = wyWant * 100;
+		f.wz = 0;
 	}
 
 	// ================= KO 掉落道具 (C +10760 池 40×8; 唯一写入源 = 80 态入口 sub_456A74, 45180-45193) =================
@@ -288,6 +298,7 @@ class Battle {
 		w.holder = f;
 		w.thrown = false;
 		w.hitOk = false;
+		w.variant = 0; // +22 拾取清零 (L74523, type9/10 落地残量到此为止)
 		w.vx = w.vy = w.vz = 0;
 		w.ax = w.ay = w.az = 0;
 		w.dir = f.facing > 0 ? 1 : 0;

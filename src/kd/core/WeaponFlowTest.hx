@@ -16,22 +16,25 @@ class WeaponFlowTest {
 		return { ok: ok, spawn: spawnOk, frames: frameOk, chain: chainOk, land: landOk };
 	}
 
-	/** 开局生成: 直接躺地 (非天降) — state0/frame0/速度零; 重生路径仍天降 (z=-24000, FLY, az=30) */
+	/** 开局生成: 直接躺地 (非天降) — state0/躺地帧=姿势类7列/速度零; 重生路径仍天降 (z=-24000, FLY, az=30) */
 	static function testSpawnLie():Bool {
 		var b = new Battle();
 		b.initWeapons();
 		var ok = b.weapons.length > 0;
 		for( w in b.weapons )
-			ok = ok && w.active && w.state == WeaponEnt.LIE && w.frame == 0
+			ok = ok && w.active && w.state == WeaponEnt.LIE && w.dir == 0
+				&& w.frame == WeaponEnt.HELD_POSES[11 * w.wtype + 7]
 				&& w.vx == 0 && w.vy == 0 && w.vz == 0 && w.az == 0
 				&& w.z == -b.groundZAt(w.x, w.y);
-		// 重生: 天降 (L74277-74302 重摇类型 + z=-24000 + FLY)
+		// 重生: 天降 (L74277-74302 重摇类型 + z=-24000 + FLY; 转移 tick 帧号保持「旧类型」躺地值, 下 tick 才走类型帧)
 		var r = b.weapons[0];
 		r.toRespawn();
 		ok = ok && r.state == WeaponEnt.RESPAWN;
+		var t0 = r.wtype;
 		r.timer = 1;
 		r.update();
-		ok = ok && r.state == WeaponEnt.FLY && r.z == -24000 && r.az == 30 && r.frame == 0;
+		ok = ok && r.state == WeaponEnt.FLY && r.z == -24000 && r.az == 30
+			&& r.frame == WeaponEnt.HELD_POSES[11 * t0 + 7];
 		return report('开局躺地生成 + 重生天降', ok);
 	}
 

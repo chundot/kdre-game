@@ -48,11 +48,12 @@ class WeaponSprite extends h2d.Object {
 			var partFlipY = part.flags2 != 0;
 			var effFlipX = flipH ? !partFlipX : partFlipX;
 			var effFlipY = partFlipY;
-			// 武器部件镜像对: 内存 8B 部件的 +3 恒 0 (加载器 ctor 清零无回填, sub_401B7C/401ED9) —
-			// 朝右 x=0 (+164==1 取到 +3), 水平镜像全由 flipX 选择子承担: 盒范围不变、列序反排 + 格内
-			// 8×8 像素镜像 (sub_48FB00 L70455-70505 / sub_49C541); 与角色本体 (角色加载器真取负回填
-			// +12/+14, sub_47A55C 绕锚点换盒镜像) 语义不同, 勿混用。
-			var baseX = flipH ? 0 : part.offsetX;
+			// 武器部件镜像对: 文件 6B 只落 +0/+1/+2/+4/+6/+7 (sub_401ED9), +3/+5 由装载期展开趟
+			// sub_47C5F0 L61606-61608 写入: +3 = −(+2) − 8×图案宽格, +5 = −(+4) − 8×高格 (与角色
+			// 手锚点 +12=−(+11) 的 sub_47A55C 展开同构)。绘制 sub_490D23 L71193 按朝向 +164 选
+			// +2(左=原值) 或 +3(右=镜像盒沿) → 朝右 = 绕锚点镜像盒, 盒内列序反排 (sub_48FB00) —
+			// 与角色本体 (sub_478C4C) 同式, 勿改成"盒不动仅列反"。
+			var baseX = flipH ? -part.offsetX - pw * 8 : part.offsetX;
 			var baseY = part.offsetY;
 			for( row in 0...ph ) {
 				for( col in 0...pw ) {

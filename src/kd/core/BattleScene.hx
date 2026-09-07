@@ -471,7 +471,8 @@ class BattleScene {
 		var x = n <= 4 ? (even ? 160 * i2 + 80 : 128 * i2 + 96)
 			: n <= 6 ? (even ? 112 * i2 + 48 : 96 * i2 + 64)
 			: (even ? 80 * i2 + 32 : 72 * i2 + 44);
-		return { x: x, row: even ? 1 : 2, facing: slot < (n <= 4 ? 2 : 4) ? 1 : -1 };
+		// 朝向分割 (L43810-43881): 2/3-4 人 slot<2, 5-6 人 slot<3 (i≤2), 7-8 人 slot<4
+		return { x: x, row: even ? 1 : 2, facing: slot < (n <= 4 ? 2 : (n <= 6 ? 3 : 4)) ? 1 : -1 };
 	}
 
 	// ---- 渲染细节: 根据角色流派选择图库与资源 ----
