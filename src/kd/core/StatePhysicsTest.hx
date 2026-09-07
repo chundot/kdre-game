@@ -23,13 +23,17 @@ class StatePhysicsTest {
 		var teleportOk = testTeleportGuard(map);
 		var throwOk = testThrowDamage();
 		var dashOk = testDashCancel();
+		var guardCorpseOk = testGuardCorpseExit();
+		var bodyProjOk = testBodyProjectileLanding();
+		var tripleOk = testVictimTripleFacing();
 		var ok = seqOk && inputOk && damageOk && claimOk && guardOk && knockdownOk && crossingOk && wallOk && shadowOk
-			&& teleportOk && throwOk && dashOk;
+			&& teleportOk && throwOk && dashOk && guardCorpseOk && bodyProjOk && tripleOk;
 
 		trace('[STATEPHYS] ==== ${ok ? "PASS ✓" : "FAIL ✗"} '
 			+ '(seq=$seqOk input=$inputOk dmg=$damageOk claim=$claimOk '
 			+ 'guard=$guardOk knockdown=$knockdownOk crossing=$crossingOk wall=$wallOk shadow=$shadowOk '
-			+ 'teleport=$teleportOk throw242=$throwOk dashcancel=$dashOk) ====');
+			+ 'teleport=$teleportOk throw242=$throwOk dashcancel=$dashOk '
+			+ 'guardCorpse=$guardCorpseOk bodyProj=$bodyProjOk tripleFace=$tripleOk) ====');
 		return {
 			ok: ok,
 			seq: seqOk,
@@ -43,7 +47,10 @@ class StatePhysicsTest {
 			shadow: shadowOk,
 			teleport: teleportOk,
 			throw242: throwOk,
-			dashcancel: dashOk
+			dashcancel: dashOk,
+			guardCorpse: guardCorpseOk,
+			bodyProj: bodyProjOk,
+			tripleFace: tripleOk
 		};
 	}
 
@@ -170,6 +177,52 @@ class StatePhysicsTest {
 			&& defender.guardHits == 1 && defender.actionId == Aids.GUARD
 			&& defender.actionId != Aids.HIT_GUARD;
 		return report('格挡 chip 至少 1 且保持 AID77、不进入 AID61', ok);
+	}
+
+	/** 防御中被磨死的尸体会退出 77 (退出块 10790-10800 无死亡门; CPU 虚拟键停写归 0 = 松键) */
+	static function testGuardCorpseExit():Bool {
+		var f = new Fighter();
+		f.maxHp = 100;
+		f.setStateHard(Aids.GUARD);
+		f.ko(); // hp=0 + dead 旗 (站立死亡边缘态)
+		// 默认 AttackButtonGuard=true → 退出另需 +444>18 驻留, 多跑几拍
+		for( _ in 0...30 ) {
+			f.tick();
+			f.commitState();
+		}
+		var ok = f.actionId == Aids.IDLE && !f.airborne && f.dead;
+		return report('防御中死亡尸体退出 77 → 站立尸 (10790-10800 无死亡门)', ok);
+	}
+
+	/** 169 人体弹: 首触弹起翻面 (+424=(+372<0), 17391) + 二触落 44 仰卧 (17418-17433 读 +372) */
+	static function testBodyProjectileLanding():Bool {
+		var f = new Fighter();
+		f.setStateHard(Aids.BODY_PROJECTILE);
+		f.facing = 1; // 攻右抛出: +372=+700、+424=1 (31266-31287)
+		f.commitState(); // tick1: velX=700, velZ=+700 下砸, g=0
+		var sawFlip = false;
+		var landed = false;
+		for( _ in 0...600 ) {
+			f.tick();
+			f.commitState();
+			f.physics(null, _ -> {});
+			if( f.actionId == Aids.BODY_PROJECTILE && f.velX > 0 && f.facing == -1 ) sawFlip = true;
+			if( f.actionId == Aids.HELD_FRONT && !f.airborne ) { landed = true; break; }
+		}
+		var ok = sawFlip && landed && f.actionId == Aids.HELD_FRONT;
+		return report('169 火球弹起翻面(速度反号) + 二触落 44 仰卧', ok);
+	}
+
+	/** 115 三连拳受害 tick1 面向攻方 (+424=(攻朝向==0), 32631) — 朝向同向则 tick41 击飞反向 */
+	static function testVictimTripleFacing():Bool {
+		var atk = new Fighter();
+		var vic = new Fighter();
+		atk.facing = 1;
+		vic.heldBy = atk;
+		vic.setStateHard(Aids.VICTIM_TRIPLE);
+		vic.commitState(); // tick1
+		var ok = vic.facing == -1;
+		return report('115 三连拳受害 tick1 面向攻方 (旧码同向=第三拳漂移反向根因)', ok);
 	}
 
 	static function testGroundCrossing(map:kd.stage.StageMap):Bool {

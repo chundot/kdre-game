@@ -276,6 +276,17 @@ class Fighter {
 		// (sub_402C05 原则, 10378-10385 冻结门同源: 反应 pending 不得被走动/攻击指令覆盖)。
 		// 缺此则 grab() 写入的受害 pending 被其同 tick 输入分派覆盖 → 喘气目标永进不了被持态, 被投时保持喘气帧
 		if( subActionId != actionId ) return;
+		// 防御退出块 (sub_402C05 10790-10800) 无死亡门 — 死体照常运转: 人类按实键判定,
+		// CPU 虚拟键寄存器停写自减归 0 (L10423-10431/18756-18760) 视作松键。缺此则防御中
+		// 被磨死(+214 chip damage/4)的尸体会永久钉在 77 态, 无人能再命中它 → 战斗永不终局。
+		if( dead && actionId == Aids.GUARD ) {
+			var deadHoldGuard = brain == null && input != null
+				&& (input.cDown || ((input.aDown || input.bDown) && kd.core.Config.attackButtonGuard));
+			if( !deadHoldGuard && velX == 0
+				&& (!kd.core.Config.attackButtonGuard || animTick > 18) )
+				setState(Aids.IDLE);
+			return;
+		}
 		// 死体不接受输入/AI/连击计量 (站立死亡边缘态保持当前反应; 78/79/80 由 +177 同效)
 		if( dead ) return;
 		if( brain != null && !kd.core.Battle.inputLock ) {
@@ -644,8 +655,10 @@ class Fighter {
 				} else conMask = 0;
 			case Aids.VICTIM_TRIPLE: // 115 (32621-32711): 约束吸附攻前冻结; tick9/25 Hit01, tick41 重拳+自身击飞;
 				// tick45 → 29 空中受身; 窗口失链 → SA=76
-				if( animTick == 1 ) {
-					if( heldBy != null ) facing = heldBy.facing; // +424=(攻朝向==0) (32629-32633)
+			if( animTick == 1 ) {
+				// +424=(攻朝向==0) (32631): 面向攻方 — tick41 击飞 +340=70×((+424==0)−(+424))
+				// 背向自身朝向 = 远离攻方; 旧码写成与攻同向 → 第三拳漂移冲向攻方 (2026-09 勘误)
+				if( heldBy != null ) facing = heldBy.facing > 0 ? -1 : 1;
 					velX = 0; velY = 0; decX = 0; decY = 0; bufX = 0; bufY = 0;
 					conMask = 1 | 2; conX = -16; conY = 0; // (1,-16,1,0,0,0) (32641)
 				}
@@ -1115,6 +1128,11 @@ class Fighter {
 				stateArg0 = velX >= 0 ? 1 : 0;
 			case Aids.HELD_FRONT, Aids.HELD_SIDE, Aids.HELD_BEHIND, Aids.HELD_SIDE2:
 				loadGetupTimer(); // +470 装填 (12766-12782)
+			case Aids.HOLD_FRONT, Aids.HOLD_BACK, Aids.HELD_FRONT2, Aids.HELD_BACK2,
+				Aids.HOLD_CARRY, Aids.HELD_AIR, Aids.HELD_GROUND:
+				// 被抓瞬间掉武器 (sub_41B990 受害写点末行 → sub_41F6DE L19988-20006):
+				// 抓捕/持人转换/134 抓投命中/空中抓附全部经此 — 持械者被抓即空手
+				if( holdWeapon && battle != null ) battle.dropWeapon(this);
 			case Aids.GETUP:
 				steppedBy = null; stompLatch = 0; // 48 tick1: 清踩体链, 骑者见体 ∉44..47 自行退 12 (16390-16401)
 			case Aids.DEAD_GONE:
@@ -1652,6 +1670,8 @@ class Fighter {
 
 	/** 34 撞墙反弹入场 (docs L399): vx=±200 反向 / vz=-500 / g40 → 抛起后落地转 44/45 (撞飞倒地) */
 	function enterWallBounce(sign:Int):Void {
+		// 撞阻挡格 34 表入场前置掉武器 (sub_4126CE 17266-17280 → sub_41F6DE)
+		if( holdWeapon && battle != null ) battle.dropWeapon(this);
 		stateArg0 = sign < 0 ? 1 : 0; // +436 = (vx<0)
 		setState(Aids.LAUNCH_L); // +432=34, 下一 tick 提交 (物理写 pending 与原版同拍)
 		facing = -sign;
@@ -1924,7 +1944,10 @@ class Fighter {
 				if( stateArg0 != 0 ) return false;
 				stateArg0 = 1;
 				velX = Std.int(velX / 2);
-				if( velX != 0 ) facing = velX > 0 ? 1 : -1; // 朝向=剩余速度符号 (17386-17391)
+				// +424=(+372<0) (17391): 弹起后翻面与飞行方向相反 (前空翻) — 二触 44/45 判定读
+				// +372 (方向未变), 翻面后才落 44 仰卧; 取同号会误落 45 趴卧 (2026-09 勘误,
+				// "火球投落地弹起仰天 44、落地变趴卧 45"根因)
+				if( velX != 0 ) facing = velX < 0 ? 1 : -1;
 				velX = Std.int(velX / 2);
 				velZ = -400;
 				gravity = 30;
@@ -2708,7 +2731,7 @@ class Fighter {
 			heldBy = null;
 		}
 		// C 不在此写状态 (16536-16554): 当前反应播完 → 落地 44/45 → 死亡前置 78/79 → 80 消滅
-		battle.notifyKo(this);
+		if( battle != null ) battle.notifyKo(this);
 	}
 
 	public function revive(hp_:Int) {

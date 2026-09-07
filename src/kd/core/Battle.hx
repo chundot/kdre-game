@@ -325,8 +325,10 @@ class Battle {
 		w.roll = 0;
 		w.thrown = false;
 		w.hitOk = false;
+		// sub_494979 只写位置(+96/100=持有者 x/y 快照)与 +172=1, 不写 z/速度 — 持械期间
+		// 速度已被拾取清零 (sub_491639), 掉落 = 原地直落, 无后抛
 		w.x = f.wx; w.y = f.wy; w.z = f.wz;
-		w.vx = -f.facing * 120;
+		w.vx = 0;
 		w.vy = 0;
 		w.vz = 0;
 	}

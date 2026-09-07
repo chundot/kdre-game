@@ -81,7 +81,9 @@ class CpuBrain {
 		}
 		standoffTick(inp);
 		// 目标状态反应 (§7.4-1: 各分支命中即 return, 跳过余下流程)
-		if( target != null && !target.dead && targetReaction(inp) ) return;
+		// 目标有效性 = !gone() (+177 语义, 非 hp): 站立死亡尸 (hp0 但 AID 3/4/+177=0) 原版
+		// AI 仍可索敌打倒送入 44→78/79 (39333 hp 门只用于追打倒地者; 命中扫描无 hp 门)
+		if( target != null && !target.gone() && targetReaction(inp) ) return;
 		// 卡住检测 (§7.4-6 近似): 摇杆持续 50 tick 位移 <3px = 被地形挡住 → 跳越障或纵向绕行
 		if( walkTicks > 0 ) {
 			walkTicks++;
@@ -117,7 +119,7 @@ class CpuBrain {
 
 	/** 对峙防御 (19034-19049, 每 tick): AI 按住 C 的唯一来源 */
 	function standoffTick(inp:PlayerInput) {
-		if( target == null || target.dead ) target = nearestEnemy();
+		if( target == null || target.gone() ) target = nearestEnemy();
 		var t = target;
 		if( t == null ) { guardCount = 0; return; }
 		if( t.invuln > 0 || t.holdWeapon
@@ -165,7 +167,7 @@ class CpuBrain {
 		}
 		// 队友被敌方持/骑压 → 5%/tick 解救出拳
 		for( f in fighter.battle.fighters ) {
-			if( f == fighter || f.dead || f.team != fighter.team ) continue;
+			if( f == fighter || f.gone() || f.team != fighter.team ) continue;
 			if( f.heldBy != null && f.heldBy.team != fighter.team && Math.random() < 0.05 ) {
 				var rdx = f.heldBy.x - fighter.x;
 				if( rdx != 0 ) fighter.facing = rdx > 0 ? 1 : -1;
@@ -202,7 +204,7 @@ class CpuBrain {
 			default: return;
 		}
 		var t = target;
-		if( t == null || t.dead ) return;
+		if( t == null || t.gone() ) return;
 		var dx = t.x - f.x;
 		var dist = Math.abs(dx);
 		var toward = dx > 0 ? 1 : -1;
@@ -289,7 +291,7 @@ class CpuBrain {
 	/** sub_41BB24 (20040-20150) 近似: 焦点目标正被威胁 — 攻击态第三方 32px 内面朝目标, 或逃走跑 91/162 */
 	function threatNear(t:Fighter):Bool {
 		for( f in fighter.battle.fighters ) {
-			if( f == t || f.dead || f.team == t.team ) continue;
+			if( f == t || f.gone() || f.team == t.team ) continue;
 			var aid = f.actionId;
 			if( aid == 91 || aid == 162 ) {
 				if( f.animTick > 36 ) return true;
@@ -309,7 +311,7 @@ class CpuBrain {
 		var best:Fighter = null;
 		var bd = 1e9;
 		for( f in fighter.battle.fighters ) {
-			if( f == fighter || f.dead ) continue;
+			if( f == fighter || f.gone() ) continue;
 			if( f.team == fighter.team ) continue;
 			var d = Math.abs(f.x - fighter.x);
 			if( d < bd ) { bd = d; best = f; }
