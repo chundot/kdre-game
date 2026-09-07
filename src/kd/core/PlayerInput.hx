@@ -30,6 +30,15 @@ class PlayerInput {
 	public var pressedStart = false;
 	public var pressedSelect = false;
 
+	// 原版键计数窗 (v59/v53 = 0<+230<5, sub_402C05 L10449-10504): 新按后按住 1..4 tick 内视为「新按」,
+	// 第 5 tick 起饱和失效 — A+C 抓投/拾取等组合键允许先后 1..4 tick 按下 (复刻旧版 1-tick 边沿导致 L→J 永远抓不上)
+	public var recentA = false;
+	public var recentB = false;
+	public var recentC = false;
+	var aTicks = 0;
+	var bTicks = 0;
+	var cTicks = 0;
+
 	var prevLeft = false;
 	var prevRight = false;
 	var lastDirKey = 0;   // 1=左 2=右
@@ -62,6 +71,13 @@ class PlayerInput {
 		pressedB = b && !bDown;
 		pressedC = c && !cDown;
 		pressedStart = st && !startDown;
+		// 键计数窗 (C +230/+231/+232 按住递增 1..5 饱和): 按下当 tick=1, 持住 1..4 视为新按
+		aTicks = a ? (pressedA ? 1 : aTicks + 1) : 0;
+		bTicks = b ? (pressedB ? 1 : bTicks + 1) : 0;
+		cTicks = c ? (pressedC ? 1 : cTicks + 1) : 0;
+		recentA = a && aTicks <= 4;
+		recentB = b && bTicks <= 4;
+		recentC = c && cTicks <= 4;
 		// Select = 键位槽 9
 		var sel = hxd.Key.isDown(Config.keyBindings[idx][9]);
 		pressedSelect = sel && !selDown;

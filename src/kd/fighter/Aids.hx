@@ -69,7 +69,9 @@ class Aids {
 	public static inline var CLIMB = 70;
 	public static inline var HOIST = 71;
 	public static inline var THROWN_F = 72;
-	public static inline var THROWN_B = 73;
+	public static inline var THROWN_B = 73; // 被举者挣脱 (sub_4097FE case 'I' L15511-15582): 异队起身挣脱对;
+	                                        // 帧 F6→F259→F258 与 SeqTable 条目一致 (旧注「平台被投摔」系误标)
+	public static inline var CARRY_RELEASE = 74; // 搬运者承接 (case 'J' L15534 区): F14→F13, ≥20 → 40 强制下坠
 	public static inline var GUARD = 77;
 	public static inline var BOSS_COMBO = 97;    // Boss 系二段击 (奔跑/助跑跳 特技 0x28)
 	public static inline var CAROUSEL = 85;
@@ -133,4 +135,7 @@ class Aids {
 	public static inline var PICKUP_WEAPON = 28;    // 捡武器 (sub_41F24C 挂手 +480; tick≥12 → air?10:3)
 	public static inline var WEAPON_PUNCH = 142;    // 武器拳 (默认持械攻击; 帧按武器类型 4 套)
 	public static inline var WEAPON_THROW = 143;    // 武器投掷 (tick9/10 掷出; 171..198 变体共享 case 0xC6)
+
+	public static inline var VICTORY = 81;          // 胜利姿势 (sub_41BEBA 唯一写点 L20163-20173; 帧梯 sub_4097FE
+	                                                // case 0x51 L15873-16240 按体格/流派; 输入使能全清, 无出口定格)
 }

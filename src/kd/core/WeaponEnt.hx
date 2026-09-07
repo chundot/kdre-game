@@ -234,7 +234,19 @@ class WeaponEnt {
 					vz = 0; az = 0;
 				}
 		}
-		x = f.wx; y = f.wy; z = f.wz - 400; // 手部高度 (C: +104 −= 400, L71577 近似 — 手部锚点未精核)
+		// 出手位置 = 被持武器每 tick 重算的手部锚点 (sub_4967E4 case1 L73440-73448) + 掷出公共 z−400 (L71569):
+		// +96 = 100×手x(朝右取镜像 −手x) + 持有者x; +104 = 100×手y + 持有者z − 400 (手y 恒用索引 0 不随朝向翻转)
+		var hx = 0;
+		var hy = 0;
+		var cf = f.sprite != null ? f.sprite.frame() : null;
+		if( cf != null ) {
+			hx = cf.handX;
+			hy = cf.handY;
+		}
+		x = f.wx + (dir == 1 ? -hx : hx) * 100;
+		y = f.wy;
+		z = f.wz + hy * 100 - 400;
+		if( wtype == 2 ) x = f.wx + vx; // type2 前置偏移: +96 = vx + 持有者x (L72195-72196)
 	}
 
 	/** 逐 tick 物理/状态机 (sub_4914CC 状态搬运 + sub_4967E4 switch(+12) 73438; 战斗循环在角色命中扫描后调用) */
@@ -263,16 +275,74 @@ class WeaponEnt {
 					if( fuse <= 0 ) explode();
 				}
 			case FLY:
-				if( roll == 1 ) {
-					// 贴地滚/滑 (C state2+76=1 与 8/9/10 触地滑行: 无摩擦保 vx, L73280-73285)
+				if( roll == 1 || roll == 2 ) {
+					// 贴地滚/摆 (C state2 +76=1/2; 摩擦与停转在 sub_4967E4 类型帧块 L73756-74182, 非全程无摩擦)
 					x += vx; y += vy;
 					updateTypeFrame();
 					var gr = battle.groundZAt(x, y);
 					if( gr < 0 ) { state = LIE; return; } // 滚入坑 → 躺坑底 (L72962-72970) 计入丢失
 					z = -gr;
-					var gn = battle.groundZAt(x + vx, y + vy);
-					if( gn >= 0 && gn - gr > 800 ) vx = -Std.int(vx / 2); // 撞骤升地形折半反向
-					else if( gn >= 0 ) z = -gn;
+					if( roll == 1 ) {
+						var gn = battle.groundZAt(x + vx, y + vy);
+						if( gn >= 0 && gn - gr > 800 ) {
+							if( wtype == 3 ) {
+								// 轮胎撞墙 (sub_494754 L73089 调用点 + L73856-73867): +76 1→3→4 垂直跳 → 触地全停
+								roll = 4;
+								vx = Std.int(vx / 2); vy = 0;
+								vz = -300; az = 30;
+								thrown = false;
+								hitOk = false;
+								return;
+							}
+							vx = -Std.int(vx / 2); // 撞骤升地形折半反向
+						} else if( gn >= 0 ) z = -gn;
+					}
+					// 贴地摩擦/停转 (门 = 格属性字节 0, L73461 — 复刻以 terrainType==0 近似)
+					var cell = battle.map != null ? battle.map.cellOf(Std.int(x / 100), Std.int(y / 100)) : null;
+					if( cell == null || cell.terrainType == 0 ) {
+						switch( wtype ) {
+							case 2, 13: // +76==1 相位>160 → ×95%; 停 → +76=3 跳起 → 触地全停 (L73772-73796)
+								if( phase > 160 ) {
+									vx = Std.int(vx * 95 / 100);
+									vy = Std.int(vy * 95 / 100);
+									if( vx == 0 && vy == 0 ) {
+										roll = 3; vz = -300; az = 30; thrown = false;
+									}
+								}
+							case 3: // 轮胎: 相位>160 ×95% → 停转 +76=2(phase=160) 原地摆动 → 相位>212 躺地 (L73811-73851)
+								if( roll == 1 ) {
+									if( phase > 160 ) {
+										vx = Std.int(vx * 95 / 100);
+										vy = Std.int(vy * 95 / 100);
+										if( vx == 0 && vy == 0 ) {
+											roll = 2; phase = 160;
+										}
+									}
+								} else if( roll == 2 && phase > 212 ) {
+									roll = 0; vx = vy = 0;
+									state = LIE; hitOk = false; thrown = false;
+								}
+							case 8, 9: // 木箱/ゴミ箱 贴地滑 ×95%/tick, |vx||vy|≤50 → 全停躺地 (L73897-73934)
+								vx = Std.int(vx * 95 / 100);
+								vy = Std.int(vy * 95 / 100);
+								if( vx <= 50 && vx >= -50 && vy <= 50 && vy >= -50 ) {
+									vx = vy = 0; state = LIE; hitOk = false; thrown = false;
+								}
+							case 10: // 岩 ×90% (L73976-74014)
+								vx = Std.int(vx * 90 / 100);
+								vy = Std.int(vy * 90 / 100);
+								if( vx <= 50 && vx >= -50 && vy <= 50 && vy >= -50 ) {
+									vx = vy = 0; state = LIE; hitOk = false; thrown = false;
+								}
+							case 12: // 球贴地滚 ×98%, 双 0 → 躺地 (L74161-74182)
+								vx = Std.int(vx * 98 / 100);
+								vy = Std.int(vy * 98 / 100);
+								if( vx == 0 && vy == 0 ) {
+									vx = vy = 0; state = LIE; hitOk = false; thrown = false;
+								}
+							default:
+						}
+					}
 					if( x < 0 || x > battle.fieldWidth() * 100 || y < 0 || y > battle.fieldDepth() * 100 ) park();
 					return;
 				}
@@ -366,8 +436,13 @@ class WeaponEnt {
 			case 1: frame = 16; variant = 0; // メリケン (L73761)
 			case 2: frame = 20; variant = 0; // まいぼうる (L73766)
 			case 13: frame = 184; variant = 0; // 大爆弾 (L73769)
-			case 3: // タイヤ 自旋 (L73801/73806-73809): dir 随 vx; +80 累加 |v|×1.5 ≥4000 归 0
+			case 3: // タイヤ 自旋 (L73801/73806-73809): dir 随 vx; +80 累加 |v|×1.5 ≥4000 归 0; +76=2 原地摆动 31..34
 				dir = vx > 0 ? 1 : 0;
+				if( roll == 2 ) { // 摆动 (相位步长 6/4/3 分段近似取 6, L73827-73842)
+					frame = Std.int(phase / 6) % 4 + 31;
+					variant = 0;
+					return;
+				}
 				spin += Std.int((Math.abs(vx) + Math.abs(vy)) * 3 / 2);
 				if( spin >= 4000 ) spin = 0;
 				frame = Std.int(spin / 1000) + 27;

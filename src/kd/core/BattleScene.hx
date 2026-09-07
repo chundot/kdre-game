@@ -735,7 +735,8 @@ class BattleScene {
 			}
 		}
 		// 拾取文字条 (特效池绘制 sub_441DB3 文字支 37709-37745): Effect01 28 格, 消息→文字格组合表;
-		// 属主跟随 (0,-24) 每 3tick 上浮 1px, 60tick (L37390-37400); 绘序在斗士/弹字之上 (L45368)、道具之下 (L45370)
+		// 属主跟随 (0,-24) 每 3tick 上浮 1px, 60tick (L37390-37400); C 绘序 = 角色 → 弹字 → 特效文字条
+		// (L41041-41049), 本块先挂 charRoot, 最终置顶在末尾角色/弹字重排之后统一补 addChild
 		if( battle.fx.length > 0 && Assets.effect01 != null && stage != null && stage.charRoot != null ) {
 			if( fxRoot == null ) fxRoot = new h2d.Object(stage.charRoot);
 			stage.charRoot.addChild(fxRoot); // 每帧重挂顶层 = C 特效画在斗士之上
@@ -777,10 +778,15 @@ class BattleScene {
 		} else if( itemSprites.length > 0 ) {
 			for( b in itemSprites ) b.visible = false;
 		}
-		// 武器绘制 (sub_490D23 71031): WeaponCG 帧合成; 被持武器跟手 (手部锚点待精核, 暂 +6px 前方 -8px 上)
+		// 武器绘制 (sub_490D23 71031): WeaponCG 帧合成 + 影子 (L71100-71117); 被持武器由角色精灵内插层跟手
+		// (FighterSprite.syncHeldWeapon 帧记录 +11/+13 手部锚点)
 		if( battle.weapons.length > 0 && Assets.weaponBmp != null && stage != null && stage.charRoot != null && battle.map != null ) {
 			if( weaponRoot == null || weaponRoot.parent != stage.charRoot ) weaponRoot = new h2d.Object(stage.charRoot);
-			while( weaponSprites.length < battle.weapons.length ) weaponSprites.push(new kd.gfx.WeaponSprite(weaponRoot));
+			while( weaponSprites.length < battle.weapons.length ) {
+				var nws = new kd.gfx.WeaponSprite(weaponRoot);
+				if( stage.shadowTile != null ) nws.setShadow(stage.shadowTile);
+				weaponSprites.push(nws);
+			}
 			var way = battle.map.anchorY();
 			for( i in 0...weaponSprites.length ) {
 				var ws = weaponSprites[i];
@@ -795,6 +801,22 @@ class BattleScene {
 				ws.visible = !w.blink || Std.int(logicTick / 4) % 2 == 0;
 				// 绘制帧 = +20 + (s8)+22 (sub_490D23 L71200: v23 = +20, +22 变体加算 — 岩 +22 循环)
 				ws.setFrameById(w.frame + w.variant, w.dir == 1); // +164: 0=左 1=右; dat 为左向基准, 朝右镜像
+				// 武器影子 (sub_490D23 L71100-71117): 非被持状态统一判定 = 格影子模式 1/2 (隔帧仅全局偶帧)
+				// 且 (+172 空中且离地 或 格 bit3 强制); 屏幕位 = (武器屏幕x−8, 落点地面投影 y)
+				if( ws.shadowGfx != null ) {
+					var wxPx = Std.int(w.x / 100);
+					var wyPx = Std.int(w.y / 100);
+					var gy = battle.map.groundPx(wxPx, wyPx);
+					var air = gy >= 0 && gy < Std.int(-w.z / 100);
+					var svis = battle.map.shadowVisibleAt(wxPx, wyPx, air, battle.tick, 0);
+					ws.shadowGfx.visible = svis;
+					if( svis ) {
+						var sworldX = Math.floor(w.x / 100.0);
+						var sworldY = Math.floor(battle.map.anchorY() + w.y / 100.0 - gy);
+						ws.shadowGfx.x = sworldX - ws.x - 8; // Shadow.bmp 宽 16px, 落点居中
+						ws.shadowGfx.y = sworldY - ws.y;
+					}
+				}
 			}
 		} else if( weaponSprites.length > 0 ) {
 			for( ws in weaponSprites ) ws.visible = false;
@@ -807,6 +829,9 @@ class BattleScene {
 			// 旧实现重挂在角色置顶重排之前 → 数字被角色遮挡、火花"只在特定情况"可见, 2026-09 勘误)
 			for( p in popups )
 				if( p.obj.parent == stage.charRoot ) stage.charRoot.addChild(p.obj);
+			// 拾取文字条最后置顶 (C 特效池整批绘制于 L41048-41049, 在角色 pass 41040 与弹字 41041-41047
+			// 之后 — 文字条恒在角色/道具/弹字之上; 旧实现被后续角色 addChild 压回 → 被角色遮挡)
+			if( fxRoot != null && fxRoot.parent == stage.charRoot ) stage.charRoot.addChild(fxRoot);
 			// 判定框调试覆盖: 攻击框红 / 受击框绿 (脚点原点, y 向下为正 — 与 attackBox/hurtBox 同源)
 			if( debugBox ) {
 				if( debugGfx == null ) debugGfx = new h2d.Graphics(stage.charRoot);

@@ -16,6 +16,16 @@ class WeaponSprite extends h2d.Object {
 	var curFrameId:Int = -1;
 	var curFlip:Bool = false;
 
+	/** 影子切片 (Shadow.bmp 16×4, sub_490D23 L71100-71117 与角色同源; 需在首次 setFrame 前挂载以保持垫底) */
+	public var shadowGfx:Null<h2d.Bitmap> = null;
+
+	public function setShadow(tile:h2d.Tile) {
+		if( shadowGfx == null ) shadowGfx = new h2d.Bitmap(tile, this);
+		else shadowGfx.tile = tile;
+		shadowGfx.x = -8;
+		shadowGfx.y = 0;
+	}
+
 	public function new(parent:h2d.Object) {
 		super(parent);
 		var bmp = Assets.weaponBmp;

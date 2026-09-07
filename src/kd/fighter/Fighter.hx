@@ -35,6 +35,8 @@ class Fighter {
 	public var bossType:Int = 0;               // +188 (0=普通, 1=美铃, 2=双截龙)
 	public var holdPartner:Null<Fighter> = null; // +288 背负/举起 (64 链搬运者侧)
 	public var carriedBy:Fighter = null;   // +292 被举 (头顶 24px 同步 sub_417780)
+	public var glueTo:Fighter = null;      // 73 挣脱期吸附引用 (+304 保留而 +292 已清, L15518-15520)
+	public var victorySO:Bool = false;     // 81 姿势期 +212 (SO1 图库, resolveFrame 消费)
 	public var liftTarget:Fighter = null;  // 64 动画期的待挂接目标 (tick>8 才转 holdPartner)
 	public var mountTarget:Fighter = null; // 69/70 踩体目标 (+304 踩体借用)
 	public var steppedBy:Fighter = null;   // +296 被踩标记 (69 骑乘者在身上)
@@ -361,6 +363,11 @@ class Fighter {
 				if( input != null && input.pressedA ) setState(Aids.STOMP_HIT); // 拳树 11230-11234
 				if( input != null && input.pressedB ) attack(Aids.MOUNT_JUMP); // 踢树 case 0x45 (11632-11637): 默认 139 跳踩 (特技 0x2A→100 未复刻)
 			case Aids.GUARD:
+				// 防御中可抓 (L10777 门不排除 77; 77 态 +408=(tick<4&&!+392), L538): J 新按窗 + L 按住 → 抓
+				if( input != null && animTick < 4 && (input.recentA || input.pressedA) && input.cDown && !airborne ) {
+					grab();
+					return;
+				}
 				var holdGuard = input.cDown
 					|| ((input.aDown || input.bDown) && kd.core.Config.attackButtonGuard);
 				// 10790-10800: 退出 = 防御键计时器≤0 且 vx==0 (滑行/移动中松键维持防御);
@@ -710,7 +717,42 @@ class Fighter {
 						liftTarget = null;
 						setState(dashFlag ? Aids.RUN : Aids.IDLE); // SA=+237?10:3 (L15734)
 				}
-			case Aids.THROW_BODY_A, Aids.THROW_BODY_B: // 65/67 地面投出 (15762-15790): F29 恒, tick1 Karaburi, tick>20→4
+			case Aids.THROWN_B: // 73 被举者挣脱 (case 'I' L15511-15582): tick1 +292=0/+392=1 + 约束吸附搬运者;
+			// F6→F259→F258, tick12 Hit02; ≥20 或 配对破裂 → 清吸附 → 50 下落 (+360=30)
+			if( animTick == 1 ) {
+				carriedBy = null; // +292=0 (L15518): syncCarried 停止, 改用 glueTo 吸附
+				airborne = true;  // +392=1 (L15519)
+				velX = velY = velZ = 0;
+				gravity = 0;
+			}
+			if( glueTo != null ) { // 约束 (1,0,1,0,1,-20) 等价: x/y 随搬运者, z = 搬运者 z−20px
+				wx = glueTo.wx;
+				wy = glueTo.wy;
+				wz = glueTo.wz - 2000;
+			}
+			frameOverride = animTick < 4 ? 6 : (animTick < 12 ? 259 : 258);
+			if( animTick == 12 ) kd.res.SoundBank.playSe("Hit02"); // dword_4B9A10
+			if( animTick >= 20 || (animTick > 1 && (glueTo == null || glueTo.actionId != Aids.CARRY_RELEASE)) ) {
+				var cv = glueTo;
+				glueTo = null;
+				if( cv != null && cv.holdPartner == this ) cv.holdPartner = null; // +288 收尾
+				gravity = 30; // +360=30
+				setState(Aids.GRAB1); // +432=50 下落 (L15579)
+			}
+		case Aids.CARRY_RELEASE: // 74 搬运者承接 (case 'J' L15534-15582): tick1 空中清八速; F14→F13;
+			// 出口 tick≥20 或 配对破裂 → Down02 音 + 40 强制下坠 (落地 46 起身 = 被挣脱踉跄, 非击倒受击态)
+			if( animTick == 1 && airborne ) velX = velY = velZ = 0;
+			frameOverride = animTick < 12 ? 14 : 13;
+			if( animTick >= 20 || (animTick > 1 && (holdPartner == null || holdPartner.actionId != Aids.THROWN_B)) ) {
+				var rv = holdPartner;
+				holdPartner = null; // +304=0 (L15581)
+				if( rv != null && rv.carriedBy == this ) rv.carriedBy = null;
+				if( rv != null && rv.glueTo == this ) rv.glueTo = null;
+				kd.res.SoundBank.playSe("Down02"); // dword_4B9A48
+				airborne = true; // C 落地分派触发=下落触地: 平地承接也须经 40 下坠→落地(46/13) 链, 否则 velZ=800 无落地事件卡 40
+				setState(Aids.S40); // +432=40 (L15580)
+			}
+		case Aids.THROW_BODY_A, Aids.THROW_BODY_B: // 65/67 地面投出 (15762-15790): F29 恒, tick1 Karaburi, tick>20→4
 				if( animTick == 1 ) kd.res.SoundBank.playSe("Karaburi"); // dword_4B9A08=SE3
 				if( animTick > 20 ) setState(Aids.IDLE_WINK);
 			case Aids.THROW_BODY_AIR, Aids.THROW_BODY_B_AIR: // 66/68 空中投出: 无 tick 出口, 落地走 default 分派
@@ -738,8 +780,9 @@ class Fighter {
 				if( animTick >= 20 ) setState(Aids.STOMP_STAND);
 			case Aids.HELD_FRONT, Aids.HELD_SIDE: // 44/45 仰/俯卧 (2026-09 像素勘误): +470 每 tick -1, 归零 → 48 (15438-15461)
 				if( getupTimer > 0 ) getupTimer--;
-				// 被举中不起身 (复刻防空中站起; C 原版此处可起身属边缘行为, 搬运者仍同步坐标)
-				if( getupTimer <= 0 && carriedBy == null ) setState(Aids.GETUP);
+				// C 原版无 carriedBy 门 (15438-15461 无 +292 读点): 被举中照常起身,
+				// 48 tick1 再按队伍分派挣脱对 73/74 或同队粘头 (16403-16414)
+				if( getupTimer <= 0 ) setState(Aids.GETUP);
 			case Aids.HELD_BEHIND, Aids.HELD_SIDE2: // 46/47 起身中: 归零→48; 未归零且 >12 → 回卧 (15462-15505)
 				if( getupTimer > 0 ) getupTimer--;
 				if( getupTimer <= 0 ) setState(Aids.GETUP);
@@ -949,6 +992,16 @@ class Fighter {
 						rider.airborne = true;
 						return;
 					}
+					// 被举中起身 (16403-16414): 异队 → 自身 73 挣脱 + 搬运者 74 承接 (sub_426050 直写);
+					// 同队 → 起身照常 (syncCarried 不查 AID, 站起后仍粘头顶直到投出/被击/自行跳离)
+					if( carriedBy != null ) {
+						if( carriedBy.team != team ) {
+							glueTo = carriedBy; // +304 保留为 73 吸附引用 (+292 在 73 tick1 清)
+							setState(Aids.THROWN_B);
+							carriedBy.setStateHard(Aids.CARRY_RELEASE);
+							return;
+						}
+					}
 				}
 				if( animTick == 1 && input != null ) {
 					var dx = (input.right ? 1 : 0) - (input.left ? 1 : 0);
@@ -1056,8 +1109,8 @@ class Fighter {
 			case Aids.BLOWBACK_START, Aids.LAUNCH_L, Aids.LAUNCH, Aids.LAUNCH_ARC, Aids.LAUNCH_HEAVY,
 				Aids.FALL, Aids.BLOWBACK, Aids.ROLL1, Aids.ROLL2, Aids.ROLL3, Aids.ROLL4, Aids.ROLL5,
 				Aids.ROLL6, Aids.S39, Aids.S41, Aids.SPIN_DOWN, Aids.S33, Aids.S38,
-				Aids.CAROUSEL, Aids.THROWN_F, Aids.THROWN_B:
-				{} // 空中受击/演出态: 等落地分派 (tryLandBounce/landDispatch), 无 tick 出口
+				Aids.CAROUSEL, Aids.THROWN_F:
+				{} // 空中受击/演出态: 等落地分派 (tryLandBounce/landDispatch), 无 tick 出口 (73 已独立成挣脱态)
 			case Aids.GROUND_PUNCH, Aids.GROUND_KICK:
 				// AB 错拍容差 (复刻扩充): 原版 A/B 先后按容差为 0 — 先按者当 tick 出招并在提交层
 				// default (12976-12983) 清 +400/+404, 键盘双键跨 tick 几乎必失 → 原版靠专用键 Trigger4 (键位 A+B 行)。
@@ -1085,6 +1138,49 @@ class Fighter {
 					var end = SeqTable.transitionTick(actionId, type, bossType);
 					if( end > 0 && animTick >= end )
 						setState(SeqTable.transitionNext(actionId, airborne, bossType));
+				}
+			case Aids.VICTORY: // 81 胜利姿势 (sub_4097FE case 0x51 L15873-16240): 帧梯按体格/流派, 定格无出口;
+				// 音效: 美铃 tick4 Tsukitobasi, 其余 tick8 (TY4 tick12) Hit02; 输入使能由提交器 default 全清 (12976-12982);
+				// 体格映射: 复刻 bossType 1=美铃(C 体格1) / 2=DD(C BT4→流派支) 或 BT3(取体格2 梯近似)
+				{
+					var vt = animTick;
+					victorySO = true;
+					if( bossType == 1 ) {
+						frameOverride = vt < 5 ? 6 : vt < 10 ? 7 : vt < 15 ? 8 : vt < 20 ? 9 : 60;
+						if( vt == 4 ) kd.res.SoundBank.playSe("Tsukitobasi"); // dword_4B9A24 (L15903-15905)
+						if( vt == 8 ) kd.res.SoundBank.playSe("Hit02"); // dword_4B9A10
+					} else if( bossType == 2 && type == 4 ) { // DD (C 体格4 → default 支 TY4, L16139-16200)
+						frameOverride = vt < 4 ? 6 : vt < 8 ? 7 : vt < 12 ? 8 : vt < 16 ? 9 : vt < 26 ? 10 : vt < 30 ? 11 : vt < 34 ? 7 : vt < 38 ? 6 : 69;
+						victorySO = frameOverride != 69;
+						if( vt == 12 ) kd.res.SoundBank.playSe("Hit02");
+					} else if( bossType == 2 ) { // C 体格2 梯近似 (16026-16088; BT3 体格3 梯已并入)
+						frameOverride = vt < 4 ? 5 : vt < 8 ? 6 : vt < 12 ? 7 : vt < 16 ? 8 : vt < 20 ? 9 : vt < 24 ? 10 : vt < 28 ? 11 : vt < 32 ? 3 : 69;
+						victorySO = frameOverride != 3 && frameOverride != 69;
+						if( vt == 8 ) kd.res.SoundBank.playSe("Hit02");
+					} else {
+						switch( type ) {
+							case 1: // TY1 (15984-16025)
+								frameOverride = vt < 4 ? 4 : vt < 8 ? 5 : vt < 10 ? 6 : vt < 21 ? 7 : vt < 25 ? 8 : 69;
+								victorySO = frameOverride != 69;
+								if( vt == 8 ) kd.res.SoundBank.playSe("Hit02");
+							case 2: // TY2 (16026-16088)
+								frameOverride = vt < 4 ? 5 : vt < 8 ? 6 : vt < 12 ? 7 : vt < 16 ? 8 : vt < 20 ? 9 : vt < 24 ? 10 : vt < 28 ? 11 : vt < 32 ? 3 : 69;
+								victorySO = frameOverride != 3 && frameOverride != 69;
+								if( vt == 8 ) kd.res.SoundBank.playSe("Hit02");
+							case 3: // TY3 (16090-16137)
+								frameOverride = vt < 4 ? 6 : vt < 8 ? 7 : vt < 12 ? 8 : vt < 16 ? 9 : vt < 20 ? 3 : vt < 24 ? 5 : 69;
+								victorySO = frameOverride != 69;
+								if( vt == 8 ) kd.res.SoundBank.playSe("Hit02");
+							case 4: // TY4 (16139-16200)
+								frameOverride = vt < 4 ? 6 : vt < 8 ? 7 : vt < 12 ? 8 : vt < 16 ? 9 : vt < 26 ? 10 : vt < 30 ? 11 : vt < 34 ? 7 : vt < 38 ? 6 : 69;
+								victorySO = frameOverride != 69;
+								if( vt == 12 ) kd.res.SoundBank.playSe("Hit02");
+							default: // TY0 (16204-16239)
+								frameOverride = vt < 4 ? 4 : vt < 8 ? 5 : vt < 20 ? 6 : vt < 25 ? 4 : 69;
+								victorySO = frameOverride != 69;
+								if( vt == 8 ) kd.res.SoundBank.playSe("Hit02");
+						}
+					}
 				}
 			default:
 				if( isStrikeState(actionId) ) {
@@ -1204,8 +1300,9 @@ class Fighter {
 	 */
 	function tryPickup():Bool {
 		if( battle == null || input == null || bossType == 1 || holdWeapon || holding != null || holdPending != null ) return false;
-		var pressAB = brain != null ? (input.aDown || input.bDown) : (input.pressedA || input.pressedB);
-		var pressC = brain != null ? input.cDown : input.pressedC;
+		var pressAB = brain != null ? (input.aDown || input.bDown)
+			: ((input.recentA || input.pressedA) || (input.recentB || input.pressedB)); // 拾取键臂 = A|B 按压窗 (L10814-10821)
+		var pressC = brain != null ? input.cDown : (input.recentC || input.pressedC);
 		var runAid = actionId == Aids.RUN; // 10 含空中腾空循环 (C 只查 AID)
 		if( !((pressAB && !runAid) || (pressC && runAid)) ) return false;
 		var eligible = (!airborne && (actionId == Aids.IDLE || actionId == Aids.IDLE_WINK
@@ -1237,10 +1334,13 @@ class Fighter {
 		// AI 虚拟键无新按窗口 (10411-10412: v48=v53=+153 直取, 按住期间恒视为新按)
 		// → CPU 按住 cDown 即可入/重回防御; 人类仍走 pressedC 边沿 (10498-10505 的 0<x<5 窗口)
 		var cPress = inp.pressedC || (brain != null && inp.cDown);
-		if( inp.pressedA && inp.cDown ) { grab(); return; }
-		if( inp.pressedC && inp.aDown ) { grab(); return; }
-		// 持械防御门 (L10847-10855): 空手可防; 0x89 ぶきガード 持轻武器 (∉{3,8,9,10,12,13}) 也可防
-		if( cPress && (!holdWeapon || canGuardWithWeapon()) ) { setState(Aids.GUARD); return; }
+		// A+C 抓投 (L10777-10788: v59&&v53&&+408): 新按 = 按压 1..4 tick 键计数窗 (recent*) 而非 1-tick
+		// 边沿 — 原版 L→J 分开按 (互差 ≤4 tick) 可抓; pressedA/C 分支保留给 CPU 虚拟键 (不走 sample 计数)
+		if( (inp.recentA || inp.pressedA) && inp.cDown ) { grab(); return; }
+		if( (inp.recentC || inp.pressedC) && inp.aDown ) { grab(); return; }
+		// 持械防御门 (L10847-10855): 空手可防; 0x89 ぶきガード 持轻武器 (∉{3,8,9,10,12,13}) 也可防;
+		// v50 判别式含 !+288 (L10868-10872) — 举起搬运中不可进防御
+		if( cPress && holdPartner == null && (!holdWeapon || canGuardWithWeapon()) ) { setState(Aids.GUARD); return; }
 		if( tryPickup() ) return; // C 链 11017: 拾取先于拳踢树
 		if( inp.pressedA && (!inp.bDown || groundOnly) ) { punchAttack(); return; }
 		if( inp.pressedB && (!inp.aDown || groundOnly) ) { kickAttack(); return; }
@@ -1438,6 +1538,11 @@ class Fighter {
 		if( inp == null ) return;
 		var both = (inp.pressedA && inp.bDown) || (inp.pressedB && inp.aDown);
 		if( !both ) return;
+		// 粘头状态自行跳离 (10997-11003): 同队被举者起身站立后按跳脱离搬运者头顶
+		if( carriedBy != null ) {
+			carriedBy.holdPartner = null;
+			carriedBy = null;
+		}
 		// SA=8 惯性跳门列表 {10,8,125,126,131,166,97} (10961-10968): 冲刺攻击中起跳保留 velX (跳打断)
 		var momentumJump = airborne || switch( actionId ) {
 			case Aids.RUN, Aids.DASH, Aids.RUN_KICK, Aids.RUN_PUNCH, Aids.RUN_SPIN, Aids.BOSS_COMBO: true;
@@ -2899,13 +3004,17 @@ class Fighter {
 		// 脚本强帧 (骑乘 197-199/53-57 等, C 帧索引器内直写 +204 的等价): 压过 SeqDef
 		if( frameOverride >= 0 ) frameId = frameOverride;
 
-		// +288 举人搬运帧覆盖 (sub_4097FE 基帧替换 13116-13300, 绝对帧): 立 F44 / 走 F45 /
-		// 奔 2×(tick/10%2)+46 / 跳 +348≥0?53:52 / 下落 tick≥6?53:52
+		// +288 举人搬运帧覆盖 (sub_4097FE 基帧替换 13116-13300, 绝对帧): 立 F44 恒定 /
+		// 走 46,45,47,45 四段循环 (L13190-13191: tick<10→46, 10..19→45, 20..29→47, 30..39→45) /
+		// 奔 2×(tick/10%2)+46 (F46/F48) / 跳 7/8 +348<0?52:53 / 下落 50/51 tick≥6?53:52
 		if( holdPartner != null && frameOverride < 0 ) {
 			if( aid == Aids.IDLE || aid == Aids.IDLE_WINK || aid == Aids.IDLE_LOOK ) frameId = 44;
-			else if( aid == Aids.WALK ) frameId = 45;
+			else if( aid == Aids.WALK ) {
+				var wt = tick % 40;
+				frameId = wt < 10 ? 46 : (wt < 20 ? 45 : (wt < 30 ? 47 : 45));
+			}
 			else if( aid == Aids.RUN ) frameId = 2 * (Std.int(tick / 10) % 2) + 46;
-			else if( aid == Aids.TAKEOFF ) frameId = velZ >= 0 ? 53 : 52;
+			else if( aid == Aids.TAKEOFF || aid == Aids.DASH ) frameId = velZ >= 0 ? 53 : 52;
 			else if( aid == Aids.GRAB1 || aid == Aids.GRAB2 ) frameId = tick >= 6 ? 53 : 52;
 		}
 

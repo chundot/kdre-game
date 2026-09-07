@@ -26,6 +26,8 @@ class Battle {
 	public var finished:Bool = false;
 	public var winnerTeam:Int = -1;
 	public var onFinish:(Int)->Void = null;   // 胜利队伍回调
+	public var victoryPending:Bool = false;   // 终局姿势窗口 (sub_448929 L40812-40863: 全员入 81 才转结算)
+	var victoryWait:Int = 0;
 	public var onHurt:(Fighter)->Void = null;
 	public var onKo:(Fighter)->Void = null;
 	public var onFall:(Fighter)->Void = null;
@@ -475,7 +477,12 @@ class Battle {
 		updateItems();
 		updateFx();
 
+		// 终局姿势钉位 (sub_41BEBA L20163-20173): 胜队存活成员落地且 +396 使能 (待机/走系) 即强制 81;
+		// 全员入姿势才转结算; 结算中每帧再钉 (sub_44B63F L41312)
+		if( victoryPending ) pinVictory();
+
 		// 1. 输入采样 + 意图/状态逻辑 (CPU 的 input 由 CpuBrain 填充; sub_402C05)
+		// 败者死亡链照常走完 (78/79→80 掉落/消滅, 见下方 finished 早退注释); 胜者由 81 姿势锁输入
 		for( f in fighters ) {
 			if( !inputLock && f.playerIdx >= 0 && f.input != null && f.brain == null ) f.input.sample();
 			f.tick();
@@ -1045,6 +1052,30 @@ class Battle {
 
 	/** 投技/抓持释放全部内置于 Fighter.tickState (57/58 TY 计时, 182 tick21, 59/60 受害者脚本) */
 
+	/**
+	 * 终局胜利姿势钉位 (sub_41BEBA L20163-20173 + sub_448929 L40840-40861):
+	 * +428==81 → 已入姿势; +392!=0 (空中) 或 +396==0 (输入使能关 = 攻击/受击/奔跑中) → 排队失败本帧不结束;
+	 * 否则 +432=81、+444=0。全部胜队存活成员入姿势才 finished → 结算 (复刻等价 +396 = 地面待机/走系状态)。
+	 * 600 tick 兜底防软锁 (原版理论上可无限重试, 复刻取防御上限)。
+	 */
+	function pinVictory() {
+		var all = true;
+		for( f in fighters ) {
+			if( f.team != winnerTeam || f.gone() ) continue;
+			if( f.actionId != Aids.VICTORY ) {
+				var idleish = f.actionId == Aids.IDLE || f.actionId == Aids.IDLE_WINK
+					|| f.actionId == Aids.IDLE_LOOK || f.actionId == Aids.WALK;
+				if( !f.airborne && idleish ) f.setState(Aids.VICTORY); // +432=81, +444=0 (L20171-20172)
+				else all = false;
+			}
+		}
+		victoryWait++;
+		if( !finished && (all || victoryWait > 600) ) {
+			finished = true;
+			if( onFinish != null ) onFinish(winnerTeam);
+		}
+	}
+
 	public function checkFinish() {
 		if( survivalMode ) {
 			var playerAlive = false;
@@ -1063,9 +1094,10 @@ class Battle {
 			if( !f.gone() ) aliveTeams.set(f.team, true);
 		}
 		if( Lambda.count(aliveTeams) == 1 && Lambda.count(teams) > 1 ) {
-			finished = true;
+			// C 不直接结算: 胜队存活成员逐帧强制胜利姿势 (sub_41BEBA), 全员入 81 才 sub_44B5EF 转 12
+			// (L40840-40861 任一排队失败 → v40=0 本帧不结束, 下帧重试)
+			victoryPending = true;
 			for( k in aliveTeams.keys() ) winnerTeam = k;
-			if( onFinish != null ) onFinish(winnerTeam);
 		} else if( Lambda.count(aliveTeams) == 0 ) {
 			finished = true;
 			winnerTeam = -1; // 平局

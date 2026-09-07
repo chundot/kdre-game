@@ -62,6 +62,8 @@ class FighterSprite extends h2d.Object {
 	var boxGfx:h2d.Graphics;
 
 	var curFrame:CharGraphicFrame;
+	/** 当前帧记录只读访问 (WeaponEnt.throwFrom 手部锚点等) */
+	public function frame():Null<CharGraphicFrame> return curFrame;
 
 	/** 脚底阴影 (Shadow.bmp 16x4, 可空) */
 	public var shadowGfx:Null<h2d.Bitmap> = null;

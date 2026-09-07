@@ -137,8 +137,9 @@ class MatchupState extends h2d.Object {
 		// 自创角色: 合成 CharacterDef 注入战斗 (sub_41D84A); 基础角色: 走 roster
 		S.playerDef = p0.created ? p0.toDef() : null;
 		game.p1Char = p0.baseCharId > 0 ? p0.baseCharId - 1 : 0;
-		var bl = S.battles[S.battleIdx];
-		game.p2Char = bl.length > 1 ? S.teams[bl[1]][0] : 1;
+		// 准备室记录 1 = 槽 1 同伴 (C 准备室只画 manager+11816/+11892 两条玩家侧记录, sub_45DC7E
+		// L48228-48240 — 旧写 bl[1] 敌队第一人是错的, 结算画面会显示敌人)
+		game.p2Char = S.profiles[1].baseCharId > 0 ? S.profiles[1].baseCharId - 1 : 0;
 		game.p1Pal = 0;
 		game.p2Pal = 1;
 		game.gotoBattle();

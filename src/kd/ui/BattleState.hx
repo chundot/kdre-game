@@ -89,7 +89,8 @@ class BattleState extends h2d.Object {
 	function showWinText(team:Int) {
 		if( winText != null ) return;
 		var msg = team < 0 ? "DRAW GAME" : (team == 0 ? "1P WIN!!" : (game.p2Cpu ? "CPU WIN!!" : "2P WIN!!"));
-		if( game.mode == 0 ) msg = team < 0 ? "DRAW GAME" : (game.battleTeamHasPlayer(team) ? "YOUR TEAM WIN!!" : "CPU TEAM WIN!!");
+		// battleTeams 为空 = ?battle=1 调试直入路径 (未装配编队) → 按玩家侧胜处理
+		if( game.mode == 0 ) msg = team < 0 ? "DRAW GAME" : (game.battleTeams.length == 0 || game.battleTeamHasPlayer(team) ? "YOUR TEAM WIN!!" : "CPU TEAM WIN!!");
 		if( game.mode == 3 ) msg = team < 0 ? "DRAW GAME" : "TEAM " + (team + 1) + " WIN!!";
 		if( game.mode == 4 ) msg = team == 0 ? "1P WIN!!" : "CPU TEAM WIN!!";
 		winText = new h2d.Object(battle.root);

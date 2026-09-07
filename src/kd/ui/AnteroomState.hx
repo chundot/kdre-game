@@ -23,9 +23,9 @@ import kd.res.Kd;
  *   sel==2 不可选时回 0, sel==0 不可选时回 1 (L48544-48547);
  * - 确认分派 (sub_45E773 L48569-587): 0→次战(状态15), 1→ステータス(状态14),
  *   2→ランキング(状态17), 3→きろく(状态20);
- * - 角色动作状态 +13100 (sub_45DC7E L48244-48256):
- *   有武器/掉落物 → 4; 未到最终战或第一章 → rand()%3+1 (1/2/3);
- *   否则 rand()%4+100 (100..103);
+ * - 角色动作状态 +13100 (sub_45DC7E L48244-48256): 持武器→4; (玩家队名次<3 且同场队伍>2) 或
+ *   名次==1(刚胜) → rand()%3+1 (1/2/3); 名次≥3 → rand()%4+100 (100..103);
+ *   人物 = 玩家侧两条 76B 记录 (manager+11816/+11892 = 槽0玩家+槽1同伴), 只画玩家侧 (L48228-48240);
  * - 渲染 (sub_45E773): 帧选择 = AnteroomCG[152字节/帧 基址 + (dword_4B93B0/5 或 /10 或 /3 或 /12)
  *   摆动位决定 ±1 帧]; 站位 case1/3/4: (144,112)/(176,112) flip=i==1;
  *   case2: (152,112)/(167,112) + 第二组摆人; case0x64/0x67: (160,112±3);
@@ -45,6 +45,8 @@ class AnteroomState extends h2d.Object {
 	var sel = 0;
 	var sp1:FighterSprite;
 	var sp2:FighterSprite;
+	var sp3:FighterSprite; // case2 第二组摆人 (同一对记录的另一姿态, C +13104 基址复用 L48677-48689)
+	var sp4:FighterSprite;
 	var menuRoot:h2d.Object;
 	var cursor:h2d.Bitmap;
 	var loaded = 0;
@@ -71,8 +73,18 @@ class AnteroomState extends h2d.Object {
 			}
 		}
 
-		// 原版 sub_45DC7E: +13100 依故事进度随机分派 (复刻: 无武器素材 → 1..3 / 100..103)
-		actState = game.lastRoundWinTeam >= 0 && isFinalLike() ? Std.int(Math.random() * 4) + 100 : Std.int(Math.random() * 3) + 1;
+		// +13100 分派 (sub_45DC7E L48244-48256): 持武器→4 (复刻无武器素材未接);
+		// 否则 (玩家队名次<3 且同场队伍>2) 或 名次==1(刚胜) → rand%3+1; 名次≥3 → rand%4+100
+		{
+			var rank = 1;
+			var teams = 2;
+			if( game.mode == 1 ) {
+				var S = kd.core.StoryData;
+				rank = S.playerRoundRank();
+				teams = S.battles.length > S.battleIdx ? S.battles[S.battleIdx].length : 2;
+			}
+			actState = ((rank < 3 && teams > 2) || rank == 1) ? Std.int(Math.random() * 3) + 1 : Std.int(Math.random() * 4) + 100;
+		}
 		if( actState > 103 || (actState > 3 && actState < 100) ) actState = 1;
 		// 帧基址随 tick 摆动在渲染时计算 (dword_4B93B0 = 全局 tick)
 
@@ -98,9 +110,17 @@ class AnteroomState extends h2d.Object {
 			KFont.drawText(banner, 16, 208, msg, 0);
 		});
 
-		// 双方身体贴图 (AnteroomBody%02d.bmp, 文件号 = 皮肤组+1)
-		loadBody(game.p1Char, sp -> { sp1 = sp; onLoaded(); });
-		loadBody(game.p2Char, sp -> { sp2 = sp; onLoaded(); });
+		// 双方身体贴图 (AnteroomBody%02d.bmp, 文件号 = 皮肤组+1); 第二组摆人共用同一贴图
+		loadBody(game.p1Char, sp -> {
+			sp1 = sp;
+			if( sp != null ) sp3 = cloneBody(sp, game.p1Char);
+			onLoaded();
+		});
+		loadBody(game.p2Char, sp -> {
+			sp2 = sp;
+			if( sp != null ) sp4 = cloneBody(sp, game.p2Char);
+			onLoaded();
+		});
 
 		// 2x2 菜单窗 + 选项 (sub_45E15F L48431/48451-48455)
 		UiKit.menuWindowTiles(this, 8, 18, 24, 5, true);
@@ -118,11 +138,6 @@ class AnteroomState extends h2d.Object {
 		});
 	}
 
-	/** 近似原版终章判定: 生存连胜高时进入 100 系庆祝 */
-	function isFinalLike():Bool {
-		return game.mode == 2 && game.winHistory.length >= 3;
-	}
-
 	function loadBody(charId:Int, done:FighterSprite->Void) {
 		// 文件号 = 皮肤组 + 1 (sub_45DC7E L48233: AnteroomBody%02d.bmp, %02d = sub_426550(+26)+1);
 		// 4 张图是不同姿势 (调色板完全相同), 对应 4 个皮肤组 (チーム配色)
@@ -137,6 +152,15 @@ class AnteroomState extends h2d.Object {
 			if( bmp != null ) Assets.anteroomBodyBmp.set(n, bmp);
 			done(bmp != null ? makeSprite(bmp, charId) : null);
 		});
+	}
+
+	/** 第二组摆人 (case2 专用): 从已缓存 bmp 再造一个精灵 (Assets.anteroomBodyBmp 已由首次 loadBody 填充) */
+	function cloneBody(from:FighterSprite, charId:Int):FighterSprite {
+		var def = Assets.chars[charId];
+		var n = (def.skinId % 4) + 1;
+		var bmp = Assets.anteroomBodyBmp.get(n);
+		if( bmp == null ) return null;
+		return makeSprite(bmp, charId);
 	}
 
 	function makeSprite(bmp:kd.parsers.Types.BMPImage, charId:Int):FighterSprite {
@@ -159,6 +183,8 @@ class AnteroomState extends h2d.Object {
 		if( loaded < total ) return;
 		if( sp1 != null ) setup(sp1, game.p1Char, 1);
 		if( sp2 != null ) setup(sp2, game.p2Char, -1);
+		if( sp3 != null ) setup(sp3, game.p1Char, 1);
+		if( sp4 != null ) setup(sp4, game.p2Char, -1);
 	}
 
 	function setup(sp:FighterSprite, charId:Int, facing:Int) {
@@ -274,9 +300,14 @@ class AnteroomState extends h2d.Object {
 		if( n == 0 ) return;
 		switch( actState ) {
 			case 2:
-				// case 2: (152,112)/(167,112) + 第二组摆人 (168-17j, 112+2*sway2)
-				if( sp1 != null ) place(sp1, game.p1Char, 0, 152, 112, false, frameFor(0));
-				if( sp2 != null ) place(sp2, game.p2Char, 1, 167, 112, true, frameFor(1));
+				// case 2 (L48661-48689): 主组 x=15j+152, flip=(j==0), 帧 152*((tick/10)%2+2) 交替;
+				// 第二组 (同一对记录的另一姿态) x=168-17j, y=112+2*((tick/10)%2) 上下摆动,
+				// 帧 = 基址+608 固定 (= 主帧+4), flip=(j==1), 后画盖在主组上
+				if( sp1 != null ) place(sp1, game.p1Char, 0, 152, 112, true, frameFor(0));
+				if( sp2 != null ) place(sp2, game.p2Char, 1, 167, 112, false, frameFor(1));
+				var sway2 = 112 + 2 * (Std.int(tickCount / 10) % 2);
+				if( sp3 != null ) place(sp3, game.p1Char, 0, 168, sway2, false, (frameFor(0) + 4) % n);
+				if( sp4 != null ) place(sp4, game.p2Char, 1, 151, sway2, true, (frameFor(1) + 4) % n);
 			case 100:
 				// case 0x64: (160, 112-3*n) flip=n==0
 				if( sp1 != null ) place(sp1, game.p1Char, 0, 160, 112, true, frameFor(0));

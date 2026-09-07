@@ -413,10 +413,11 @@ class DeathDownProbe {
 			if( wd.state == WeaponEnt.LIE ) { fell = true; break; }
 		}
 		check(fell, '武器从天而降落地 (state=${wd.state}, type=${wd.wtype}, power=${wd.power})');
-		// 拾取: 行走按住 A, 武器放脚边
+		// 拾取: 行走按住 A, 武器放脚边 (人类拾取门 = 按压窗 recentA/pressedA; 直接注入需自带边沿)
 		wd.x = f21.wx; wd.y = f21.wy; wd.z = 0;
 		f21.input.right = true;
 		f21.input.aDown = true;
+		f21.input.pressedA = true;
 		var picked = false;
 		for( t in 0...30 ) {
 			b12.tickBattle();
@@ -487,6 +488,12 @@ class DeathDownProbe {
 		var b14 = new Battle();
 		var f27 = makeF(0, 0), f28 = makeF(1, 1);
 		ready(b14, f27, f28, w);
+		{ // 额外敌队成员: f28 死亡不触发终局 (胜利姿势钉位会锁死拾取者, 81 无输入)
+			var f29 = makeF(2, 2);
+			b14.addFighter(f29, 1);
+			b14.placeFighter(f29, 60);
+			f29.facing = -1;
+		}
 		f28.setStateHard(Aids.HELD_SIDE); // 45 仰卧
 		f28.scriptDamage(9999, f27, null); // 致死 → ko() → 死亡前置 78/79
 		var gone14 = false;
@@ -496,13 +503,13 @@ class DeathDownProbe {
 		}
 		check(gone14, '死亡链 45→78/79→80 消滅 (tick${f28.animTick})');
 		check(b14.items.length > 0, '80 tick==1 随机掉落 (items=${b14.items.length})');
-		// 拾取: 行走按住 A 经过道具 (sub_456B0D 近距 |dx|≤16)
+		// 拾取: 按压窗语义下「按住 A 走过去」会先出拳错过窗口 — 直接置于道具上, tick1 命中近距搜索
 		if( b14.items.length > 0 ) {
 			var it14 = b14.items[0];
-			f27.wx = Std.int(it14.x * 100) - 800;
+			f27.wx = Std.int(it14.x * 100);
 			f27.wy = Std.int(it14.y * 100);
-			f27.input.right = true;
 			f27.input.aDown = true;
+			f27.input.pressedA = true; // 直接注入的按住需配边沿 (按压窗语义, L10814-10821)
 			var picked14 = false;
 			for( t in 0...60 ) {
 				b14.tickBattle();
