@@ -20,6 +20,7 @@ class BattleScene {
 	var itemSprites:Array<h2d.Bitmap> = [];
 	var weaponRoot:h2d.Object = null;             // 场上武器层 (sub_490D23; 按 wy 插入排序的近似: 统一垫在角色下)
 	var weaponSprites:Array<kd.gfx.WeaponSprite> = [];
+	var fxRoot:h2d.Object = null;
 	public var battle:Battle;
 	public var stage:kd.stage.StageView;
 	public var hud:BattleHud;
@@ -328,7 +329,7 @@ class BattleScene {
 			var candidate = Std.int(Math.random() * Assets.chars.length);
 			var used = false;
 			for( f in battle.fighters )
-				if( f != exclude && !f.dead && f.charId == candidate ) used = true;
+				if( f != exclude && !f.gone() && f.charId == candidate ) used = true;
 			if( !used ) return candidate;
 		}
 		return fallback;
@@ -515,6 +516,36 @@ class BattleScene {
 	var speedOverlay:h2d.Object = null;
 	public static var globalFrame:Int = 0;
 
+	/** 拾取消息号 → Effect01 文字格行表 (sub_41E5C9 v11 映射 L21059-21189; 格 15..27 = 32×8 文字条, 2026-09 逐像素破译) */
+	static final PICKUP_FX_ROWS:Array<Array<Array<Int>>> = [
+		[], // 0 无 (复活 21)
+		[], // 1 命中闪光 (非拾取)
+		[[20, 15]],           // 2 DEF Up!!
+		[[21, 15]],           // 3 AGL Up!!
+		[[21, 16], [18, 15]], // 4 AGL Down!! / KICK Up!!
+		[[18, 15]],           // 5 KICK Up!!
+		[[17, 15]],           // 6 PUNCH Up!!
+		[[19, 15]],           // 7 THROW Up!!
+		[[22, 15]],           // 8 HP Up!!
+		[[22, 16]],           // 9 HP Down!!
+		[[23]],               // 10 MUTEKI
+		[[24, 15]],           // 11 WEAPON Up!!
+		[[24, 19, 15]],       // 12 WEAPON THROW Up!!
+		[[25, 26, 15]],       // 13 ALL ATTACK Up!!
+		[[27, 15]],           // 14 JUMP Up!!
+		[[25, 15]],           // 15 ALL Up!!
+		[[25, 16]],           // 16 ALL Down!!
+	];
+
+	/** Effect01 格号 → 源矩形 (资源注册 L61295-61336: 8×8×8 横排换行 / 16×16×2 / 8×8×3 / 8×8×2 / 32×8×13 竖排) */
+	static function effectCellRect(c:Int):{ x:Int, y:Int, w:Int, h:Int } {
+		if( c <= 7 ) return { x: (c % 4) * 8, y: Std.int(c / 4) * 8, w: 8, h: 8 };
+		if( c <= 9 ) return { x: (c - 8) * 16, y: 16, w: 16, h: 16 };
+		if( c <= 12 ) return { x: (c - 10) * 8, y: 32, w: 8, h: 8 };
+		if( c <= 14 ) return { x: (c - 13) * 8, y: 40, w: 8, h: 8 };
+		return { x: 0, y: 48 + (c - 15) * 8, w: 32, h: 8 };
+	}
+
 	/**
 	 * 命中反馈 (sub_446744 生成门 = 实扣血>0, L39281-39305; ini 门 [Config] PutDamage
 	 * dword_4B99F0 L43016 → Config.damageDisplay):
@@ -700,6 +731,31 @@ class BattleScene {
 				}
 			}
 		}
+		// 拾取文字条 (特效池绘制 sub_441DB3 文字支 37709-37745): Effect01 28 格, 消息→文字格组合表;
+		// 属主跟随 (0,-24) 每 3tick 上浮 1px, 60tick (L37390-37400); 绘序在斗士/弹字之上 (L45368)、道具之下 (L45370)
+		if( battle.fx.length > 0 && Assets.effect01 != null && stage != null && stage.charRoot != null ) {
+			if( fxRoot == null ) fxRoot = new h2d.Object(stage.charRoot);
+			stage.charRoot.addChild(fxRoot); // 每帧重挂顶层 = C 特效画在斗士之上
+			fxRoot.removeChildren();
+			for( e in battle.fx ) {
+				var rows = e.type > 0 && e.type < PICKUP_FX_ROWS.length ? PICKUP_FX_ROWS[e.type] : null;
+				if( rows == null || rows.length == 0 || e.owner == null ) continue;
+				var ax = Math.floor(e.owner.wx / 100);
+				var ay = footY(e.owner) - 24 - Std.int(e.age / 3);
+				for( r in 0...rows.length ) {
+					var cells = rows[r];
+					var half = Std.int(cells.length * 32 / 2);
+					for( ci in 0...cells.length ) {
+						var rc = effectCellRect(cells[ci]);
+						var b = new h2d.Bitmap(Assets.effect01.sub(rc.x, rc.y, rc.w, rc.h), fxRoot);
+						b.x = ax - half + ci * 32;
+						b.y = ay + r * 8;
+					}
+				}
+			}
+		} else if( fxRoot != null ) {
+			fxRoot.removeChildren();
+		}
 		// 道具绘制 (sub_47F0B1 62591-62596): tile = Item.bmp 第 type−1 格 (16×16×8 列);
 		// 世界位 = (x−8, anchorY+y−16−z), 无影子; ≥300 起闪烁 (sub_47F04A)
 		if( battle.items.length > 0 && Assets.itemBmp != null && stage != null && stage.charRoot != null && battle.map != null ) {
@@ -754,7 +810,7 @@ class BattleScene {
 				stage.charRoot.addChild(debugGfx);
 				debugGfx.clear();
 				for( f in battle.fighters ) {
-					if( f.dead ) continue;
+					if( f.gone() ) continue;
 					var fy = footY(f);
 					// attackBox/hurtBox 的 t/b 已含 -zPx (判定空间=各自地面线), 覆盖层再减回 wz 只留帧局部偏移
 					var zOff = f.wz / 100.0;

@@ -26,14 +26,18 @@ class StatePhysicsTest {
 		var guardCorpseOk = testGuardCorpseExit();
 		var bodyProjOk = testBodyProjectileLanding();
 		var tripleOk = testVictimTripleFacing();
+		var deathRouteOk = testHp0DeathRoute();
+		var weaponRunOk = testWeaponRunDispatch();
 		var ok = seqOk && inputOk && damageOk && claimOk && guardOk && knockdownOk && crossingOk && wallOk && shadowOk
-			&& teleportOk && throwOk && dashOk && guardCorpseOk && bodyProjOk && tripleOk;
+			&& teleportOk && throwOk && dashOk && guardCorpseOk && bodyProjOk && tripleOk
+			&& deathRouteOk && weaponRunOk;
 
 		trace('[STATEPHYS] ==== ${ok ? "PASS ✓" : "FAIL ✗"} '
 			+ '(seq=$seqOk input=$inputOk dmg=$damageOk claim=$claimOk '
 			+ 'guard=$guardOk knockdown=$knockdownOk crossing=$crossingOk wall=$wallOk shadow=$shadowOk '
 			+ 'teleport=$teleportOk throw242=$throwOk dashcancel=$dashOk '
-			+ 'guardCorpse=$guardCorpseOk bodyProj=$bodyProjOk tripleFace=$tripleOk) ====');
+			+ 'guardCorpse=$guardCorpseOk bodyProj=$bodyProjOk tripleFace=$tripleOk '
+			+ 'deathRoute=$deathRouteOk weaponRun=$weaponRunOk) ====');
 		return {
 			ok: ok,
 			seq: seqOk,
@@ -184,14 +188,41 @@ class StatePhysicsTest {
 		var f = new Fighter();
 		f.maxHp = 100;
 		f.setStateHard(Aids.GUARD);
-		f.ko(); // hp=0 + dead 旗 (站立死亡边缘态)
+		f.ko(); // hp=0 (C 不置 dead — 站立死亡边缘态, docs L465)
 		// 默认 AttackButtonGuard=true → 退出另需 +444>18 驻留, 多跑几拍
 		for( _ in 0...30 ) {
 			f.tick();
 			f.commitState();
 		}
-		var ok = f.actionId == Aids.IDLE && !f.airborne && f.dead;
+		var ok = f.actionId == Aids.IDLE && !f.airborne && f.hp == 0 && !f.dead;
 		return report('防御中死亡尸体退出 77 → 站立尸 (10790-10800 无死亡门)', ok);
+	}
+
+	/** hp0+44 → 死亡前置 78: C 门是 hp 非旗标 (13069-13076), dead 只在死亡链置位 (hp0 站立仍可被命中/抓) */
+	static function testHp0DeathRoute():Bool {
+		var f = new Fighter();
+		f.setStateHard(Aids.HELD_FRONT); // 44 俯卧
+		f.hp = 0;
+		for( _ in 0...4 ) {
+			f.tick();
+			f.commitState();
+		}
+		var ok = f.actionId == Aids.DEAD_PRONE && f.dead;
+		return report('hp0+44 → 78 死亡前置且 dead 置位 (13069 按 hp 路由)', ok);
+	}
+
+	/** 持械奔跑拳/踢 → 142/143: 武器支 (11235/11639) 凌驾奔跑支, 126/125 写点不可达 */
+	static function testWeaponRunDispatch():Bool {
+		var f = new Fighter();
+		f.holdWeapon = true;
+		f.setStateHard(Aids.RUN);
+		f.dashFlag = true;
+		f.punchAttack();
+		var ok = f.subActionId == Aids.WEAPON_PUNCH;
+		f.setStateHard(Aids.RUN);
+		f.kickAttack();
+		ok = ok && f.subActionId == Aids.WEAPON_THROW; // 143 (无特技 → 默认投掷)
+		return report('持械奔跑拳/踢 → 142/143 (武器支压奔跑/空中支)', ok);
 	}
 
 	/** 169 人体弹: 首触弹起翻面 (+424=(+372<0), 17391) + 二触落 44 仰卧 (17418-17433 读 +372) */

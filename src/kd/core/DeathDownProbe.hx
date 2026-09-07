@@ -99,14 +99,14 @@ class DeathDownProbe {
 		ready(b2, f3, f4, w);
 		f3.hp = 3;
 		f3.hurtFull(3, f4, 0); // 类型 0 轻击: 站立反应, 致死无强制倒地路由
-		var standing = f3.dead && !f3.gone() && !f3.airborne;
+		var standing = f3.hp == 0 && !f3.gone() && !f3.airborne;
 		f3.hurtFull(5, f4, 1); // 死体仍可被击倒 (hurt 无 dead 门)
 		var chain2 = false;
 		while( b2.tick < 800 ) {
 			b2.tickBattle();
 			if( f3.actionId == Aids.DEAD_GONE ) { chain2 = true; break; }
 		}
-		check(standing, '站立死亡: dead 且未强制倒地 (aid=${f3.actionId})');
+		check(standing, '站立死亡: hp0 未强制倒地未置 dead (aid=${f3.actionId})');
 		check(chain2, '死体再受击倒 → 链到 80');
 
 		// ---- 3. 踩体 69/70 ----

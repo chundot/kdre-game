@@ -138,6 +138,8 @@ class Battle {
 
 	// ================= KO 掉落道具 (C +10760 池 40×8; 唯一写入源 = 80 态入口 sub_456A74, 45180-45193) =================
 	public var items:Array<{ x:Float, y:Float, z:Int, type:Int, age:Int }> = [];
+	/** 拾取文字条特效 (特效池 manager+9608 36B×32, sub_4561A5; 只实现拾取消息 type2..16): 属主跟随, 60tick 上浮 */
+	public var fx:Array<{ owner:Fighter, type:Int, age:Int }> = [];
 
 	/**
 	 * 战士消滅 (AID 80 tick==1, sub_4097FE 16257-16298): UseItem + 非空中 → 22 类均匀随机掉落。
@@ -189,43 +191,60 @@ class Battle {
 	 */
 	public function consumeItem(f:Fighter, it:{ x:Float, y:Float, z:Int, type:Int, age:Int }) {
 		var v5 = f.hasSkill(0x88) ? 2 : 1;
+		var msg = 0; // 拾取文字条消息号 (sub_41E5C9 v11, L21059-21189 → Effect01 文字格; 21 复活无文字 L21153)
 		switch( it.type ) {
-			case 1: f.defense += 15 * v5;
-			case 2: f.agl += 5 * v5;
-			case 3: { f.kick += 20 * v5; f.agl -= 5 * v5; }
-			case 4: f.kick += 15 * v5;
-			case 5: f.punch += 15 * v5;
-			case 6: f.thw += 15 * v5;
-			case 7: f.healHp((Std.random(2) == 0 ? 64 : -64) * v5); // HP ±64 各 50% (21088-21097)
-			case 8, 9, 10, 11, 12, 13: f.healHp(Std.int(255 * 100 * (it.type - 7) / 7 / 100)); // 递增血瓶组 (21188)
+			case 1: f.defense += 15 * v5; msg = 2; // DEF Up!!
+			case 2: f.agl += 5 * v5; msg = 3; // AGL Up!!
+			case 3: { f.kick += 20 * v5; f.agl -= 5 * v5; } msg = 4; // AGL Down!! + KICK Up!!
+			case 4: f.kick += 15 * v5; msg = 5; // KICK Up!!
+			case 5: f.punch += 15 * v5; msg = 6; // PUNCH Up!!
+			case 6: f.thw += 15 * v5; msg = 7; // THROW Up!!
+			case 7: // HP ±64v 各 50% (21088-21097) → HP Up!!/Down!!
+				var up = Std.random(2) == 0;
+				f.healHp((up ? 64 : -64) * v5);
+				msg = up ? 8 : 9;
+			case 8, 9, 10, 11, 12, 13: f.healHp(Std.int(255 * 100 * (it.type - 7) / 7 / 100)); msg = 8; // HP Up!! (21188)
 			case 14: // 新鲜度衰减; age<300 另 MaxHP+32 (21213-21234)
 				f.healHp(Std.int(255 * Std.int(10 * (480 - it.age) / 48) / 100));
 				if( it.age < 300 ) f.maxHp += 32;
-			case 15: f.invuln = 600 * v5; // +172 无敌计时 (10598-10612: +177 免索敌 + +176 闪烁)
-			case 16: f.weapon += 15 * v5;
-			case 17: f.wt += 15 * v5; // +510 武投 (sub_41F52F 基数, Fighter.wt)
-			case 18: { f.punch += 10 * v5; f.kick += 10 * v5; f.thw += 10 * v5; f.weapon += 10 * v5; }
-			case 19: // 3(或开武器数 4)选一 +15 (LABEL_11/13/15/30/32)
+				msg = 8;
+			case 15: f.invuln = 600 * v5; msg = 10; // MUTEKI (单条居中)
+			case 16: f.weapon += 15 * v5; msg = 11; // WEAPON Up!!
+			case 17: f.wt += 15 * v5; msg = 12; // WEAPON THROW Up!!
+			case 18: { f.punch += 10 * v5; f.kick += 10 * v5; f.thw += 10 * v5; f.weapon += 10 * v5; } msg = 13; // ALL ATTACK Up!!
+			case 19: // 3(或开武器数 4)选一 +15 → 对应文字 6/5/7/11 (L21133-21147)
 				var k = Std.random(kd.core.Config.weaponCount > 0 ? 4 : 3);
-				if( k == 0 ) f.punch += 15;
-				else if( k == 1 ) f.kick += 15;
-				else if( k == 2 ) f.thw += 15;
-				else f.weapon += 15;
-			case 20: f.jmp += 10 * v5;
+				if( k == 0 ) { f.punch += 15; msg = 6; }
+				else if( k == 1 ) { f.kick += 15; msg = 5; }
+				else if( k == 2 ) { f.thw += 15; msg = 7; }
+				else { f.weapon += 15; msg = 11; }
+			case 20: f.jmp += 10 * v5; msg = 14; // JUMP Up!!
 			case 21: { // 复活同队 AID==80 死体 (sub_4659A5 51183-51222 满状态重置)
 				var deads = fighters.filter(t -> t != f && t.dead && t.actionId == Aids.DEAD_GONE && t.team == f.team);
 				if( deads.length > 0 ) deads[Std.random(deads.length)].revive(deads[0].maxHp);
 			}
-			case 22: { // 全属性 ±(15/10) 毒/药双效 (21156-21182; +510/+518 复刻无字段略)
+			case 22: { // 全属性 ±(15/10) 毒/药双效 (21156-21182) → ALL Up!!/Down!!
 				var good = Std.random(2) == 0;
 				var a = good ? 15 : -15;
 				var b = good ? 10 : -10;
 				f.punch += a; f.kick += a; f.thw += a; f.weapon += a; f.defense += a;
 				f.agl += b; f.jmp += b;
+				msg = good ? 15 : 16;
 			}
 		}
+		if( msg > 0 ) fx.push({ owner: f, type: msg, age: 0 }); // 气泡 sub_4561A5 (L21200, 偏移 (0,-24))
 		kd.res.SoundBank.playSe("Click"); // 21201
 		items.remove(it);                 // sub_47F14A (21202)
+	}
+
+	/** 特效池逐 tick (sub_4419F6 L37313 ++age; 文字条 60tick 寿命 L37390-37400, 上浮由渲染侧按 age/3 折算) */
+	function updateFx() {
+		var i = fx.length - 1;
+		while( i >= 0 ) {
+			fx[i].age++;
+			if( fx[i].age >= 60 ) fx.splice(i, 1);
+			i--;
+		}
 	}
 
 	/** 道具逐 tick: 寿命 480, ≥300 起闪烁 (sub_47F04A 62563-62577) */
@@ -274,11 +293,13 @@ class Battle {
 		return (g == kd.stage.StageMap.PIT || g == kd.stage.StageMap.WALL) ? -1 : g * 100;
 	}
 
-	/** 武器索敌 (sub_464229 50562): 躺地 |dx|≤800/|dy|≤500/|dz|≤600; 飞行(2/5, 球含3) |dx|≤1600/|dz|≤2400; 取最近 */
-	public function findWeaponNear(f:Fighter, aerial:Bool):WeaponEnt {
+	/** 武器索敌 (sub_464229 50562): 躺地 |dx|≤800/|dy|≤500/|dz|≤600; 飞行(2/5, 球含3) |dx|≤1600/|dz|≤2400; 取最近。
+	 *  allowLie=false (斗士空中, sub_425D30 门 L50606) 时跳过躺地武器 */
+	public function findWeaponNear(f:Fighter, aerial:Bool, allowLie:Bool = true):WeaponEnt {
 		var best:WeaponEnt = null, bd = 0x7fffffff;
 		for( w in weapons ) {
 			if( !w.active ) continue;
+			if( w.state == WeaponEnt.LIE && !allowLie ) continue;
 			var flying = w.state == WeaponEnt.FLY || w.state == WeaponEnt.HOVER || (w.wtype == 12 && w.state == WeaponEnt.ROLL);
 			if( w.state != WeaponEnt.LIE && !flying ) continue;
 			if( flying && !aerial && w.state != WeaponEnt.ROLL ) continue; // 飞行武器只有空中能接
@@ -342,7 +363,7 @@ class Battle {
 		if( w.wtype == 12 ) {
 			var best:Fighter = null, bd = 0x7fffffff;
 			for( t in fighters ) {
-				if( t == f || t.dead || t.team == f.team ) continue;
+				if( t == f || t.gone() || t.team == f.team ) continue;
 				var d = Std.int(Math.abs(t.wx - f.wx)) + Std.int(Math.abs(t.wy - f.wy));
 				if( d < bd ) { bd = d; best = t; }
 			}
@@ -384,7 +405,7 @@ class Battle {
 			for( i in 0...fighters.length ) {
 				if( i >= w.hitReg.length ) break;
 				var f = fighters[i];
-				if( f.dead || f == w.thrower || w.hitReg[i] || f.invuln > 0 ) continue;
+				if( f.gone() || f == w.thrower || w.hitReg[i] || f.invuln > 0 ) continue;
 				// 接击支 (L40681-40691): +222 A键窗口 + 武器空中(+172) + 非爆炸 + 方向门 → sub_4238DE 接住收编
 				if( w.state == WeaponEnt.FLY && w.thrown && f.catchTimer > 0 ) {
 					// 方向门 (L40683-40685 有符号 vx): vx==0 恒可接; 朝右要 vx≤0 / 朝左要 vx≥0 — 只接朝自己飞来的
@@ -436,6 +457,7 @@ class Battle {
 		if( !finished ) updateCamera();
 		tick++;
 		updateItems();
+		updateFx();
 
 		// 1. 输入采样 + 意图/状态逻辑 (CPU 的 input 由 CpuBrain 填充; sub_402C05)
 		for( f in fighters ) {
@@ -470,7 +492,7 @@ class Battle {
 		// 4. 伤害地面结算 (sub_42455B 站立/倒卧路径: 触发掩码 bit0, 每 tick; 击飞弧线自然分隔)
 		if( map != null && map.data != null ) {
 			for( f in fighters ) {
-				if( f.dead || f.airborne || f.damageCooldown > 0 ) continue;
+				if( f.gone() || f.airborne || f.damageCooldown > 0 ) continue;
 				var def = map.damageFloorAt(Std.int(f.wx / 100), Std.int(f.wy / 100));
 				if( def != null && (def.flags & 1) != 0 ) f.applyDamageFloor(def);
 			}
@@ -517,11 +539,11 @@ class Battle {
 	 */
 	function detectAttacks() {
 		for( atk in fighters ) {
-			if( atk.dead ) continue;
+			if( atk.gone() ) continue;
 			var ab = atk.attackBox();
 			if( ab == null ) continue;
 			for( tgt in fighters ) {
-				if( tgt == atk || tgt.dead ) continue;
+				if( tgt == atk || tgt.gone() ) continue;
 				if( tgt.team == atk.team && !friendlyFire ) continue; // 同队不伤 (みかたどうし OFF)
 				if( tgt.invuln > 0 ) continue;
 				// 2.5D 纵深容差: |Δwy|/100 ≤ 攻方 +250 (38308-38319; 出招公共段默认 5, 部分招 6..12)
@@ -585,7 +607,7 @@ class Battle {
 			if( t == null ) continue;
 			// C +272 是同 tick 临时标志 (sub_402C05 入口 10371-10374 清零, 命中 12416 置位,
 			// 战斗循环 40969-40976 同拍消费): 命中拍受害反应非 15 即放弃, 无等待窗 (旧 40 tick 建模偏差)
-			if( f.dead || t.dead || t.heldBy != null || t.team == f.team || f.holding != null ) {
+			if( f.gone() || t.gone() || t.heldBy != null || t.team == f.team || f.holding != null ) {
 				f.holdPending = null;
 				continue;
 			}
@@ -772,6 +794,7 @@ class Battle {
 		var w = f.heldWeapon;
 		var t = w != null ? w.wtype : 0;
 		var base = t == 1 ? f.punchVal() : f.weaponVal();
+		if( f.dashFlag ) base += Std.int(f.aglVal() * base / 250); // +237 冲刺加成 (L27441; 170/174/175 同式 L31317 区)
 		if( f.airborne ) base += Std.int(f.jmpVal() * base / 250);
 		if( w == null ) return base;
 		var d = Std.int(base * w.power / 100) + 50;
@@ -911,7 +934,7 @@ class Battle {
 		var range = bt == 1 ? 3200 : bt == 2 ? 1200 : bt == 3 ? 2400 : 1600;
 		var fdir = f.facing > 0 ? 1 : -1;
 		for( t in fighters ) {
-			if( t == f || t.dead || t.team == f.team ) continue;
+			if( t == f || t.gone() || t.team == f.team ) continue;
 			if( t.invuln > 0 || t.heldBy != null || t.holding != null ) continue; // +304 正抓着人不可被抓 (39650); +288 背负/+292 冻结复刻未建模
 			var aid = t.actionId;
 			if( aid >= 123 ) continue;
@@ -932,7 +955,7 @@ class Battle {
 	/** 134 近身重击索敌 (sub_474032 56905-56951): 目标须 AID==15 弯腰态且不同队, |Δwx|<3200, |Δwz|≤1699, |Δwy|≤599 (原版按 /100 除法量化) */
 	public function findBendTarget(f:Fighter):Fighter {
 		for( t in fighters ) {
-			if( t == f || t.dead || t.team == f.team ) continue;
+			if( t == f || t.gone() || t.team == f.team ) continue;
 			if( t.actionId != Aids.HIT_BEND ) continue;
 			if( Math.abs(t.wx - f.wx) >= 3200 ) continue;
 			if( Math.abs(t.wz - f.wz) > 1699 || Math.abs(t.wy - f.wy) > 599 ) continue; // /100≤16 → ≤1699, /100≤5 → ≤599 (56929-56933)
@@ -944,7 +967,7 @@ class Battle {
 	/** 举起索敌 (sub_446814 39307-39361): 44/45 且 pending 同值, |dx|≤600 |dy|≤500 wz 相等, 存活非+177 非被举; 无队伍过滤 */
 	public function findLiftTarget(f:Fighter):Fighter {
 		for( t in fighters ) {
-			if( t == f || t.dead || t.carriedBy != null ) continue;
+			if( t == f || t.gone() || t.carriedBy != null ) continue;
 			if( t.actionId != Aids.HELD_FRONT && t.actionId != Aids.HELD_SIDE ) continue;
 			if( t.subActionId != t.actionId ) continue; // +428==+432 (39317 区)
 			if( t.invuln > 0 ) continue; // +177
@@ -971,7 +994,7 @@ class Battle {
 		for( t in fighters ) {
 			if( t == f || t.team == f.team ) continue;
 			if( t.actionId != Aids.HELD_FRONT && t.actionId != Aids.HELD_SIDE ) continue;
-			if( t.dead || t.carriedBy != null || t.steppedBy != null || t.invuln > 0 ) continue;
+			if( t.gone() || t.carriedBy != null || t.steppedBy != null || t.invuln > 0 ) continue;
 			if( Math.abs(t.wz - f.wz) > 1600 || Math.abs(t.wx - f.wx) >= 600 || Math.abs(t.wy - f.wy) > 500 ) continue;
 			var d = t.wx - f.wx; if( d < 0 ) d = -d;
 			if( d < bd ) { bd = d; best = t; } // 取 |dx| 最近
