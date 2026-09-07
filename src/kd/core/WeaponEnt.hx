@@ -48,6 +48,7 @@ class WeaponEnt {
 	public var ay:Int = 0;                   // +148
 	public var az:Int = 0;                   // +152
 	public var phase:Int = 0;                // +156 相位 tick (状态迁移清 0)
+	public var bounces:Int = 0;              // +180 触地计数 (弹跳次数; 停场/重抛/反弹清 0)
 	public var lastState:Int = -1;           // sub_4914CC +12/+16 搬运检测用
 	public var spin:Int = 0;                 // +80 type3/球自旋累加 (帧=+80/1000+27 / +80/500+165, ≥4000 归 0)
 	public var dir:Int = 1;                  // +164 朝向镜像
@@ -182,6 +183,8 @@ class WeaponEnt {
 		thrown = true;
 		hitOk = true;
 		blink = false;
+		roll = 0; // 重掷清滚动位 (球滚中再拾再掷不得延续贴地滑)
+		bounces = 0;
 		if( isBomb(wtype) ) fuse = 300 + Std.random(300); // 引信 300..599 tick (L71579-71581)
 		dir = f.facing > 0 ? 1 : 0;
 		var dirS = dir == 0 ? -1 : 1; // +164 是 0/1 朝向码, 速度须用带符号朝向
@@ -245,8 +248,9 @@ class WeaponEnt {
 		phase++;
 		switch( state ) {
 			case LIE:
-				// state0 else 支 (L74460-74472): 每 tick +20 重写为姿势表姿势类 7 列 (躺地图按类型);
+				// state0 else 支 (L74460-74472): 每 tick 清全部速度/加速度/+168, +20 重写为姿势表姿势类 7 列 (躺地图按类型);
 				// +22 不清 (type9/10 投掷落地的变体残量保留, 再拾时 L74523 清 0)
+				vx = vy = vz = ax = ay = az = 0;
 				frame = heldFrame(wtype, 7);
 				if( isBomb(wtype) && fuse > 0 ) {
 					fuse--;
@@ -259,6 +263,19 @@ class WeaponEnt {
 					if( fuse <= 0 ) explode();
 				}
 			case FLY:
+				if( roll == 1 ) {
+					// 贴地滚/滑 (C state2+76=1 与 8/9/10 触地滑行: 无摩擦保 vx, L73280-73285)
+					x += vx; y += vy;
+					updateTypeFrame();
+					var gr = battle.groundZAt(x, y);
+					if( gr < 0 ) { state = LIE; return; } // 滚入坑 → 躺坑底 (L72962-72970) 计入丢失
+					z = -gr;
+					var gn = battle.groundZAt(x + vx, y + vy);
+					if( gn >= 0 && gn - gr > 800 ) vx = -Std.int(vx / 2); // 撞骤升地形折半反向
+					else if( gn >= 0 ) z = -gn;
+					if( x < 0 || x > battle.fieldWidth() * 100 || y < 0 || y > battle.fieldDepth() * 100 ) park();
+					return;
+				}
 				vx += ax; vy += ay; vz += az;
 				x += vx; y += vy; z += vz;
 				updateTypeFrame();
@@ -267,26 +284,47 @@ class WeaponEnt {
 					if( fuse <= 0 ) { explode(); return; }
 				}
 				var g = battle.groundZAt(x, y);
+				// 撞墙 (前方格地面骤升越过弹道, C sub_495368 步进扫地形 L73005-73078 → sub_494754):
+				// |vx| 钳 500、速度折半反向、转滚动
+				var gn2 = battle.groundZAt(x + vx, y + vy);
+				if( gn2 >= 0 && g >= 0 && -z <= gn2 && gn2 - g > 800 ) {
+					var wvx = vx > 500 ? 500 : (vx < -500 ? -500 : vx);
+					vx = -Std.int(wvx / 2);
+					vy = Std.int(vy / 2);
+					vz = Std.int(vz / 2);
+					ax = ay = 0;
+					state = ROLL;
+					hitOk = false;
+					thrown = false;
+					bounces = 0;
+					phase = 0;
+					return;
+				}
 				// 落地 = 向下穿越地面平面 (高度 -z 降到 ≤ g; 平射弹 vz=0/az=0 永不触发)
 				if( g >= 0 && vz >= 0 && -z <= g ) land(g);
 				if( x < 0 || x > battle.fieldWidth() * 100 || y < 0 || y > battle.fieldDepth() * 100 ) {
-					// 出场 → 重生 (C 计入 byte_4B997C 丢失, 简化为直接重生)
-					toRespawn();
+					// 出场 → 停场 (C L73131-73141: x=−32000 躺地计入丢失; 全槽丢失才整批重生)
+					park();
 				}
 			case ROLL:
 				x += vx; y += vy;
-				vx = Std.int(vx * 85 / 100);
-				vy = Std.int(vy * 85 / 100);
+				if( roll != 1 ) { // 滚动摩擦 (state3); 贴地滑 (roll==1) 无摩擦
+					vx = Std.int(vx * 85 / 100);
+					vy = Std.int(vy * 85 / 100);
+				}
 				updateTypeFrame(); // state2/3 共用类型帧块 (L73457-73459 → L73756-74197)
 				var g2 = battle.groundZAt(x, y);
-				if( g2 < 0 ) { toRespawn(); return; } // 滚入坑/场外
+				if( g2 < 0 ) { state = LIE; return; } // 滚入坑/场外 → 躺坑底 (L72962-72970)
 				z = -g2;
-				if( Math.abs(vx) < 50 && Math.abs(vy) < 50 ) {
+				var gn3 = battle.groundZAt(x + vx, y + vy);
+				if( gn3 >= 0 && gn3 - g2 > 800 ) { vx = -Std.int(vx / 2); vy = Std.int(vy / 2); }
+				if( roll != 1 && Math.abs(vx) < 50 && Math.abs(vy) < 50 ) {
 					vx = vy = 0;
 					state = LIE;
 					hitOk = false;
 					thrown = false;
 				}
+				if( x < 0 || x > battle.fieldWidth() * 100 || y < 0 || y > battle.fieldDepth() * 100 ) park();
 			case HOVER: // AID94 吸附悬浮 (sub_494D01 mode0), bob 动画
 			case RESPAWN:
 				timer--;
@@ -358,7 +396,14 @@ class WeaponEnt {
 		}
 	}
 
-	/** 落地 (L73764-74198): type2/13 转滚动, type3 自旋滚, type8/9/10 减速滚, 其余直接躺地; 弹跳音按类型 (L73157-73235) */
+	/**
+	 * 触地 (C sub_495368 L73146-73353 逐类型): 公共 = 弹跳音 + z 吸附 + ax=ay=0 + type11/13 引信 −20 (每次触地);
+	 * 弹跳计数 +180 先比较后 ++。分类型:
+	 *   0,1,4,5,6,11 停止组: 弹1 vx×75%/vy÷2/vz=−250/az30, 弹2 vz=−200 转滚 (弹3 停被滚动接管);
+	 *   7 石: 触地即转滚;  2,3,13: 弹1 −250/弹2 −200/弹3 贴地滚 (vx==0 停);
+	 *   8,9: 弹1 vx×90%/vy×75%/vz=−250, 之后贴地滑 (保 vx);  10 岩: 触地即滑;
+	 *   12 球: 每触 +168=0 + 矢量反射 (a2=0 恒等近似: |vz|≥0.3px → vz 取反×0.85/vx,vy×0.85, 否则转滚)。
+	 */
 	function land(g:Int) {
 		z = -g;
 		kd.res.SoundBank.playSe(switch( wtype ) {
@@ -370,22 +415,88 @@ class WeaponEnt {
 			case 8, 9, 10: "Down01";
 			default: "Bound02";
 		});
-		if( thrown ) {
-			thrown = false; // 落地物理清 +172 空中标志 (L72965/73246/73276/73284)
-			// 投掷落地: 可再拾 (state0) 或滚转; 命中登记清零由再拾后的 throwFrom 重置
-			if( wtype == 2 || wtype == 13 || wtype == 3 || wtype == 8 || wtype == 9 || wtype == 10 ) {
-				state = ROLL;
-				vx = Std.int(vx / 2);
-				roll = 0;
-				return;
-			}
-			hitOk = false;
-		} else {
-			// 开局从天而降
+		ax = ay = 0; // 触地清水平加速度 (L73195-73197)
+		if( isBomb(wtype) && fuse > 0 ) {
+			fuse -= 20; // 引信触地 −20 (每次, L73182-73193)
+			if( fuse <= 0 ) { explode(); return; }
+		}
+		if( !thrown ) { // 开局从天而降 (+172=0: 直接躺地)
 			state = LIE;
 			vx = vy = vz = 0;
 			az = 0;
+			return;
 		}
+		switch( wtype ) {
+			case 0, 1, 4, 5, 6, 11:
+				if( bounces == 0 ) {
+					vx = Std.int(vx * 75 / 100);
+					vy = Std.int(vy / 2);
+					vz = -250; az = 30; // 50×1−300 (L73287-73319)
+				} else { // 弹2: vz=−200 + 转滚 — 复刻取滚动落点
+					state = ROLL;
+					vz = az = 0;
+					thrown = false;
+					phase = 0;
+				}
+			case 7: // 石: ++ 跳变 → 触地即转滚 (L73289-73319)
+				state = ROLL;
+				vz = az = 0;
+				thrown = false;
+				phase = 0;
+			case 2, 3, 13: // 弹1/弹2 同通用式; 弹3 贴地滚 (+76=1 无摩擦, L73263-73279)
+				if( bounces < 2 ) {
+					vz = bounces == 0 ? -250 : -200;
+					az = 30;
+				} else if( vx == 0 ) {
+					state = LIE;
+					vz = az = 0;
+					thrown = false;
+				} else {
+					roll = 1;
+					vz = az = 0;
+					thrown = false;
+				}
+			case 8, 9: // 弹1 vx×90%/vy×75%/vz=−250; 之后保 vx 贴地滑 (L73280-73308)
+				if( bounces == 0 ) {
+					vx = Std.int(vx * 90 / 100);
+					vy = Std.int(vy * 75 / 100);
+					vz = -250; az = 30;
+				} else {
+					roll = 1;
+					vz = az = 0;
+					thrown = false;
+				}
+			case 10: // 岩: 永不弹跳, 触地即滑 (L73250/73282-73285)
+				roll = 1;
+				vz = az = 0;
+				thrown = false;
+			case 12: // 球矢量反射 (L73198-73249; a2=0 恒等反射近似): 反弹分量 ≥0.3px → 弹起, 否则转滚
+				hitOk = false; // 每触 +168=0
+				var ivz = vz != 0 ? vz : Std.int(Math.abs(vx)); // vz==0 45° 兜底 (L73206-73213)
+				if( Math.abs(ivz) >= 30 ) {
+					vx = Std.int(vx * 85 / 100);
+					vy = Std.int(vy * 85 / 100);
+					vz = -Std.int(ivz * 85 / 100);
+					az = 30;
+					thrown = true;
+				} else {
+					roll = 1;
+					vz = az = 0;
+					thrown = false;
+				}
+		}
+		bounces++;
+	}
+
+	/** 出场停场 (C L73131-73141: x=−32000,y=−24000 躺地, 计入丢失; 全槽丢失才整批重生 sub_49507B) */
+	function park() {
+		x = -32000; y = -24000; z = 0;
+		vx = vy = vz = ax = ay = az = 0;
+		state = LIE;
+		thrown = false;
+		hitOk = false;
+		roll = 0;
+		blink = false;
 	}
 
 	/** 爆炸 (state8 入口, sub_4967E4 case 8 74383-74455): 无专属范围 — 复用通用命中矩形管线,

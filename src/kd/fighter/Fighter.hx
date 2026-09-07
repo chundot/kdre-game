@@ -518,10 +518,11 @@ class Fighter {
 					setState(Aids.WALK);
 				}
 			case Aids.HELD_FRONT2, Aids.HELD_BACK2:
-				// 54/55 被持 (15673-15730): 无挣脱输入; 持人者释放/超时 >120 → 75
+				// 54/55 被持 (15673-15730): 无挣脱输入; 持人者释放/超时 >120 → 75 (55 超时清自身约束 15718-15721)
 				if( heldBy == null || heldBy.holding != this || animTick > 120 ) {
 					if( heldBy != null ) heldBy.holding = null;
 					heldBy = null;
+					conMask = 0;
 					setState(Aids.HOLD_WAIT);
 				}
 			case Aids.CONVULSE, Aids.CONVULSE2:
@@ -2550,7 +2551,7 @@ class Fighter {
 	 * 通过 → +436 = 击退方向 (12294), 速度按 sub_4097FE 各受击态入口表 /
 	 * 17..25 系按命中描述符 (sub_424B7E 24239-24253) 写入, 下 tick 生效。
 	 */
-	function reactTo(aid:Int, type:Int, dir:Int, forceState = false) {
+	public function reactTo(aid:Int, type:Int, dir:Int, forceState = false) {
 		switch( actionId ) {
 			case 55, 61, 78, 79, 136, 137, 138:
 				return;
@@ -2947,7 +2948,23 @@ class Fighter {
 		var f = currentFrame();
 		if( f == null ) return null;
 		var hb = f.hitBox;
-		if( hb.right - hb.left <= 0 ) return null;
+		if( hb.right - hb.left <= 0 ) {
+			// 武器矩形回退 (sub_443B2A L38289-38294): 斗士帧攻击矩形全零且持械 (sub_426910) →
+			// 改用 WeaponCG 当前姿势帧矩形 (sub_491709 L71352-71388: +20 帧按持械姿势表, 朝向镜像)
+			if( holdWeapon && heldWeapon != null ) {
+				var pc = f.poseClass;
+				if( pc == 0 ) return null; // 姿势类 0 不画武器 (sub_40230C 10188) → 无攻击框
+				var wf = kd.core.WeaponEnt.heldFrame(heldWeapon.wtype, pc);
+				var wl = kd.res.Assets.weaponCg;
+				if( wf <= 0 || wf >= wl.length ) return null;
+				var whb = wl[wf].hitBox;
+				if( whb.right - whb.left <= 0 ) return null;
+				var fl = facing > 0 ? -whb.right : whb.left;
+				var fr = facing > 0 ? -whb.left : whb.right;
+				return { l: x + fl, t: -zPx() + whb.top, r: x + fr, b: -zPx() + whb.bottom };
+			}
+			return null;
+		}
 		var l = facing > 0 ? -hb.right : hb.left;
 		var r = facing > 0 ? -hb.left : hb.right;
 		return { l: x + l, t: -zPx() + hb.top, r: x + r, b: -zPx() + hb.bottom };
@@ -3067,6 +3084,19 @@ class Fighter {
 		dispX = h.dispX; // 被持者镜头贡献随攻方 (C L18247 同步 +388)
 		var fdir = h.facing > 0 ? 1 : -1;
 		if( actionId == Aids.HELD_AIR && h.bossType == 1 ) return; // 美铃骑乘: 位置由 59 脚本每 tick 自同步 (14163-14227)
+		if( actionId == Aids.HELD_FRONT2 || actionId == Aids.HELD_BACK2 ) {
+			// 54/55 固定抱持 (C 52/53 每 tick 重写约束 (1,-16,1,0,0,0), 不消费残留约束):
+			// 掠过 conMask 支 — 57/58 链遗留的旧约束不得劫持 54/55 定位 (错位根因之一), 直接清
+			conMask = 0; conX = conY = conZ = 0;
+			wx = h.wx + fdir * 1600;
+			if( actionId == Aids.HELD_BACK2 ) facing = fdir; // 55 朝向每 tick 同步持人者 (15712); 54 朝向永不改
+			wy = h.wy;
+			wz = h.wz; // 复刻近似: 52/53 约束无 z 对 (z 自由+重力), 地形起伏下钉持人者高更稳
+			velX = velY = velZ = 0;
+			bufX = bufY = 0;
+			decX = decY = 0;
+			return;
+		}
 		if( conMask != 0 ) {
 			// C 公式: +372 = 100×((攻+424==0)-(攻+424!=0))×off + 攻坐标 - 我坐标 (16824-16846)
 			var flip = h.facing < 0 ? 1 : -1; // +424: 0=左 → 正偏移系数

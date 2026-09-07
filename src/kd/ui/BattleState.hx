@@ -66,6 +66,11 @@ class BattleState extends h2d.Object {
 		battle.start(game.app);
 		// 原版准备态不暂停模拟: 玩家可操作
 		battle.pauseLogic = false;
+		#if js
+		// ?dbg=1: 暴露 Game 手柄 (组队/模式逻辑验证用; BattleScene 侧另有 window.kdbg)
+		if( js.Browser.location.search.indexOf("dbg=1") >= 0 )
+			Reflect.setField(js.Browser.window, "kdgame", game);
+		#end
 	}
 
 	/** 呼语切片显示 (READY?=0 / FIGHT!!=1), 位置 (124,68) 同 sub_44E5BA */

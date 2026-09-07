@@ -435,7 +435,23 @@ class Battle {
 					if( dmg <= 0 ) dmg = 1;
 				}
 				f.hurt(dmg, w.thrower != null ? w.thrower : f, w.kType);
-				if( w.state == WeaponEnt.FLY ) w.vx = -Std.int(w.vx / 2); // 偏转 (sub_494257 → state7, 复刻留 FLY 近似)
+				// 命中反弹 (sub_494754 L72535-72545 + 调用方续写 L72430-72433): 非滑行武器 →
+				// |vx||vy| 钳 500 → pending 滚动 + vx=−vx/2、vy/2、vz/2、ax=ay=0、+168=0 → 再各半
+				// = 净 vx=−vx/4, vy=/4, vz=/2; +172 则 az=30。state7 重抛支复刻未建模 (无 state7)
+				if( w.state == WeaponEnt.FLY ) {
+					var rvx = w.vx > 500 ? 500 : (w.vx < -500 ? -500 : w.vx);
+					var rvy = w.vy > 500 ? 500 : (w.vy < -500 ? -500 : w.vy);
+					w.state = WeaponEnt.ROLL;
+					w.vx = -Std.int(rvx / 4);
+					w.vy = Std.int(rvy / 4);
+					w.vz = Std.int(w.vz / 4);
+					w.ax = w.ay = 0;
+					if( w.thrown ) { w.az = 30; }
+					w.hitOk = false;
+					w.thrown = false;
+					w.bounces = 0;
+					w.phase = 0;
+				}
 			}
 		}
 	}
@@ -500,12 +516,7 @@ class Battle {
 
 		// 5. 攻击判定 (抓持释放已内置于 Fighter.tickState) + 抱持待命结算
 		// 段首 memset 扫描: 机推进且段首 tick → 该攻方所有旧命中条目重获再击资格 (C +453[8] 全清)
-		for( i in 0...fighters.length ) {
-			var mf = fighters[i];
-			if( mf.machineRan && isMemsetTick(mf) )
-				for( e in lastHit )
-					if( e.atkIdx == i ) e.armed = true;
-		}
+		armMemsetClaims();
 		detectAttacks();
 		resolveHolds();
 
@@ -588,6 +599,15 @@ class Battle {
 			atk.bufX = Std.int(atk.bufX / -2);
 			atk.velZ = -300;
 		}
+		// 135 冲刺体命中支 (sub_407756 攻方侧 L12419-12426): 撞到任何人当 tick 自身也离场 —
+		// sub_41261C 直扣 rand%10+1 (无反应) + 待执行 34 (+436=(a3+12==0) → 反向) = 反向撞飞
+		// (34 入场 ±200/-500/g40; 复刻缺此支时 135 冲满 240 tick 才停)
+		if( atk.actionId == Aids.CONVULSE ) {
+			atk.hp -= Std.random(10) + 1;
+			if( atk.hp < 0 ) atk.hp = 0;
+			if( atk.hp == 0 ) atk.ko();
+			atk.reactTo(Aids.LAUNCH_L, 2, -atk.facing);
+		}
 		// 169 人体弹命中第三方 (12533/12563): 弹体 +436=1 (触地 ++→2 → 不反弹直接 44/45) + 空中 vx/=2
 		if( atk.actionId == Aids.BODY_PROJECTILE ) {
 			atk.stateArg0 = 1;
@@ -619,6 +639,7 @@ class Battle {
 			// 受害者带 hitStop 时 pending 提交不了, 持人者配对检查 (52↔54) 会立刻超时解散
 			f.setStateHard(front ? Aids.HOLD_FRONT : Aids.HOLD_BACK);
 			t.setStateHard(front ? Aids.HELD_FRONT2 : Aids.HELD_BACK2);
+			t.conMask = 0; t.conX = t.conY = t.conZ = 0; // 54/55 定位走固定抱持, 不吃 57/58 链遗留约束
 			t.heldBy = f;
 			f.holding = t;
 			kd.res.SoundBank.playSe("Tsukami");
@@ -765,22 +786,35 @@ class Battle {
 	}
 
 	/**
+	 * 段首 memset 扫描 (C +453..460 全清语义): 攻方机推进且当前处于清槽点 → 其全部命中条目重获资格。
+	 * 清槽点 = 各攻击/受击撞人 case 的 tick1 memset + 连打系周期 memset (isMemsetTick)。
+	 */
+	function armMemsetClaims() {
+		for( i in 0...fighters.length ) {
+			var mf = fighters[i];
+			if( mf.machineRan && isMemsetTick(mf) )
+				for( e in lastHit )
+					if( e.atkIdx == i ) e.armed = true;
+		}
+	}
+
+	/**
 	 * 命中冷却 (C +453..460/+461..468 槽, 2026-09 逐行核实):
 	 * 普通招 = 动作域封锁 — 命中写槽 +452 (每招 tick1 重置 255 哨兵 13090), 255 被递减环显式跳过
-	 * (11908-11912) = 本动作内永久封锁, 直到该招 case tick1 memset 清槽 (等效: 换动作 serial 解封)。
-	 * 连打系无冷却概念, 靠 case 周期 memset 破封锁 — 复刻按攻方 animTick 落在清槽表即解封:
-	 *   144 每 4 tick (28697); 145 默认/变体2/3 每 4 tick (29158/29229/29367; 变体1 周期7/变体4 周期6 近似取默认);
-	 *   166 tick 2/8/16/22 (30936-30942, 间隔 6/8/6)。
-	 * 真冷却 = tick1 写 +452 值, 每 tick 递减到 0 恢复可命中: 147=12 (29560), 204=5 (34350), 205=8 (34447);
-	 *   154/155/156/202 仅 BO2/3 = 8/5/10/8 (29783/29857/29926/34694, 否则 255 封锁); 201 恒 255 (34599) 单次。
+	 * (11908-11912) = 永久封锁; **槽残留跨动作有效** (50/3/4 等非攻击态不清槽), 仅当攻方进入
+	 * 带 tick1 memset 的动作 (全部近战招/135/受击撞人系) 时整批清槽 — 旧「任意 setState 换 serial
+	 * 即解封」模型不等价 (跳攻命中倒地者的第二次判定因此漏进)。连打系无冷却概念, 靠 case 周期
+	 * memset 破封锁: 144 每 4 tick (28697); 145 默认/变体2/3 每 4 tick; 166 tick 2/8/16/22 (30936-30942)。
+	 * 真冷却 = tick1 写 +452 数值, 每 tick 递减到 0 恢复可命中: 147=12 (29560), 204=5 (34350), 205=8 (34447);
+	 *   154/155/156/202 仅 BO2/3 = 8/5/10/8 (否则 255 封锁); 201 恒 255 (34599) 单次。
 	 * 57/58 不走命中扫描 (tick1 脚本直扣 + 受害侧变体续伤), 12 仅为复刻多段近似。
 	 */
 	function claimHit(atk:Fighter, tgt:Fighter):Bool {
 		var key = fighters.indexOf(atk) + ":" + fighters.indexOf(tgt);
 		var e = lastHit.get(key);
-		if( e != null && e.serial == atk.actionSerial ) {
-			if( e.until > tick ) return false;
-			// 同动作再击: 冷却 0 的多段招须等段首 memset 重发资格 (armed; C +453 槽清零后保持到再命中)
+		if( e != null ) {
+			if( e.until > tick ) return false; // 真冷却 (+452 数值递减窗)
+			// 动作域封锁 255: 即使换了动作也保持, 仅 memset tick (armed) 重发资格
 			if( e.until <= 0 && !e.armed ) return false;
 		}
 		var cd = cooldownOf(atk);
@@ -805,7 +839,14 @@ class Battle {
 	 * (冻结中段机停 L12652, memset 不执行); 置 armed 的时点在 tickBattle 统一扫, 命中时消耗。 */
 	function isMemsetTick(atk:Fighter):Bool {
 		var t = atk.animTick;
-		return switch( atk.actionId ) {
+		var aid = atk.actionId;
+		// tick1 memset 组 (各攻击 case 入口 25797/26169/26901/26959/27997 区 + 受击撞人 17-25/61
+		// 15040/15051/15074/14914 + 特技支 13342): 全部近战招 123..205 与下列 <123 攻击者
+		if( t == 1 && ((aid >= 123 && aid <= 205)
+			|| (aid >= 17 && aid <= 25) || aid == 61 || aid == 85 || aid == 86 || aid == 88 || aid == 91 || aid == 97) )
+			return true;
+		// 连打系周期 memset
+		return switch( aid ) {
 			case 144, 145: t % 4 == 0;
 			case 166: t == 2 || t == 8 || t == 16 || t == 22;
 			case 181: atk.type == 2 ? (t == 4 || t == 11 || t == 18) : t % 4 == 0;

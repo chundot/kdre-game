@@ -165,9 +165,16 @@ class StatePhysicsTest {
 		atk.setStateHard(124);
 		var first = battle.claimHit(atk, tgt);
 		var duplicate = battle.claimHit(atk, tgt);
-		atk.setStateHard(124); // 同 AID 的新动作也必须获得新 serial
-		var nextAction = battle.claimHit(atk, tgt);
-		return report('claimHit 同 serial 拒绝、换动作 serial 后允许', first && !duplicate && nextAction);
+		// C +453[m]=255 永久封锁跨动作残留: 换到非攻击动作不解封 (跳攻命中倒地者双伤根因)
+		atk.setStateHard(3);
+		var nonAttack = battle.claimHit(atk, tgt);
+		atk.setStateHard(128);
+		atk.animTick = 1; // 攻击动作 tick1 提交 → 段首 memset 重发资格
+		atk.machineRan = true;
+		battle.armMemsetClaims();
+		var rearm = battle.claimHit(atk, tgt);
+		return report('claimHit 动作域封锁: 非攻击换态不解封, 攻击动作 tick1 memset 解封',
+			first && !duplicate && !nonAttack && rearm);
 	}
 
 	static function testGuardChip():Bool {

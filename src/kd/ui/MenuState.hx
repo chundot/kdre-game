@@ -616,6 +616,10 @@ class MenuState extends h2d.Object {
 				if( ok ) {
 					se.playSe("Click");
 					if( subSel == 0 ) {
+						// C 快速对战 (L41661-41674): +2546={玩家数,CPU数} + 战斗内队伍 = 人类 0 / CPU 1
+						// (L38957-38962) — 非故事式两队均分; 覆盖チームせってい已做的配置 (同 C 快速路径)
+						var humanTeams = [for( _ in 0...game.players ) 0];
+						game.setBattleTeams([game.players, game.cpus], humanTeams);
 						closeAll();
 						game.gotoCharSelect();
 					} else if( subSel == 1 ) gotoPhase(4);

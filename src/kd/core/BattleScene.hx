@@ -192,6 +192,9 @@ class BattleScene {
 			if( mst.match(q) && battle.fighters.length > 0 ) battle.fighters[0].hp = Std.parseInt(mst.matched(1)) * 256 + 200;
 			var mt = ~/[?&]taunt=([0-9]+)/;
 			if( mt.match(q) && battle.fighters.length > 0 ) battle.fighters[0].taunt(Std.parseInt(mt.matched(1)));
+			// ?dbg=1: 暴露逐 tick 驱动手柄 (window.kdbg = {scene, battle}) — 实机验证/自动化用
+			if( js.Browser.location.search.indexOf("dbg=1") >= 0 )
+				Reflect.setField(js.Browser.window, "kdbg", { scene: this, battle: battle });
 			#end
 			hud.survivalMode = battle.survivalMode; // C mode==3: System01_S 底 + 仅槽 0 (sub_443E80 L38403)
 			hud.setFighters(battle.fighters);

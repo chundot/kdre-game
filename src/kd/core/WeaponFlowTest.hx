@@ -97,7 +97,7 @@ class WeaponFlowTest {
 		return report('拾取→143→throwFrom 链', ok);
 	}
 
-	/** 投出后落地: type3 (az=30/vz=-300) 转 ROLL; 接住清 thrown (hitReg 门) */
+	/** 投出后落地: type3 触地弹 2 次后留 state2 贴地滚 (+76=1 无摩擦, C L73263-73279); 接住清 thrown (hitReg 门) */
 	static function testThrowLands():Bool {
 		var b = new Battle();
 		var f1 = new Fighter();
@@ -114,14 +114,14 @@ class WeaponFlowTest {
 			if( w.state != WeaponEnt.FLY ) b.tickBattle(); // 等待 tick9 掷出
 		var landed = false;
 		var usedTicks = 0;
-		for( i in 0...200 ) {
+		for( i in 0...400 ) {
 			b.tickBattle();
-			if( w.state != WeaponEnt.FLY ) { landed = true; usedTicks = i; break; }
+			if( w.state != WeaponEnt.FLY || w.roll == 1 ) { landed = true; usedTicks = i; break; }
 		}
-		if( !(landed && w.state == WeaponEnt.ROLL && !w.thrown && w.frame >= 27 && w.frame <= 30) )
-			trace('[WEAPONFLOW] land 调试: landed=$landed state=${w.state} frame=${w.frame} thrown=${w.thrown} z=${Std.int(w.z / 100)} x=${Std.int(w.x / 100)} vx=${w.vx} vz=${w.vz} ticks=$usedTicks');
-		var ok = landed && w.state == WeaponEnt.ROLL && !w.thrown && w.frame >= 27 && w.frame <= 30;
-		return report('type3 投掷落地转滚动 (帧 27..30)', ok);
+		if( !(landed && w.state == WeaponEnt.FLY && w.roll == 1 && !w.thrown && w.frame >= 27 && w.frame <= 30) )
+			trace('[WEAPONFLOW] land 调试: landed=$landed state=${w.state} roll=${w.roll} frame=${w.frame} thrown=${w.thrown} z=${Std.int(w.z / 100)} x=${Std.int(w.x / 100)} vx=${w.vx} vz=${w.vz} bounces=${w.bounces} ticks=$usedTicks');
+		var ok = landed && w.state == WeaponEnt.FLY && w.roll == 1 && !w.thrown && w.frame >= 27 && w.frame <= 30;
+		return report('type3 投掷落地 → state2 贴地滚 (+76=1, 帧 27..30)', ok);
 	}
 
 	static function report(name:String, ok:Bool):Bool {
