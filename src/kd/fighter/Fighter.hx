@@ -46,6 +46,7 @@ class Fighter {
 	public var holdWeapon:Bool = false;        // +480 持械
 	public var heldWeapon:kd.core.WeaponEnt = null; // +480 指针 → 武器对象 (manager+7524 槽)
 	public var catchTimer:Int = 0;             // +222 接击窗口 (L10801-10811: 空手按键置 3, 特技 0x85 置 6)
+	public var throwWType:Int = 0;             // 143 出招时的武器类型快照 (C 帧梯按 +436 选套, 出手 tick +480 已清)
 
 	// ---- 世界坐标 (定点: 100单位=1px) ----
 	public var wx:Int = 12000;                 // +328 X
@@ -1448,7 +1449,7 @@ class Fighter {
 	/** 拳树持械分支 (L11235-11274): type12→143; 0x20/0x21+棒{0,6}→174/175; 2→145; 0x2F+type1→182; 0x1C→170; type1 近身→134; 默认 142 */
 	function armedPunch() {
 		var t = heldWeapon != null ? heldWeapon.wtype : 0;
-		if( t == 12 ) { attack(Aids.WEAPON_THROW); return; }
+		if( t == 12 ) { throwWType = t; attack(Aids.WEAPON_THROW); return; }
 		if( hasSkill(0x20) && kd.core.WeaponEnt.isStaff(t) ) { attack(174); return; }
 		if( hasSkill(0x21) && kd.core.WeaponEnt.isStaff(t) ) { attack(175); return; }
 		if( hasSkill(2) && t == 1 ) { attack(Aids.KICK_RUSH); return; } // 特技2+type1 门 (L11251)
@@ -1460,6 +1461,7 @@ class Fighter {
 
 	/** 踢树持械 (L11639-11782): 默认 143 投掷; +237 冲刺旗 + 特技 → 171..198 变体 (表 L11643-11730) */
 	function armedKick() {
+		if( heldWeapon != null ) throwWType = heldWeapon.wtype;
 		if( dashFlag ) { // 地面组 !+392&&+237 / 空中组 +392&&+237 — 替代旧 input.dashed 近似
 			var v = kickThrowVariant(airborne);
 			if( v > 0 ) { attack(v); return; }
@@ -1502,7 +1504,8 @@ class Fighter {
 
 	/** 武器类型 → SeqDef 变体键 (142/143 帧梯按武器类分套; 134/145 持械共用 100) */
 	function weaponFrameKey():Int {
-		var t = heldWeapon != null ? heldWeapon.wtype : 0;
+		// C 的 143 帧梯按出招时的 +436 (武器类型) 选套, 出手 tick (+480 已清) 不回落默认套
+		var t = heldWeapon != null ? heldWeapon.wtype : (actionId == Aids.WEAPON_THROW ? throwWType : 0);
 		if( kd.core.WeaponEnt.isHeavy(t) ) return 3;
 		if( t == 1 ) return 1;
 		if( t == 7 ) return 2;

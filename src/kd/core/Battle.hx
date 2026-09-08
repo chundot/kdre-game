@@ -337,23 +337,29 @@ class Battle {
 		}
 	}
 
-	/** 掉武器 (sub_41F6DE 21705 + sub_494979): 受击等落回 state3 滚动 */
+	/** 掉武器 (sub_41F6DE 21705 + sub_494979 L72595-72633): state3 抛出翻滚, +172=1/+152=30(az) 不写速度 —
+	 *  从手部锚点高度直落, 落地走弹跳链; +168 保持 0 → 不参与命中 (接击 +172 窗仍可空中接住, 与 C 一致) */
 	public function dropWeapon(f:Fighter) {
 		var w = f.heldWeapon;
 		if( w == null ) return;
 		f.heldWeapon = null;
 		f.holdWeapon = false;
 		w.holder = null;
-		w.state = WeaponEnt.ROLL;
+		w.state = WeaponEnt.FLY;
 		w.roll = 0;
-		w.thrown = false;
+		w.thrown = true;
 		w.hitOk = false;
-		// sub_494979 只写位置(+96/100=持有者 x/y 快照)与 +172=1, 不写 z/速度 — 持械期间
-		// 速度已被拾取清零 (sub_491639), 掉落 = 原地直落, 无后抛
-		w.x = f.wx; w.y = f.wy; w.z = f.wz;
+		w.bounces = 0;
+		w.phase = 0;
+		w.x = f.wx; w.y = f.wy; // +96/100 = 持有者 x/y 快照
+		var cf = f.sprite != null ? f.sprite.frame() : null;
+		w.z = f.wz + (cf != null ? cf.handY * 100 : 0); // z 保持被持锚点 (手高)
 		w.vx = 0;
 		w.vy = 0;
 		w.vz = 0;
+		w.ax = 0;
+		w.ay = 0;
+		w.az = 30; // +152=30 (L72628 区)
 	}
 
 	/** 投出 (143/171..198 释放 tick → sub_4917E7 71392); WP12 定向投选面前最近敌人 */
@@ -437,22 +443,12 @@ class Battle {
 					if( dmg <= 0 ) dmg = 1;
 				}
 				f.hurt(dmg, w.thrower != null ? w.thrower : f, w.kType);
-				// 命中反弹 (sub_494754 L72535-72545 + 调用方续写 L72430-72433): 非滑行武器 →
-				// |vx||vy| 钳 500 → pending 滚动 + vx=−vx/2、vy/2、vz/2、ax=ay=0、+168=0 → 再各半
-				// = 净 vx=−vx/4, vy=/4, vz=/2; +172 则 az=30。state7 重抛支复刻未建模 (无 state7)
+				// 命中反弹 (L40760 sub_494257(·,0,0,1) → sub_494754 L72430-72433 + 调用方续写 vx/=2、vy/=2):
+				// 净效果 vx=−vx/4、vy=/4、vz=/2、+168=0; 类型尾 roll 映射 → 滚中轮胎下 tick 起跳 → 触地链全停
 				if( w.state == WeaponEnt.FLY ) {
-					var rvx = w.vx > 500 ? 500 : (w.vx < -500 ? -500 : w.vx);
-					var rvy = w.vy > 500 ? 500 : (w.vy < -500 ? -500 : w.vy);
-					w.state = WeaponEnt.ROLL;
-					w.vx = -Std.int(rvx / 4);
-					w.vy = Std.int(rvy / 4);
-					w.vz = Std.int(w.vz / 4);
-					w.ax = w.ay = 0;
-					if( w.thrown ) { w.az = 30; }
-					w.hitOk = false;
-					w.thrown = false;
-					w.bounces = 0;
-					w.phase = 0;
+					w.knockBounce();
+					w.vx = Std.int(w.vx / 2);
+					w.vy = Std.int(w.vy / 2);
 				}
 			}
 		}
@@ -468,6 +464,38 @@ class Battle {
 		if( weapons.length > 0 && lost >= weapons.length )
 			for( w in weapons )
 				if( w.active && w.state == WeaponEnt.LIE ) w.toRespawn();
+	}
+
+	/** 攻击命中武器位图 (C 斗士 +461+槽, 与 +453..460 同块 memset 清): 攻击段首 memset tick 重获资格 */
+	var weaponClaims = new Map<String, Bool>();
+
+	/**
+	 * 攻击命中场上武器 (sub_448750 攻击结算 k==1 支 L40501-40659; 矩形 sub_466BEC = 攻方当前攻击帧矩形 ×
+	 * 武器矩形 + 纵深 |Δwy|≤攻方判定深度): 方向按攻方/武器相对位置 (相等取朝向); 伤害 = 攻方 +240 攻击力
+	 * (不除防御); 攻方侧仅 +461+槽 命中登记 (sub_407756 a4=1 L12403-12406) — 无硬直无 hitstop, 不影响
+	 * 同招继续命中斗士; 武器侧 sub_494257 → state7 被打飞 (vx=10×伤害 钳 [100,2000], 挑空属性 5 → 上抛)。
+	 */
+	function detectWeaponHits() {
+		for( ai in 0...fighters.length ) {
+			var atk = fighters[ai];
+			if( atk.gone() ) continue;
+			var ab = atk.attackBox();
+			if( ab == null ) continue;
+			for( mi in 0...weapons.length ) {
+				var w = weapons[mi];
+				if( !w.active ) continue;
+				if( w.state == WeaponEnt.HELD || w.state == WeaponEnt.RESPAWN || w.state == WeaponEnt.BOOM ) continue;
+				var ckey = ai + ":" + mi;
+				if( weaponClaims.get(ckey) == true ) continue; // 本攻击已登记 (sub_4753F0 = +461+m)
+				var wb = weaponHitBox(w);
+				if( wb == null ) continue;
+				if( Math.abs(atk.wy - w.y) > atk.attackDepth * 100 ) continue;
+				if( !intersect(ab, wb) ) continue;
+				weaponClaims.set(ckey, true);
+				var dirS = atk.wx < w.x ? 1 : (atk.wx > w.x ? -1 : atk.facing); // L40566-40580
+				w.knocked(atk, attackPower(atk), dirS, hitType(atk) == 5); // 挑空技上抛 (sub_4753B0==5)
+			}
+		}
 	}
 
 	public function tickBattle() {
@@ -525,6 +553,7 @@ class Battle {
 		// 段首 memset 扫描: 机推进且段首 tick → 该攻方所有旧命中条目重获再击资格 (C +453[8] 全清)
 		armMemsetClaims();
 		detectAttacks();
+		detectWeaponHits();
 		resolveHolds();
 
 		// 5b. 武器/投射物 (C: 命中判定 LABEL_203 40671-40761 → 状态机 sub_4914CC 每tick)
@@ -799,9 +828,13 @@ class Battle {
 	function armMemsetClaims() {
 		for( i in 0...fighters.length ) {
 			var mf = fighters[i];
-			if( mf.machineRan && isMemsetTick(mf) )
+			if( mf.machineRan && isMemsetTick(mf) ) {
 				for( e in lastHit )
 					if( e.atkIdx == i ) e.armed = true;
+				// +461..468 武器命中位图与 +453..460 同块 memset (L12403-12406 同一登记族)
+				for( k in weaponClaims.keys() )
+					if( k.indexOf(i + ":") == 0 ) weaponClaims.remove(k);
+			}
 		}
 	}
 

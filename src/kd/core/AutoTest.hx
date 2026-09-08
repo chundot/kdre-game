@@ -62,7 +62,7 @@ class AutoTest {
 		battle.placeFighter(f2, mapData.widthInTiles * 8 - 120);
 		var statePhysics = StatePhysicsTest.run(battle.map);
 		var storyFlow = StoryFlowTest.run();
-		var weaponFlow = WeaponFlowTest.run();
+		var weaponFlow = WeaponFlowTest.run(mapData);
 		f1.facing = 1;
 		f2.facing = -1;
 		if( seven ) {
