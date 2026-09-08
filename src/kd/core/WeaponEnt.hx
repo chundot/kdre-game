@@ -2,6 +2,7 @@ package kd.core;
 
 import kd.fighter.Aids;
 import kd.fighter.Fighter;
+import kd.stage.StageMap;
 
 /**
  * 场上武器/投掷物实体 (对应 KD.exe manager+7524 数组, 每槽 196B; 2026-09 逆向
@@ -209,14 +210,21 @@ class WeaponEnt {
 		// 初速 (L71626-72305)
 		vx = 0; vy = 0; vz = 0; ax = 0; ay = 0; az = 0;
 		if( isBall(wtype) && track != null ) {
-			// 定向投 (L72240-72305): 速 160 直线朝目标; vy=0; vz = sin(atan2(Δz,Δx))×160,
-			// Δz 以 targetZ−1500 (目标脚下上方 15px) 为基且钳制 ≤0 (永不向上) — 地面平投即平飞
-			vx = 160 * dirS;
-			vy = 0;
+			// 定向投 (L72233-72305): vz = sin(atan2(Δz,Δx))×160, Δz 以 targetZ−1500 (目标脚下上方 15px)
+			// 为基且钳制 ≤0 (永不向上/下扎) — 地面平投即平飞; vx/vy 先 cos/sin 分解, |vx|<|vy| 时保号交换
+			// (L72273-94) → 净 |vx| = 160×max(|cos|,|sin|) 且按朝向定号, vy 恒 0 (L72304); az 无写点 →
+			// 继承被持复位 0 = 无重力直线 (L72722); 发射后不读 +60 (无逐 tick 跟踪)
 			var dz = (track.wz - 1500) - z;
 			var dxx = track.wx - x;
 			if( dxx == 0 ) dxx = dirS;
-			vz = Std.int(Math.sin(Math.atan2(dz, dxx)) * 160);
+			var ang = Math.atan2(dz, dxx);
+			var sv = Math.sin(ang);
+			var cv = Math.cos(ang);
+			vx = Std.int((Math.abs(cv) >= Math.abs(sv) ? cv : sv) * 160);
+			if( vx < 0 ) vx = -vx;
+			vx *= dirS;
+			vy = 0;
+			vz = Std.int(sv * 160);
 			if( vz > 0 ) vz = 0;
 			az = 0;
 		} else switch( wtype ) {
@@ -304,21 +312,22 @@ class WeaponEnt {
 					groundRoll();
 					return;
 				}
-				vx += ax; vy += ay; vz += az;
-				x += vx; y += vy; z += vz;
+				var originX = x;
+				vx += ax; vy += ay;
+				// x 扫掠先于 z 积分 (C sub_495368: 步进扫掠用移动前 +104, L73129-30 才 +128+=+152/+104+=+128):
+				// 墙必反弹; (+172=1) 平地/坡格升 >2px 反弹, 越坡直通交落点判别 — 不依赖 groundZAt 的 −1 哨兵
+				if( scanTerrainX(originX) ) return;
+				x += vx; y += vy;
+				vz += az; z += vz;
 				updateTypeFrame();
 				if( thrown && isBomb(wtype) && fuse > 0 ) {
 					fuse--;
 					if( fuse <= 0 ) { explode(); return; }
 				}
+				// 坑底 32px 下 → 出场瞬移 (L73131-73139); 落地 = 向下穿越地面平面
+				// (L73142-73144: +104 > 地面线 且 +172; 平射弹 vz=0/az=0 永不触发, 直接飞越坑口)
+				if( z >= 3200 ) { park(); return; }
 				var g = battle.groundZAt(x, y);
-				// 撞墙 (前方格地面骤升越过弹道, C sub_495368 步进扫地形 L73005-73078 → sub_494754 反弹)
-				var gn2 = battle.groundZAt(x + vx, y + vy);
-				if( gn2 >= 0 && g >= 0 && -z <= gn2 && gn2 - g > 800 ) {
-					knockBounce();
-					return;
-				}
-				// 落地 = 向下穿越地面平面 (C L73142-73144: +104 > 地面线 且 +172; 平射弹 vz=0/az=0 永不触发)
 				if( g >= 0 && vz >= 0 && -z <= g ) land(g);
 				if( x < 0 || x > battle.fieldWidth() * 100 || y < 0 || y > battle.fieldDepth() * 100 ) {
 					// 出场 → 停场 (C L73131-73141: x=−32000 躺地计入丢失; 全槽丢失才整批重生)
@@ -372,6 +381,7 @@ class WeaponEnt {
 					state = FLY;
 					hitOk = false;
 					thrown = false;
+					roll = 0; // 天降须清滚动位 — 残留 roll=1 会被 FLY→groundRoll 重路由当场贴地瞬移
 					blink = false;
 					// +20 不写 (C L74277-74302 只重摇类型/z/+16=2) — 天降由类型帧块逐 tick 重写
 				}
@@ -385,28 +395,95 @@ class WeaponEnt {
 		}
 	}
 
+	/** 原始地面高 (px, 相对舞台底面; StageMap.PIT/WALL 哨兵原样返回 — sub_486633 同构, 武器地形判定需区分墙/坑) */
+	function gpAt(worldX:Int, worldY:Int):Int {
+		return battle.map != null ? battle.map.groundPx(Std.int(worldX / 100), Std.int(worldY / 100)) : 0;
+	}
+
+	/** 格坡度码门 (sub_4868C1 → sub_425FD0 = 格 byte9; 墙/坑/界外为 0) */
+	function slopeAt(worldX:Int, worldY:Int):Bool {
+		var c = battle.map != null ? battle.map.cellOf(Std.int(worldX / 100), Std.int(worldY / 100)) : null;
+		return c != null && c.slope > 0 && c.slope <= 6;
+	}
+
 	/**
-	 * 贴地滚/摆 (C state2/3 共用: sub_495368 每 tick + sub_4967E4 类型帧块 L73756-74197)。
-	 * 摩擦/停转门 v57 = 格坡度码 (sub_4868C1 → sub_425FD0 = 格 byte9 = slope, L73461) — 平地格门开, 坡格不减速。
-	 * 分型减速: type2/13 与 type3 相位>160 后 ×95% (轮胎有 160 tick 全速滚动段 → 减速相对最小);
-	 * type8/9 ×95%、type10 ×90%、type12 球 ×98% 即时衰减; type0/1/4/5/6/7/11 类型帧块无摩擦 (滑行至撞墙/出场)。
+	 * x 轴步进扫掠 (C sub_495368 L73000-73145, state2/3 共用; 原版只扫 x 轴, y 恒定)。
+	 * 进支 (L73013-15) = 墙哨兵 || (!v24||+172) && 升>2px || v24&&!+172 && 升>8px (v24 = 当前或前扫格是坡)。
+	 * 进支后 (L73017): v49 = (!+172 || !v24) → 1: 拉回最后可通过格 x=阻挡格近边∓1px + sub_494754 反弹
+	 * (贴地另吸 z); v49=0 仅「+172=1 且前格是坡」= 飞行越坡 → 直通目的地, 落点纵向判别交调用方。
+	 * 返回 true = 本 tick 已处理 (反弹), 调用方终止。
+	 */
+	function scanTerrainX(originX:Int):Bool {
+		var dx = vx;
+		if( dx == 0 ) return false;
+		var steps = Std.int((dx > 0 ? dx : -dx) / 800);
+		if( steps < 1 ) steps = 1;
+		var stepX = Std.int(dx / steps);
+		for( i in 1...steps + 1 ) {
+			var sx = originX + stepX * i;
+			// 图外 = 开阔 (C 侧武器可飞出场外 park, 边缘非墙 — StageMap.groundPx 对图外返回 WALL 哨兵
+			// 是给斗士位移阻挡用的, 武器扫掠必须越过); 数据内真实墙格才进反弹支
+			if( battle.map != null && battle.map.cellOf(Std.int(sx / 100), Std.int(y / 100)) == null ) continue;
+			var gp = gpAt(sx, y);
+			if( gp == StageMap.PIT ) continue; // 坑: 扫掠不触发 (离檐支 L73322 处理)
+			var prevX = i == 1 ? originX : originX + stepX * (i - 1);
+			var slope = slopeAt(prevX, y) || slopeAt(sx, y); // v24 = 当前或前扫格
+			var rise = gp * 100 + z; // 地面 − 武器高度
+			if( gp == StageMap.WALL || (!slope || thrown) && rise > 200 || slope && !thrown && rise > 800 ) {
+				if( !thrown || !slope ) { // v49=1: 拉回阻挡格近边 ∓1px (L73086 v33=v37−v12, 格缘对齐防卡墙格内) + 反弹
+					var b = Std.int(sx / 800) * 800; // 阻挡格左缘 (800 z-units = 8px 格宽)
+					x = dx > 0 ? b - 100 : b + 900;
+					if( !thrown ) {
+						var g2 = gpAt(x, y);
+						if( g2 != StageMap.PIT && g2 != StageMap.WALL ) z = -g2 * 100;
+					}
+					knockBounce();
+					return true;
+				}
+				return false; // v49=0: 越坡直通 (x 已在目的地)
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * 贴地滚/摆/离檐坠落 (C state2/3 共用: sub_495368 每 tick + sub_4967E4 类型帧块 L73756-74197)。
+	 * 结构 = x 扫掠 (scanTerrainX) → 离檐/坑坠落 (L73322: 高于新格地面 ≥800 && !+172 → +172=1/az30/+180=0;
+	 * L73131-73139: 基准面下 32px → park) → 贴地吸附/空中积分触地 → 分型摩擦。
+	 * 摩擦门 v57 = 格坡度码 (L73461) — 平地格门开; 仅 type2/13、type3、type12 受 v57 豁免,
+	 * type8/9/10 只看 !+172 (坡上照常减速, 2026-09 核准); type0/1/4/5/6/7/11 无摩擦
+	 * (但停止组不经持续滚动 — land() 弹3 直接躺地, 见 land)。
 	 */
 	function groundRoll() {
+		var originX = x;
 		x += vx; y += vy;
 		updateTypeFrame();
-		var gr = battle.groundZAt(x, y);
-		if( gr < 0 ) { state = LIE; return; } // 滚入坑 → 躺坑底 (L72962-72970) 计入丢失
-		if( !thrown ) z = -gr; // 贴地吸附 (!+172, sub_495368 L73073-73076)
-		var cell = battle.map != null ? battle.map.cellOf(Std.int(x / 100), Std.int(y / 100)) : null;
-		var slope0 = cell == null || cell.slope == 0; // v57==0 门 (平地); 坡格任其滚下坡
-		if( roll == 1 ) {
-			var gn = battle.groundZAt(x + vx, y + vy);
-			if( gn >= 0 && gn - gr > 800 ) {
-				knockBounce(); // 撞骤升地形 → sub_494754 反弹 (L73089 调用点)
+		if( scanTerrainX(originX) ) return;
+		var gp = gpAt(x, y);
+		if( !thrown && (gp == StageMap.PIT || gp * 100 + z <= -800) ) {
+			// 离檐/滚入坑 → 转坠落 (L73322; 坑格地面 −1020 远超 800 必触发)
+			thrown = true;
+			az = 30;
+			bounces = 0; // +180=0 (L73322)
+		}
+		if( thrown ) {
+			// 空中段 (离檐坠落/越坡直通): z 积分不吸地; 基准面下 32px → 出场 (坑底, L73131-73139)
+			vz += az;
+			z += vz;
+			if( z >= 3200 ) { park(); return; }
+			// 触地 (向下穿越 L73142-73144 + L73099 穿透支): vx/2、vy 反向减半、az30 → 落地链吸 z
+			if( gp != StageMap.PIT && gp != StageMap.WALL && vz >= 0 && gp * 100 + z >= 0 ) {
+				vx = Std.int(vx / 2);
+				vy = Std.int(-vy / 2);
+				az = 30;
+				land(gp * 100);
 				return;
 			}
-			if( gn >= 0 && !thrown ) z = -gn; // 前方格地面跟随 (坡面平滑)
+		} else if( gp != StageMap.PIT && gp != StageMap.WALL ) {
+			z = -gp * 100; // 贴地吸附 (坡面逐 tick 跟随 L73073-76 + 平地小坎 |Δz|≤800 L73338-41)
 		}
+		var cell = battle.map != null ? battle.map.cellOf(Std.int(x / 100), Std.int(y / 100)) : null;
+		var slope0 = cell == null || cell.slope == 0; // v57==0 门 (平地); 坡格任其滚下坡
 		if( slope0 ) switch( wtype ) {
 			case 2, 13: // 滚 (+76==1) 相位>160 → ×95%; 停 → roll=2 (下 tick 2→3 起跳 → 触地全停) (L73772-73796)
 				if( roll == 1 && phase > 160 ) {
@@ -450,7 +527,7 @@ class WeaponEnt {
 						vx = vy = 0; state = LIE; hitOk = false; thrown = false;
 					}
 				}
-			default: // type0/1/4/5/6/7/11: 类型帧块无摩擦 — 滑行至撞墙/出场/坑
+			default: // type0/1/4/5/6/7/11: 类型帧块无摩擦 — 滑行至撞墙/出场/坑 (弹3 已直接躺地, 见 land)
 		}
 		if( x < 0 || x > battle.fieldWidth() * 100 || y < 0 || y > battle.fieldDepth() * 100 ) park();
 	}
@@ -581,8 +658,8 @@ class WeaponEnt {
 	/**
 	 * 触地 (C sub_495368 L73146-73353 逐类型): 公共 = 弹跳音 + z 吸附 + ax=ay=0 + type11/13 引信 −20 (每次触地);
 	 * 弹跳计数 +180 先比较后 ++。分类型:
-	 *   0,1,4,5,6,11 停止组: 弹1 vx×75%/vy÷2/vz=−250/az30, 弹2 vz=−200 转滚 (弹3 停被滚动接管);
-	 *   7 石: 触地即转滚;  2,3,13: 弹1 −250/弹2 −200/弹3 贴地滚 (vx==0 停);
+	 *   0,1,4,5,6,11 停止组: 弹1 vx×75%/vy÷2/vz=−250/az30, 弹2 vz=−200 弧 (+172 仍 1), 弹3 直接躺地 (L73257-61);
+	 *   7 石: 首触 count 跳 2 → −200 弧 (L73290-94), 第 2 次触地直接躺地;  2,3,13: 弹1 −250/弹2 −200/弹3 贴地滚 (vx==0 停);
 	 *   8,9: 弹1 vx×90%/vy×75%/vz=−250, 之后贴地滑 (保 vx);  10 岩: 触地即滑;
 	 *   12 球: 每触 +168=0 + 矢量反射 (a2=0 恒等近似: |vz|≥0.3px → vz 取反×0.85/vx,vy×0.85, 否则转滚)。
 	 */
@@ -613,18 +690,25 @@ class WeaponEnt {
 				if( bounces == 0 ) {
 					vx = Std.int(vx * 75 / 100);
 					vy = Std.int(vy / 2);
-					vz = -250; az = 30; // 50×1−300 (L73287-73319)
-				} else { // 弹2: vz=−200 + 转滚 — 复刻取滚动落点
-					state = ROLL;
-					vz = az = 0;
+					vz = -250; az = 30; // 弹1 (L73287-73319)
+				} else if( bounces == 1 ) {
+					vz = -200; az = 30; // 弹2 = −200 抛物弧 (+172 仍 1, L73309-16)
+				} else {
+					// 弹3: 停止组直接躺地, 不经持续 state2/3 滚动 (L73252 停组支 L73257-61: 速度/重力全清 +16=0)
+					state = LIE;
+					vx = vy = vz = ax = ay = az = 0;
 					thrown = false;
-					phase = 0;
+					hitOk = false;
 				}
-			case 7: // 石: ++ 跳变 → 触地即转滚 (L73289-73319)
-				state = ROLL;
-				vz = az = 0;
-				thrown = false;
-				phase = 0;
+			case 7: // 石: 首触 count 跳 2 → −200 弧 (L73290-94), 第 2 次触地直接躺地 (L73257-61)
+				if( bounces == 0 ) {
+					vz = -200; az = 30;
+				} else {
+					state = LIE;
+					vx = vy = vz = ax = ay = az = 0;
+					thrown = false;
+					hitOk = false;
+				}
 			case 2, 3, 13: // 弹1/弹2 同通用式; 弹3 贴地滚 (+76=1 无摩擦, L73263-73279)
 				if( bounces < 2 ) {
 					vz = bounces == 0 ? -250 : -200;

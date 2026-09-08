@@ -238,11 +238,12 @@ class BattleScene {
 			var isHuman = controller >= 0 && controller < kd.core.Config.keyBindings.length;
 			var input = isHuman ? new kd.core.PlayerInput(controller) : null;
 			var charId = rosterChars[s] % Assets.chars.length;
-			// 调色板文件号 = +194 (20337 直接拼 NNpPalette.bin): 対戦 (C mode0) = 队伍字节+1 (39156);
-			// 勝抜き (C mode2) = nn>=人类数 ? 人类数 : 0 (38959-38962) → 人类 01p / CPU 全 02p。
-			// 2026-09 勘误: +193 是队伍桶序号 (sub_4575B4), 非 Skin 列 — Skin 列只作 +498 SkinColor 覆盖键
+			// 调色板索引 = +193 队伍桶序号 (0 基): Assets.palettes[0]=01pPalette.bin (C 侧 +194=+193+1
+			// 是 1 基文件号, 20337 直接拼 NNpPalette.bin — 2026-09 勘误: 旧代码把文件号当索引用 → 玩家队错穿 02p);
+			// 対戦 (C mode0) 队伍字节 = 0 基桶 (39156); 勝抜き (C mode2) = nn>=人类数 ? 人类数 : 0 (38959-38962)。
+			// Skin 列只作 +498 SkinColor 覆盖键 (spObject 内 applySkin), 与底色调色板文件无关
 			var pal = mode == 3 ? (isHuman ? 0 : rosterPlayers)
-				: (s < rosterTeams.length ? rosterTeams[s] : s) + 1;
+				: (s < rosterTeams.length ? rosterTeams[s] : s);
 			var f = makeFighter(charId, pal, s, input);
 			if( isHuman ) f.playerIdx = controller;
 			if( s < rosterTypes.length ) applyFightType(f, rosterTypes[s], pal);
@@ -411,10 +412,11 @@ class BattleScene {
 				f.team = s;
 				var sp = new FighterSprite(root);
 				f.sprite = sp;
-				// 故事模式调色板 = 队伍桶+1 (2026-09 勘误: +193 = sub_4575B4 队伍桶序号, 38919 写入;
-				// 故事传 -1 → 20331 +194=+193+1): 玩家队 01p, 三支敌队 02p/03p/04p。
+				// 故事模式调色板索引 = 队伍桶序号 (0 基, 2026-09 勘误: C 侧 +194=+193+1 是 1 基文件号,
+				// +193 = sub_4575B4 队伍桶序号由 38919 写入; Assets.palettes[0]=01p → 玩家队 01p 白,
+				// 三支敌队 02p/03p/04p — 旧代码把文件号当索引 s+1 → 玩家队错穿 02p 棕色)。
 				// Skin 列只决定 +498 SkinColor 覆盖键 (spObject 内 applySkin), 与底色调色板文件无关
-				spObject(f, sp, s + 1);
+				spObject(f, sp, s);
 				stage.addCharSprite(sp);
 				battle.addFighter(f, s);
 				pendingSpawn.push({ f: f, slot: slot });

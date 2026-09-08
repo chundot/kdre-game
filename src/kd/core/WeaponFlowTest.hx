@@ -85,8 +85,9 @@ class WeaponFlowTest {
 			f1.throwWType = 12;
 			w.throwFrom(f1, Aids.WEAPON_THROW);
 			// 地面: 裸战士无手锚点 → 出手 z=−400 低于瞄点 (targetZ−1500=−1500) → 上升接近瞄点 (vz<0);
-			// 实机手位 ≈15px ≈ 瞄点高度 → vz≈0 平飞
-			ok = ok && w.vx == 160 && w.vy == 0 && w.vz < 0;
+			// 实机手位 ≈15px ≈ 瞄点高度 → vz≈0 平飞。
+			// 净速 = 160×max(|cosθ|,|sinθ|) 保号交换 (L72273-94, 2026-09 核准) — 近水平瞄准 ≈159 ≠ 旧近似 160
+			ok = ok && w.vy == 0 && w.vz < 0 && w.vx >= 113 && w.vx <= 160;
 			// 跳跃出手: 手位远高于瞄点 → vz 钳制 ≤0 (L72302-72303 只清正向) = 平飞, 不得下扎/上飘
 			w.state = WeaponEnt.HELD; w.holder = f1;
 			f1.heldWeapon = w; f1.holdWeapon = true;

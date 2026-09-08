@@ -137,12 +137,26 @@ class Game {
 		curtainRight.visible = false;
 
 		UiKit.ensureFont();
-		// 开局直接进入标题并播放开帘动画
-		kd.res.SoundBank.playBgm("Title");
-		var s = new TitleState(this);
-		switchTo(s, () -> s.tick());
-		transPhase = 1;
-		transTick = 0;
+		// 原版开机 = 外层状态机状态 1: Demo\Opening.txt 开场演示 (sub_456FC8, 2003 白底卡 + 开幕动画)
+		// → 完了/确认键跳过 (sub_476DC7) → sub_4571BB → 状态 2 标题 (docs/logic.md §6.1, resref §4)。
+		// 调试 query (battle=/menu=/demo=/anim=/flow=) 保持旧直达路径, 不播开场
+		var bootQ = #if js js.Browser.location.search #else "" #end;
+		var debugBoot = bootQ.indexOf("battle=") >= 0 || bootQ.indexOf("menu=") >= 0
+			|| bootQ.indexOf("demo=") >= 0 || bootQ.indexOf("anim=") >= 0 || bootQ.indexOf("flow=") >= 0;
+		if( debugBoot ) {
+			kd.res.SoundBank.playBgm("Title");
+			var s = new TitleState(this);
+			switchTo(s, () -> s.tick());
+			transPhase = 1;
+			transTick = 0;
+		} else {
+			var p = new kd.ui.DemoPlayer("Opening");
+			p.onDone = () -> gotoTitle();
+			switchTo(p, () -> p.tick());
+			p.loadAndStart();
+			transPhase = 1;
+			transTick = 0;
+		}
 	}
 
 	public function inTransition():Bool return transPhase != 0;
