@@ -137,6 +137,8 @@ class StoryConfigState extends h2d.Object {
 		tickCount++;
 		if( !built || game.inTransition() ) return;
 
+		updateArrows();
+
 		if( kd.core.UiInput.up() ) {
 			sel = (sel + ITEMS.length - 1) % ITEMS.length;
 			if( sel < scrollOffset ) scrollOffset = sel;

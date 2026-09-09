@@ -163,6 +163,8 @@ class MenuState extends h2d.Object {
 		for( r in [numRoot, diffRoot, subRoot, teamRoot, assignRoot, otherRoot, storyRoot, playerRoot, knockoutRoot] )
 			if( r != null ) r.remove();
 		numRoot = diffRoot = subRoot = teamRoot = assignRoot = otherRoot = storyRoot = playerRoot = knockoutRoot = null;
+		storyCursor = null;
+		playerCursor = null;
 		if( teamWarn != null ) { teamWarn.remove(); teamWarn = null; }
 	}
 
@@ -450,8 +452,17 @@ class MenuState extends h2d.Object {
 	function gotoPhase(p:Int) {
 		phase = p;
 		if( p == 8 && storyRoot != null ) {
-			// 原版: はじめから确认后 [１Ｐ/２Ｐ] 窗叠加在 [はじめから] 窗上, 三窗同屏
+			// 原版: はじめから确认后 [１Ｐ/２Ｐ] 窗叠加在 [はじめから] 窗上, 三窗同屏; 仅活动窗显示光标
+			if( storyCursor != null ) storyCursor.visible = false;
 			openPlayerWindow();
+		} else if( p == 7 && storyRoot != null ) {
+			// 从相位 8 取消返回: 销毁 1P/2P 窗, 恢复 [はじめから] 窗光标
+			if( playerRoot != null ) {
+				playerRoot.remove();
+				playerRoot = null;
+				playerCursor = null;
+			}
+			if( storyCursor != null ) storyCursor.visible = true;
 		} else {
 			clearPhaseWindows();
 			switch( p ) {
@@ -755,11 +766,10 @@ class MenuState extends h2d.Object {
 				}
 				if( ok ) {
 					se.playSe("Click");
-					// L41929-41933: +11968=人数 → 状态 4 ストーリーコンフィグ
+					// L41929-41933: +11968=人数 → 状态 4 ストーリーコンフィグ (保持三窗同屏进黑幕转场, 不提前关闭分支UI)
 					game.storyPlayerCount = playerSel + 1;
 					game.mode = 1;
 					game.p2Cpu = playerSel == 0;
-					closeAll();
 					game.gotoStoryConfig();
 				} else if( cancel ) gotoPhase(7);
 

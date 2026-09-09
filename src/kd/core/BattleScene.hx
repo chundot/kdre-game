@@ -18,7 +18,6 @@ class BattleScene {
 	public var root:h2d.Object;
 	var itemsRoot:h2d.Object = null;              // KO 掉落道具层 (挂 charRoot 下, 角色绘制其上)
 	var itemSprites:Array<h2d.Bitmap> = [];
-	var weaponRoot:h2d.Object = null;             // 场上武器层 (sub_490D23; 按 wy 插入排序的近似: 统一垫在角色下)
 	var weaponSprites:Array<kd.gfx.WeaponSprite> = [];
 	var fxRoot:h2d.Object = null;
 	public var battle:Battle;
@@ -783,9 +782,8 @@ class BattleScene {
 		// 武器绘制 (sub_490D23 71031): WeaponCG 帧合成 + 影子 (L71100-71117); 被持武器由角色精灵内插层跟手
 		// (FighterSprite.syncHeldWeapon 帧记录 +11/+13 手部锚点)
 		if( battle.weapons.length > 0 && Assets.weaponBmp != null && stage != null && stage.charRoot != null && battle.map != null ) {
-			if( weaponRoot == null || weaponRoot.parent != stage.charRoot ) weaponRoot = new h2d.Object(stage.charRoot);
 			while( weaponSprites.length < battle.weapons.length ) {
-				var nws = new kd.gfx.WeaponSprite(weaponRoot);
+				var nws = new kd.gfx.WeaponSprite(stage.charRoot);
 				if( stage.shadowTile != null ) nws.setShadow(stage.shadowTile);
 				weaponSprites.push(nws);
 			}
@@ -796,11 +794,13 @@ class BattleScene {
 				var w = battle.weapons[i];
 				if( !w.active ) { ws.visible = false; continue; }
 				if( w.state == kd.core.WeaponEnt.HELD ) { ws.visible = false; continue; } // 被持: 角色精灵内插层绘制 (sub_44325C 38147 排除)
+				if( ws.parent != stage.charRoot ) stage.charRoot.addChild(ws);
 				var px:Float = w.x / 100.0;
 				var py:Float = way + (w.y + w.z) / 100.0;
 				ws.x = Math.floor(px);
 				ws.y = Math.floor(py);
 				ws.visible = !w.blink || Std.int(logicTick / 4) % 2 == 0;
+				ws.setFlash(w.flashWhite);
 				// 绘制帧 = +20 + (s8)+22 (sub_490D23 L71200: v23 = +20, +22 变体加算 — 岩 +22 循环)
 				ws.setFrameById(w.frame + w.variant, w.dir == 1); // +164: 0=左 1=右; dat 为左向基准, 朝右镜像
 				// 武器影子 (sub_490D23 L71100-71117): 非被持状态统一判定 = 格影子模式 1/2 (隔帧仅全局偶帧)
@@ -823,10 +823,28 @@ class BattleScene {
 		} else if( weaponSprites.length > 0 ) {
 			for( ws in weaponSprites ) ws.visible = false;
 		}
-		// 绘制顺序按纵深重排 (addChild 移到顶层: wy 最小者最先画 = 最远)
+		// 绘制顺序按纵深重排 (sub_44325C 38147): 角色与非被持武器统一按地面 wy 升序排序绘制 (wy 最小者最先画 = 最远; 靠近镜头者后画在上)
 		if( stage != null && stage.charRoot != null ) {
-			for( f in sorted )
-				if( f.sprite != null && f.sprite.parent == stage.charRoot ) stage.charRoot.addChild(f.sprite);
+			var depthList:Array<{ y:Float, obj:h2d.Object }> = [];
+			for( f in sorted ) {
+				if( f.sprite != null && f.sprite.parent == stage.charRoot )
+					depthList.push({ y: f.wy, obj: f.sprite });
+			}
+			for( i in 0...battle.weapons.length ) {
+				if( i < weaponSprites.length ) {
+					var w = battle.weapons[i];
+					var ws = weaponSprites[i];
+					if( w.active && w.state != kd.core.WeaponEnt.HELD && ws.visible && ws.parent == stage.charRoot ) {
+						depthList.push({ y: w.y, obj: ws });
+					}
+				}
+			}
+			depthList.sort(function(a, b) {
+				if( a.y != b.y ) return a.y < b.y ? -1 : 1;
+				return 0;
+			});
+			for( item in depthList )
+				stage.charRoot.addChild(item.obj);
 			// 伤害数字/火花最后置顶 (C sub_43F1F8 绘制门 L41040-41046 在角色绘制循环之后:
 			// 旧实现重挂在角色置顶重排之前 → 数字被角色遮挡、火花"只在特定情况"可见, 2026-09 勘误)
 			for( p in popups )

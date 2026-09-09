@@ -6,6 +6,7 @@ import kd.fighter.SeqTable;
 
 /** 状态机、命中结算与穿面物理的最小无渲染回归。 */
 @:access(kd.core.Battle)
+@:access(kd.fighter.Fighter)
 class StatePhysicsTest {
 
 	public static function run(map:kd.stage.StageMap):Dynamic {
@@ -26,18 +27,22 @@ class StatePhysicsTest {
 		var guardCorpseOk = testGuardCorpseExit();
 		var bodyProjOk = testBodyProjectileLanding();
 		var tripleOk = testVictimTripleFacing();
+		var tripleLandOk = testTriplePunchLandingDown();
+		var boxerThrowOk = testBoxerBackThrowSequence();
 		var deathRouteOk = testHp0DeathRoute();
 		var weaponRunOk = testWeaponRunDispatch();
+		var hitBendHoldOk = testHitBendHoldTsukami();
+		var jumpSpecialsOk = testJumpSpecialMoves();
 		var ok = seqOk && inputOk && damageOk && claimOk && guardOk && knockdownOk && crossingOk && wallOk && shadowOk
-			&& teleportOk && throwOk && dashOk && guardCorpseOk && bodyProjOk && tripleOk
-			&& deathRouteOk && weaponRunOk;
+			&& teleportOk && throwOk && dashOk && guardCorpseOk && bodyProjOk && tripleOk && tripleLandOk && boxerThrowOk
+			&& deathRouteOk && weaponRunOk && hitBendHoldOk && jumpSpecialsOk;
 
 		trace('[STATEPHYS] ==== ${ok ? "PASS ✓" : "FAIL ✗"} '
 			+ '(seq=$seqOk input=$inputOk dmg=$damageOk claim=$claimOk '
 			+ 'guard=$guardOk knockdown=$knockdownOk crossing=$crossingOk wall=$wallOk shadow=$shadowOk '
 			+ 'teleport=$teleportOk throw242=$throwOk dashcancel=$dashOk '
-			+ 'guardCorpse=$guardCorpseOk bodyProj=$bodyProjOk tripleFace=$tripleOk '
-			+ 'deathRoute=$deathRouteOk weaponRun=$weaponRunOk) ====');
+			+ 'guardCorpse=$guardCorpseOk bodyProj=$bodyProjOk tripleFace=$tripleOk tripleLand=$tripleLandOk boxerThrow=$boxerThrowOk '
+			+ 'deathRoute=$deathRouteOk weaponRun=$weaponRunOk hitBendHold=$hitBendHoldOk jumpSpecials=$jumpSpecialsOk) ====');
 		return {
 			ok: ok,
 			seq: seqOk,
@@ -263,6 +268,93 @@ class StatePhysicsTest {
 		return report('115 三连拳受害 tick1 面向攻方 (旧码同向=第三拳漂移反向根因)', ok);
 	}
 
+	/** 阿力三连拳 (101/115): tick45 转入 29, 落地分派转入 44/45 且装填倒地计时器 +470 (>=30 ticks) */
+	static function testTriplePunchLandingDown():Bool {
+		var atk = new Fighter();
+		var vic = new Fighter();
+		atk.facing = 1;
+		vic.facing = -1;
+		vic.heldBy = atk;
+		atk.holding = vic;
+		vic.throwDmg = 20;
+
+		vic.setStateHard(Aids.VICTIM_TRIPLE);
+		// 模拟 1..41 tick
+		for( i in 1...42 ) {
+			vic.animTick = i;
+			vic.tickState();
+		}
+		var hit3Ok = vic.airborne && vic.velZ == -650 && vic.gravity == 25 && vic.conMask == 0;
+
+		// tick 45 转换为 LAUNCH_RECOVER (29)
+		vic.animTick = 45;
+		vic.tickState();
+		vic.commitState();
+		var to29Ok = vic.actionId == Aids.LAUNCH_RECOVER;
+
+		// 空中下落触地 -> landDispatch
+		vic.velZ = 500;
+		vic.landDispatch();
+		vic.commitState();
+
+		var downStateOk = vic.actionId == Aids.HELD_FRONT || vic.actionId == Aids.HELD_SIDE;
+		var getupTimerOk = vic.getupTimer >= 30; // 倒地硬直已装填, 不会立刻起身
+
+		return report('115 三连拳受害 tick45 转 29 击飞且落地进入 44/45 倒地硬直', hit3Ok && to29Ok && downStateOk && getupTimerOk);
+	}
+
+	/** 拳击手背后投技 (58 TY1): tick10 解除 Z 约束自由下落, tick24 砸地, tick35 解除吸附, 触地转 44 */
+	static function testBoxerBackThrowSequence():Bool {
+		var atk = new Fighter();
+		var vic = new Fighter();
+		atk.type = 1; // 拳击手 TY1
+		atk.facing = 1;
+		atk.thw = 100;
+		atk.hp = 200;
+		atk.holding = vic;
+		vic.heldBy = atk;
+		vic.stateArg1 = 1; // 攻方流派 TY1
+		vic.throwDmg = 20;
+		vic.hp = 200;
+
+		atk.setStateHard(Aids.THROW_HOLDON);
+		vic.setStateHard(Aids.HELD_GROUND);
+
+		// tick 1: 举头顶 (dz=-24), conMask=7 (包含 Z 约束)
+		atk.animTick = 1;
+		atk.tickState();
+		var t1Ok = vic.conMask == 7 && vic.conZ == -24;
+
+		// tick 10: 解除 Z 约束 (conMask=3), 受害者开始重力下落
+		atk.animTick = 10;
+		atk.tickState();
+		vic.animTick = 10;
+		vic.tickState();
+		var t10Ok = vic.conMask == 3 && vic.airborne && vic.gravity == 16;
+
+		// tick 24: 下砸落地, 触发伤害与砸地
+		vic.animTick = 24;
+		var hpBefore = vic.hp;
+		vic.tickState();
+		var t24Ok = vic.wz == atk.wz && vic.hp < hpBefore && !vic.airborne;
+
+		// tick 35: 受害者彻底解除吸附 (conMask=0), 但不提前清除攻方的 holding 指针
+		vic.animTick = 35;
+		vic.tickState();
+		var t35Ok = vic.conMask == 0 && atk.holding == vic;
+
+		// 触地倒地: 动作 60 触地进入 44 仰卧倒地
+		vic.landDispatch();
+		vic.commitState();
+		var land44Ok = vic.actionId == Aids.HELD_FRONT;
+
+		if( !(t1Ok && t10Ok && t24Ok && t35Ok && land44Ok) ) {
+			trace('[BOXER_TEST] t1=$t1Ok t10=$t10Ok t24=$t24Ok t35=$t35Ok land44=$land44Ok (vic.hp=${vic.hp} hpBefore=$hpBefore)');
+		}
+
+		return report('拳击手背后投技 58 TY1 与受害 60: tick10解Z约束下落/tick24砸地/触地转44', t1Ok && t10Ok && t24Ok && t35Ok && land44Ok);
+	}
+
 	static function testGroundCrossing(map:kd.stage.StageMap):Bool {
 		var p = findSolidGround(map);
 		if( p == null ) return report('StageMap 穿面测试找到实体地面', false);
@@ -457,6 +549,88 @@ class StatePhysicsTest {
 			&& kd.stage.StageMap.shadowVisibleForFlags(12, false, 1, 1)         // mode 2 + force
 			&& !kd.stage.StageMap.shadowVisibleForFlags(6, true, 0, 0);         // mode 3 不画
 		return report('地块 flags 控制空中/落地影子及 mode2 奇偶帧', ok);
+	}
+
+	static function testHitBendHoldTsukami():Bool {
+		var b = new Battle();
+		var f1 = new Fighter();
+		f1.input = new kd.core.PlayerInput(-1);
+		f1.wx = 10000; f1.facing = 1;
+		var f2 = new Fighter();
+		f2.input = new kd.core.PlayerInput(-1);
+		f2.wx = 12000; f2.facing = -1;
+		b.addFighter(f1, 0);
+		b.addFighter(f2, 1);
+
+		// 1. 模拟进入弯腰喘气态 15
+		f2.setStateHard(Aids.HIT_BEND);
+		f2.comboMeter = 10;
+
+		// 2. 再次受轻击 (dmg 5, type 0)
+		f2.hurtFull(5, f1, 0);
+		var ok = f2.actionId == Aids.HIT_BEND && f2.animTick == 0 && f2.comboMeter == 15;
+
+		// 3. f1 靠近并按前拳命中 (设置 holdPending)
+		f1.holdPending = f2;
+		b.resolveHolds();
+		ok = ok && f1.actionId == Aids.HOLD_FRONT && f2.actionId == Aids.HELD_FRONT2
+			&& f1.holding == f2 && f2.heldBy == f1;
+		return report('弯腰态受轻击维持 15 喘气 + resolveHolds 搂抱结算', ok);
+	}
+
+	static function testJumpSpecialMoves():Bool {
+		var b = new Battle();
+		var f = new Fighter();
+		f.input = new kd.core.PlayerInput(-1);
+		b.addFighter(f, 0);
+
+		// 1. 测试特技 9: ジャンプエルボー (Jump Elbow)
+		f.specials = [9];
+		f.actionId = Aids.TAKEOFF;
+		f.subActionId = Aids.TAKEOFF;
+		f.airborne = true;
+		f.velZ = 100; // 下落中
+		f.punchAttack();
+		var okElbow = f.subActionId == Aids.JUMP_ELBOW;
+		f.commitState();
+		okElbow = okElbow && f.actionId == Aids.JUMP_ELBOW && f.resolveFrame() == 54;
+		// 模拟首触弹跳
+		f.wz = 0;
+		var bounced1 = f.tryLandBounce(0);
+		okElbow = okElbow && bounced1 && f.stateArg0 == 1 && f.velZ == -250;
+		f.commitState();
+		okElbow = okElbow && f.resolveFrame() == 6 && f.attackBox() == null;
+		// 模拟二次触地
+		var bounced2 = f.tryLandBounce(0);
+		okElbow = okElbow && !bounced2;
+		f.landDispatch();
+		f.commitState();
+		okElbow = okElbow && f.actionId == Aids.HIT2 && f.stateArg0 == 0;
+
+		// 2. 测试特技 8: ジャンプギロチン (Jump Guillotine)
+		f.specials = [8];
+		f.actionId = Aids.TAKEOFF;
+		f.subActionId = Aids.TAKEOFF;
+		f.airborne = true;
+		f.velZ = 100; // 下落中
+		f.kickAttack();
+		var okGuillotine = f.subActionId == Aids.JUMP_GUILLOTINE;
+		f.commitState();
+		okGuillotine = okGuillotine && f.actionId == Aids.JUMP_GUILLOTINE && f.resolveFrame() == 67;
+		// 模拟首触弹跳
+		f.wz = 0;
+		var bG1 = f.tryLandBounce(0);
+		okGuillotine = okGuillotine && bG1 && f.stateArg0 == 1 && f.velZ == -250;
+		f.commitState();
+		okGuillotine = okGuillotine && f.resolveFrame() == 6 && f.attackBox() == null;
+		// 模拟二次触地
+		var bG2 = f.tryLandBounce(0);
+		okGuillotine = okGuillotine && !bG2;
+		f.landDispatch();
+		f.commitState();
+		okGuillotine = okGuillotine && f.actionId == Aids.IDLE && f.stateArg0 == 0;
+
+		return report('跳跃下落特技 8(断头台)与 9(肘击)触发、帧机、首触反弹与二次落地', okElbow && okGuillotine);
 	}
 
 	static function report(name:String, ok:Bool):Bool {

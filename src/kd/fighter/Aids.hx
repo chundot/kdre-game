@@ -30,6 +30,7 @@ class Aids {
 	public static inline var ROLL6 = 25;
 	public static inline var DOWN = 27;
 	public static inline var DOWN2 = 28;
+	public static inline var LAUNCH_RECOVER = 29; // 空中受身击飞 (115 释放后进入, sub_4126CE 落地转 44/45)
 	public static inline var LAUNCH_L = 34;
 	public static inline var LAUNCH = 35;
 	public static inline var LAUNCH_ARC = 36;
@@ -89,7 +90,9 @@ class Aids {
 	public static inline var PUNCH_RUSH = 144;   // 拳连打 (踢侧特技 1 升级)
 	public static inline var KICK_RUSH = 145;    // 踢连打 (拳侧特技 2 升级)
 	public static inline var SLIDE = 146;        // 滑铲 (踢必杀 特技 3)
-	public static inline var DROP_KICK = 152;    // 落地踢 (下落中 特技 9)
+	public static inline var JUMP_GUILLOTINE = 151; // ジャンプギロチン (下落中 特技 8 踢)
+	public static inline var JUMP_ELBOW = 152;   // ジャンプエルボー (下落中 特技 9 拳)
+	public static inline var DROP_KICK = 152;    // 落地踢 (旧别名兼容)
 	public static inline var JUMP_HEAVY = 155;   // 跳重击 (踢必杀 特技 0xC)
 	public static inline var AIR_VOLLEY = 157;   // 空中连踢 (特技 0xE)
 	public static inline var DASH_JUMP_PUNCH = 159; // 冲刺跳拳 (特技 0x11)

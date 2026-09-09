@@ -41,7 +41,17 @@ class WeaponSprite extends h2d.Object {
 		setFrame(Assets.weaponCg[id], flipH);
 	}
 
+	var curFlash:Bool = false;
+
+	public function setFlash(white:Bool) {
+		if( white == curFlash ) return;
+		curFlash = white;
+		var add = white ? new h3d.Vector(1, 1, 1) : null;
+		for( b in partPool ) b.colorAdd = add;
+	}
+
 	public function clear() {
+		setFlash(false);
 		for( b in partPool ) b.visible = false;
 		curFrameId = -1;
 	}
@@ -88,6 +98,7 @@ class WeaponSprite extends h2d.Object {
 					bmp.tile = t;
 					bmp.x = baseX + destCol * 8;
 					bmp.y = baseY + destRow * 8;
+					bmp.colorAdd = curFlash ? new h3d.Vector(1, 1, 1) : null;
 					bmp.visible = true;
 				}
 			}

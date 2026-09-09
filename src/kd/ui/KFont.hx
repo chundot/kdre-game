@@ -348,4 +348,53 @@ class KFont {
 		b.alpha = alpha;
 		if( color != null ) b.color.setColor((color & 0xFFFFFF) | 0xFF000000); // 强制 alpha=255
 	}
+
+	/**
+	 * 绘制单个字符 (供打字机或逐字渲染使用, 含浊音/半浊音叠加, 支持二字对与 ASCII)。
+	 */
+	public static function emitChar(parent:h2d.Object, ch:String, x:Float, y:Float, ?alpha:Float = 1.0, ?color:Null<Int> = null):Void {
+		if( sheet == null ) return;
+		if( ch == " " || ch == "　" || ch == "" ) return;
+
+		// 优先二字对 (如 "$1" ♥)
+		if( two.exists(ch) ) {
+			var g = two.get(ch);
+			emit(parent, g, x, y, alpha, color);
+			return;
+		}
+
+		// 半角 ASCII (32..127)
+		var code = ch.charCodeAt(0);
+		if( code >= 32 && code < 128 ) {
+			if( halfSheet != null ) {
+				var g = code - 32;
+				var b = new h2d.Bitmap(halfSheet.sub(8 * (g % 32), 8 * Std.int(g / 32), 8, 8), parent);
+				b.x = x;
+				b.y = y;
+				b.alpha = alpha;
+				if( color != null ) b.color.setColor((color & 0xFFFFFF) | 0xFF000000);
+				return;
+			}
+		}
+
+		// 浊音/半浊音
+		var base = dak.get(ch);
+		var mark = 0;
+		if( base != null ) mark = 1;
+		else {
+			base = han.get(ch);
+			if( base != null ) mark = 2;
+		}
+
+		if( base != null ) {
+			var bg = one.get(base);
+			if( bg != null ) emit(parent, bg, x, y, alpha, color);
+			if( mark == 1 ) emitTile(parent, 120, 56, x, y - 8, alpha, color);
+			else if( mark == 2 ) emitTile(parent, 0, 64, x, y - 8, alpha, color);
+			return;
+		}
+
+		var g = one.get(ch);
+		if( g != null ) emit(parent, g, x, y, alpha, color);
+	}
 }

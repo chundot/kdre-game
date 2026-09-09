@@ -368,10 +368,13 @@ class Battle {
 		if( w == null ) return;
 		f.heldWeapon = null;
 		f.holdWeapon = false;
-		if( w.wtype == 12 ) {
+		w.track = null;
+		if( w.wtype == 12 && f.hasSkill(0x85) ) {
 			var best:Fighter = null, bd = 0x7fffffff;
 			for( t in fighters ) {
 				if( t == f || t.gone() || t.team == f.team ) continue;
+				// 面前前方 (L27773/27901)
+				if( (f.facing > 0 && t.wx < f.wx) || (f.facing < 0 && t.wx > f.wx) ) continue;
 				var d = Std.int(Math.abs(t.wx - f.wx)) + Std.int(Math.abs(t.wy - f.wy));
 				if( d < bd ) { bd = d; best = t; }
 			}
@@ -380,6 +383,10 @@ class Battle {
 		w.throwFrom(f, f.actionId);
 	}
 
+	/**
+	 * 武器攻击框 (sub_491709 i=0: WeaponCG[+20+(s8)+22] 帧攻击矩形 = 文件第 1 矩形, 加载器入 +4 槽 L70919-70922)。
+	 * 内存帧矩形按朝向双槽 (+32×facing), 素材朝左基准 → 朝右镜像 (同 Fighter.attackBox 规则); 世界位 = 武器 x/z 平移。
+	 */
 	/**
 	 * 武器攻击框 (sub_491709 i=0: WeaponCG[+20+(s8)+22] 帧攻击矩形 = 文件第 1 矩形, 加载器入 +4 槽 L70919-70922)。
 	 * 内存帧矩形按朝向双槽 (+32×facing), 素材朝左基准 → 朝右镜像 (同 Fighter.attackBox 规则); 世界位 = 武器 x/z 平移。
@@ -395,6 +402,22 @@ class Battle {
 		return { l: w.x / 100.0 + l, t: w.z / 100.0 + hb.top, r: w.x / 100.0 + r, b: w.z / 100.0 + hb.bottom };
 	}
 
+	/**
+	 * 武器受击框 (sub_466BEC L51859 → sub_49530B → sub_47EE60: WeaponCG[+20+(s8)+22] 帧受击矩形 = 文件第 2 矩形,
+	 * 加载器入 +68 槽 L70921-70922; 朝向镜像规则同攻击框)。场上仅偏大重型武器 (type8 木箱, type9 垃圾桶,
+	 * type10 铁箱, type13 大炸弹) 在躺地/移动帧拥有非零受击框 (如帧 72/84/99/183)。
+	 */
+	function weaponHurtBox(w:WeaponEnt):Null<{ l:Float, t:Float, r:Float, b:Float }> {
+		var fi = w.frame + w.variant;
+		if( fi < 0 || fi >= kd.res.Assets.weaponCg.length ) return null;
+		var db = kd.res.Assets.weaponCg[fi].damageBox;
+		if( db.right - db.left <= 0 || db.bottom - db.top <= 0 ) return null;
+		var right = w.dir == 1;
+		var l = right ? -db.right : db.left;
+		var r = right ? -db.left : db.right;
+		return { l: w.x / 100.0 + l, t: w.z / 100.0 + db.top, r: w.x / 100.0 + r, b: w.z / 100.0 + db.bottom };
+	}
+
 	static function boxHit(a:{ l:Float, t:Float, r:Float, b:Float }, b:{ l:Float, t:Float, r:Float, b:Float }):Bool {
 		return a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
 	}
@@ -407,8 +430,8 @@ class Battle {
 	function weaponHits() {
 		for( w in weapons ) {
 			if( !w.active ) continue;
-			if( w.state != WeaponEnt.FLY && w.state != WeaponEnt.BOOM ) continue;
-			if( !w.hitOk ) continue; // +168: 刚重生天降 (L74281 只置 +172) 不参与命中/接击
+			if( w.state != WeaponEnt.FLY && w.state != WeaponEnt.BOOM && w.state != WeaponEnt.KNOCK ) continue;
+			if( !w.hitOk && w.state != WeaponEnt.KNOCK ) continue; // +168: 刚重生天降 (L74281 只置 +172) 不参与命中/接击
 			var wb = weaponHitBox(w);
 			for( i in 0...fighters.length ) {
 				if( i >= w.hitReg.length ) break;
@@ -449,6 +472,17 @@ class Battle {
 					w.knockBounce();
 					w.vx = Std.int(w.vx / 2);
 					w.vy = Std.int(w.vy / 2);
+				} else if( w.state == WeaponEnt.KNOCK ) {
+					w.vx = Std.int(w.vx / 2);
+					w.vy = Std.int(w.vy / 2);
+					if( Math.abs(w.vx) >= 100 ) {
+						w.vx = (w.vx > 0 ? 100 : -100);
+						w.vz = -300;
+						w.az = 30;
+						w.state = WeaponEnt.FLY;
+						w.thrown = true;
+						w.bounces = 0;
+					}
 				}
 			}
 		}
@@ -487,7 +521,7 @@ class Battle {
 				if( w.state == WeaponEnt.HELD || w.state == WeaponEnt.RESPAWN || w.state == WeaponEnt.BOOM ) continue;
 				var ckey = ai + ":" + mi;
 				if( weaponClaims.get(ckey) == true ) continue; // 本攻击已登记 (sub_4753F0 = +461+m)
-				var wb = weaponHitBox(w);
+				var wb = weaponHurtBox(w);
 				if( wb == null ) continue;
 				if( Math.abs(atk.wy - w.y) > atk.attackDepth * 100 ) continue;
 				if( !intersect(ab, wb) ) continue;
@@ -734,9 +768,12 @@ class Battle {
 			// 57 骑乘/58 投技 tick1 伤害基数 ×投/100 (13809-13813/14444 区): TY0→28/38, 1→27/35, 2→26/30, 3→30/40
 			case 57: Std.int((switch( f.type ) { case 1: 27; case 2: 26; case 3: 30; default: 28; }) * f.thwVal() / 100);
 			case 58: Std.int((switch( f.type ) { case 1: 35; case 2: 30; case 3: 40; default: 38; }) * f.thwVal() / 100);
+			// 151/152 (KD.exe.c L29696-29730): 151=腿+腿×跳/200; 152=1.2×拳+拳×跳/100
+			case Aids.JUMP_GUILLOTINE: f.kickVal() + Std.int(f.kickVal() * f.jmpVal() / 200);
+			case Aids.JUMP_ELBOW: Std.int(f.punchVal() * 6 / 5) + Std.int(f.punchVal() * f.jmpVal() / 100);
 			// 其余特技招: 无 +240 记录, 拳系按拳/踢系按踢 (近似)
 			case 97, 160, 161, 162, 163, 179, 187, 200: f.punchVal();
-			case 152, 157, 159, 177: f.kickVal();
+			case 157, 159, 177: f.kickVal();
 			case 167: f.thwVal();
 			// 132/133/139 跳砸 tick1 (case 0x84/0x85/0x8B 共用体 27362-27428): stat×1.2 + stat×跳力/200 (133 拳/132·139 踢)
 			case 132, 139: Std.int(f.kickVal() * 12 / 10) + Std.int(f.kickVal() * f.jmpVal() / 200);

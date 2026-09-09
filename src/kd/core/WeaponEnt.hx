@@ -63,6 +63,7 @@ class WeaponEnt {
 	public var kType:Int = 5;                // +195 击飞类型 (投出=5 爆炸=16)
 	public var variantAid:Int = 0;           // 投掷变体 AID (143/171..198; 伤害/弹道修正)
 	public var thrower:Null<Fighter> = null; // 伤害归属 (C 走 +56; 投出后仍持有)
+	public var flashWhite:Bool = false;      // +71 调色板白光闪烁 (大炸弹引信期间)
 
 	public function new(b:Battle) {
 		battle = b;
@@ -198,8 +199,9 @@ class WeaponEnt {
 		// 出手位置先行 (C: 被持态每 tick 重算手部锚点 sub_4967E4 case1 L73440-73448 + 掷出公共段唯一
 		// z 写点 +104-=400 L71569): 瞄准支的 Δz 必须用出手位, 不能用被持期间的陈旧 z (跳投/高低差时 otherwise 平飞不俯冲)
 		var hx = 0;
-		var hy = 0;
-		var cf = f.sprite != null ? f.sprite.frame() : null;
+		var hy = -14;
+		f.resolveFrame();
+		var cf = f.currentFrame();
 		if( cf != null ) {
 			hx = cf.handX;
 			hy = cf.handY;
@@ -346,10 +348,17 @@ class WeaponEnt {
 				x += vx; y += vy;
 				vz += az; z += vz;
 				knockFrame();
+				if( wtype == 10 && phase % 4 == 0 ) variant = (variant + 1) % 4;
+				hitOk = true; // L74319: 保持攻击判定开启
+				if( phase == 12 ) {
+					// 滑行 12 tick 后解除攻击者免伤 (L74315-74381)
+					for( i in 0...hitReg.length ) hitReg[i] = false;
+					thrower = null;
+				}
 				var gk = battle.groundZAt(x, y);
-				if( gk < 0 ) { state = LIE; return; } // 触坑即刻躺地 (L72962-72970)
-				if( -z > gk ) {
-					// 触地即全停吸附 (L72962-72970; 严格低于地面线才触发, 贴地滑行不触发)
+				if( gk < 0 ) { state = LIE; hitOk = false; return; } // 触坑即刻躺地 (L72962-72970)
+				if( thrown && vz >= 0 && -z <= gk ) {
+					// 空中挑空上抛后触地全停吸附 (L72962-72970)
 					z = -gk;
 					vx = vy = vz = ax = ay = az = 0;
 					state = LIE;
@@ -357,15 +366,19 @@ class WeaponEnt {
 					thrown = false;
 					return;
 				}
-				vx = Std.int(vx * (wtype == 13 ? 95 : 90) / 100); // 每 tick ×90% (type13 ×95%)
-				if( vx > -50 && vx < 50 && -z <= gk ) {
-					// |vx|<50 停转 (L74322-74351)
-					vx = 0;
+				if( !thrown ) {
+					// 贴地滑行保持地面高度
 					z = -gk;
 					vz = az = 0;
-					state = LIE;
-					hitOk = false;
-					thrown = false;
+					var dec = wtype == 10 ? 85 : (wtype == 13 ? 95 : 90);
+					vx = Std.int(vx * dec / 100);
+					if( Math.abs(vx) < 50 ) {
+						// |vx|<50 停转 (L74322-74351)
+						vx = 0;
+						state = LIE;
+						hitOk = false;
+						thrown = false;
+					}
 				}
 				if( x < 0 || x > battle.fieldWidth() * 100 || y < 0 || y > battle.fieldDepth() * 100 ) park();
 			case HOVER: // AID94 吸附悬浮 (sub_494D01 mode0), bob 动画
@@ -388,10 +401,41 @@ class WeaponEnt {
 			case BOOM:
 				timer++;
 				blink = false;
+				variant = 0;
 				// 帧序列 (L74397 区): <8 → 153+(tick/2)%4; 8..9 → 155; 10..11 → 154
 				frame = timer < 8 ? 153 + Std.int(timer / 2) % 4 : (timer < 10 ? 155 : 154);
 				if( timer >= 12 ) active = false; // 12 tick 后消失 (L74383-74396)
 			default:
+		}
+		// 炸弹引信动画/白光闪烁 (sub_4914CC L71290-71324)
+		if( wtype == 11 ) {
+			if( state == LIE ) {
+				if( fuse > 0 ) {
+					if( fuse >= 60 ) {
+						if( fuse >= 180 )
+							variant = Std.int(fuse / 3) % 2;
+						else
+							variant = Std.int(fuse / 3) % 2 + 2;
+					} else {
+						variant = Std.int(fuse / 3) % 2 + 4;
+					}
+				} else {
+					variant = 0;
+				}
+			}
+		} else if( wtype == 13 ) {
+			if( fuse > 0 && state != BOOM && state != RESPAWN ) {
+				if( fuse >= 60 ) {
+					var period = Std.int(fuse / 60) + 2;
+					flashWhite = (fuse % period) <= 1;
+				} else {
+					flashWhite = (fuse % 2) != 0;
+				}
+			} else {
+				flashWhite = false;
+			}
+		} else {
+			flashWhite = false;
 		}
 	}
 
@@ -436,6 +480,20 @@ class WeaponEnt {
 					if( !thrown ) {
 						var g2 = gpAt(x, y);
 						if( g2 != StageMap.PIT && g2 != StageMap.WALL ) z = -g2 * 100;
+					}
+					var cell = battle.map != null ? battle.map.cellOf(Std.int(sx / 100), Std.int(y / 100)) : null;
+					if( cell != null && cell.terrainType == 1 && (roll == 1 || (wtype == 3 && !thrown)) ) {
+						// 擂台弹性绳/弹性垫 (terrainType == 1): 同格斗家冲刺碰绳 (Fighter.hx:1748), 保持滚动并反向弹回
+						vx = -vx;
+						dir = vx > 0 ? 1 : 0;
+						roll = 1;
+						hitOk = true;
+						thrown = false;
+						vz = 0;
+						az = 0;
+						phase = 0; // 重置滚动相位, 避免立刻受 160 tick 摩擦衰减停止
+						kd.res.SoundBank.playSe(wtype == 3 ? "Bound04" : "Bound02");
+						return true;
 					}
 					knockBounce();
 					return true;
@@ -564,11 +622,13 @@ class WeaponEnt {
 	public function knocked(by:Fighter, dmgVal:Int, dirS:Int, lofted:Bool) {
 		state = KNOCK;
 		thrower = by;
-		hitOk = false;
-		thrown = false;
+		hitOk = true; // C +168=1: 激活对敌攻击判定 (L74319)
+		thrown = lofted;
 		blink = false;
 		bounces = 0;
 		phase = 0;
+		dir = dirS;
+		kType = 5; // C +195=5: 击飞类型
 		for( i in 0...hitReg.length ) hitReg[i] = false;
 		var v = 10 * dmgVal;
 		if( v < 100 ) v = 100;
@@ -577,14 +637,22 @@ class WeaponEnt {
 		vy = 0;
 		dmg = Std.int(power / 5) + dmgVal;
 		if( lofted ) {
-			thrown = true;
 			vz = -Std.int(v * 2 / 3);
 			az = 30;
 			vx = Std.int(vx / 5);
-			if( wtype == 10 || wtype == 13 ) vx = Std.int(vx * 2 / 3);
+			if( wtype == 10 || wtype == 13 ) {
+				vz = Std.int(vz * 2 / 3);
+				vx = Std.int(vx * 2 / 3);
+			}
 		} else {
-			az = 0; // vz 不动 (躺地态 0) = 水平击飞
+			vz = 0;
+			az = 0; // 水平击飞
 		}
+		if( wtype == 13 ) {
+			vx = Std.int(vx / 2); // C L72383: 大炸弹被打飞额外速度减半
+			if( fuse > 0 ) fuse = Std.int(Math.max(1, fuse - 60)); // 加速爆炸
+		}
+		knockFrame();
 		var se = switch( wtype ) {
 			case 8: "Hit06";
 			case 9: "Hit07";
@@ -594,12 +662,13 @@ class WeaponEnt {
 		if( se != null ) kd.res.SoundBank.playSe(se);
 	}
 
-	/** state7 帧 (case7 L74357-74377): 仅 type8/9/10/13 有专帧 (73/88/103), 其余类型帧保持 */
+	/** state7 帧 (case7 L74357-74377): 仅 type8/9/10/13 有专帧 (73/88/103/184), 其余类型帧保持 */
 	function knockFrame() {
 		switch( wtype ) {
 			case 8: frame = 73; variant = 0;
 			case 9: frame = 88; variant = 0;
-			case 10, 13: frame = 103; variant = 0;
+			case 10: frame = 103; variant = 0;
+			case 13: frame = 184; variant = 0;
 			default:
 		}
 	}
@@ -763,6 +832,7 @@ class WeaponEnt {
 		hitOk = false;
 		roll = 0;
 		blink = false;
+		flashWhite = false;
 	}
 
 	/** 爆炸 (state8 入口, sub_4967E4 case 8 74383-74455): 无专属范围 — 复用通用命中矩形管线,
@@ -771,6 +841,8 @@ class WeaponEnt {
 		state = BOOM;
 		timer = 0;
 		phase = 0;
+		flashWhite = false;
+		variant = 0; // 爆炸动画帧 153..156, 重置引信变体防偏位至 157..160 躲避球
 		if( holder != null ) { // 手中引爆
 			holder.heldWeapon = null;
 			holder.holdWeapon = false;
@@ -779,7 +851,7 @@ class WeaponEnt {
 		// +192 = (+80−300)/10 + +190/8 (L74403 区; +80 引信/威力基数近似取引信剩余与 300 的较大值)
 		var base80 = fuse > 300 ? fuse : 300;
 		dmg = Std.int((base80 - 300) / 10 + power / 8);
-		kType = 16; // 爆炸 (type13 → 24 未分档)
+		kType = (wtype == 13 ? 24 : 16); // 爆炸: type11=16, type13=16+8=24 (C L74404-74406)
 		hitOk = true;
 		thrown = false;
 		for( i in 0...hitReg.length ) hitReg[i] = false;
@@ -791,5 +863,6 @@ class WeaponEnt {
 		timer = 100 + Std.random(60); // rand(100..159) tick (L74277-74311)
 		vx = vy = vz = ax = ay = az = 0;
 		blink = false;
+		variant = 0;
 	}
 }

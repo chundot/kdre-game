@@ -54,6 +54,10 @@ class Main extends hxd.App {
 				game.gotoMenu();
 				return;
 			}
+			if( q.indexOf("story_config=1") >= 0 ) {
+				game.gotoStoryConfig();
+				return;
+			}
 			if( q.indexOf("battle=1") >= 0 ) {
 				// 调试: 跳过菜单直接进战斗 (P1 vs CPU, Stage01)
 				game.mode = 0;

@@ -36,7 +36,7 @@ class AutoTest {
 	}
 
 	static function waitForCg(ready:Void->Void, tries:Int = 0) {
-		if( Assets.baseCg.length > 0 && Assets.specCg.length >= 5 && Assets.specCg[0] != null ) {
+		if( Assets.baseCg.length > 0 && Assets.specCg.length >= 5 && Assets.specCg[0] != null && Assets.weaponCg.length > 0 ) {
 			ready();
 			return;
 		}
