@@ -1267,6 +1267,9 @@ class Fighter {
 				if( holdWeapon && battle != null ) battle.dropWeapon(this);
 			case Aids.GETUP:
 				steppedBy = null; stompLatch = 0; // 48 tick1: 清踩体链, 骑者见体 ∉44..47 自行退 12 (16390-16401)
+			case Aids.DEAD_PRONE, Aids.DEAD_SUPINE:
+				velX = velY = 0;
+				decX = decY = 0;
 			case Aids.DEAD_GONE:
 				if( battle != null ) battle.onFighterGone(this); // 80 tick==1: 掉落+队伍计数 (16257-16298)
 			default:
@@ -2292,8 +2295,13 @@ class Fighter {
 			case Aids.THROW_SPIKE, Aids.VICTIM_SPIKE:
 				setState(Aids.HIT2); // 17811-17828 default: SA=13 (93 攻方/111 未释放翻滚 无专案; 169 有专案在上方)
 			case Aids.HELD_FRONT, Aids.HELD_SIDE, Aids.HELD_BEHIND, Aids.HELD_SIDE2, Aids.GUARD,
-				Aids.GETUP, Aids.GETUP_MOVE, Aids.HOLD_WAIT, Aids.ROLL_SLAM:
-				{} // 贴地保持 (17754-17766)
+				Aids.GETUP, Aids.GETUP_MOVE, Aids.HOLD_WAIT, Aids.ROLL_SLAM,
+				Aids.DEAD_PRONE, Aids.DEAD_SUPINE:
+				velZ = 0;
+				gravity = 0;
+				airborne = false;
+				velX = velY = 0;
+				decX = decY = 0;
 			case Aids.HIT_GUARD: // 61: 贴地 +436=1 (17656-17662) + tick 重置 → 下 tick 打击事件 (14932 强制 tick2)
 				stateArg0 = 1;
 				animTick = 1;
@@ -2327,6 +2335,14 @@ class Fighter {
 			case Aids.HELD_GROUND:
 				setState(Aids.HELD_FRONT);
 			default:
+				if( dead || hp <= 0 ) {
+					velX = velY = velZ = 0;
+					decX = decY = 0;
+					airborne = false;
+					gravity = 0;
+					setState(supine ? Aids.DEAD_SUPINE : Aids.DEAD_PRONE);
+					return;
+				}
 				// 默认 (含 7/8/10 跳跃落地): 原版 17811-17828 sub_426170 输入 OR 为真 → 仅贴地保持,
 				// 否则 SA=13; 复刻无输入时统一走 50 缓冲 (与既有落地表现一致), 50 落地按住方向则贴地续走
 				if( actionId == Aids.GRAB1 && input != null

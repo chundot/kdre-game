@@ -749,19 +749,22 @@ class BattleScene {
 				var ay = footY(e.owner) - 24 - Std.int(e.age / 3);
 				for( r in 0...rows.length ) {
 					var cells = rows[r];
-					var half = Std.int(cells.length * 32 / 2);
+					var curX = ax - (cells.length == 1 ? 16 : (cells.length >= 3 ? 36 : 24));
+					var rowY = r == 0 ? ay : ay - 8 * r;
 					for( ci in 0...cells.length ) {
-						var rc = effectCellRect(cells[ci]);
+						var c = cells[ci];
+						var rc = effectCellRect(c);
 						var b = new h2d.Bitmap(Assets.effect01.sub(rc.x, rc.y, rc.w, rc.h), fxRoot);
-						b.x = ax - half + ci * 32;
-						b.y = ay + r * 8;
+						b.x = curX;
+						b.y = rowY;
+						curX += (c == 24 ? 32 : 24);
 					}
 				}
 			}
 		} else if( fxRoot != null ) {
 			fxRoot.removeChildren();
 		}
-		// 道具绘制 (sub_47F0B1 62591-62596): tile = Item.bmp 第 type−1 格 (16×16×8 列);
+		// 道具绘制 (sub_47F0B1 62591-62596): tile = Item.bmp 第 type−1 格 (16×16×16 列);
 		// 世界位 = (x−8, anchorY+y−16−z), 无影子; ≥300 起闪烁 (sub_47F04A)
 		if( battle.items.length > 0 && Assets.itemBmp != null && stage != null && stage.charRoot != null && battle.map != null ) {
 			if( itemsRoot == null || itemsRoot.parent != stage.charRoot ) itemsRoot = new h2d.Object(stage.charRoot);
@@ -771,7 +774,7 @@ class BattleScene {
 				var b = itemSprites[i];
 				if( i >= battle.items.length ) { b.visible = false; continue; }
 				var it = battle.items[i];
-				b.tile = base.sub((it.type - 1) % 8 * 16, Std.int((it.type - 1) / 8) * 16, 16, 16);
+				b.tile = base.sub((it.type - 1) % 16 * 16, Std.int((it.type - 1) / 16) * 16, 16, 16);
 				b.x = Math.floor(it.x) - 8;
 				b.y = Math.floor(battle.map.anchorY() + it.y - 16 - it.z);
 				b.visible = it.age < 300 || Std.int(it.age / 4) % 2 == 0;

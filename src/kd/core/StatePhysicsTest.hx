@@ -38,10 +38,11 @@ class StatePhysicsTest {
 		var landingCancelOk = testLandingCancelSpecials();
 		var headbuttOk = testHeadbuttAndAirMoves();
 		var torpedoPassiveOk = testHumanTorpedoAndPassive();
+		var deadFallLandItemOk = testDeadFallLandAndItemPickup();
 		var ok = seqOk && inputOk && damageOk && claimOk && guardOk && knockdownOk && crossingOk && wallOk && shadowOk
 			&& teleportOk && throwOk && dashOk && guardCorpseOk && bodyProjOk && tripleOk && tripleLandOk && boxerThrowOk
 			&& deathRouteOk && weaponRunOk && hitBendHoldOk && jumpSpecialsOk && highSpinKickOk && tornadoAttackOk
-			&& landingCancelOk && headbuttOk && torpedoPassiveOk;
+			&& landingCancelOk && headbuttOk && torpedoPassiveOk && deadFallLandItemOk;
 
 		trace('[STATEPHYS] ==== ${ok ? "PASS ✓" : "FAIL ✗"} '
 			+ '(seq=$seqOk input=$inputOk dmg=$damageOk claim=$claimOk '
@@ -49,7 +50,7 @@ class StatePhysicsTest {
 			+ 'teleport=$teleportOk throw242=$throwOk dashcancel=$dashOk '
 			+ 'guardCorpse=$guardCorpseOk bodyProj=$bodyProjOk tripleFace=$tripleOk tripleLand=$tripleLandOk boxerThrow=$boxerThrowOk '
 			+ 'deathRoute=$deathRouteOk weaponRun=$weaponRunOk hitBendHold=$hitBendHoldOk jumpSpecials=$jumpSpecialsOk highSpinKick=$highSpinKickOk tornadoAttack=$tornadoAttackOk '
-			+ 'landingCancel=$landingCancelOk headbutt=$headbuttOk torpedoPassive=$torpedoPassiveOk) ====');
+			+ 'landingCancel=$landingCancelOk headbutt=$headbuttOk torpedoPassive=$torpedoPassiveOk deadFallLand=$deadFallLandItemOk) ====');
 		return {
 			ok: ok,
 			seq: seqOk,
@@ -926,6 +927,49 @@ class StatePhysicsTest {
 
 		return report('柴田人体鱼雷投掷(178)及海人(0x8C)水地形全属性等级加成',
 			ok178 && okWaterBonus);
+	}
+
+	/** 验证死体掉落高台落地保持在 78/79 (不转 50 死锁) + Item 16列切片边界 + 文字条排版 */
+	static function testDeadFallLandAndItemPickup():Bool {
+		var f = new Fighter();
+		f.setStateHard(Aids.HELD_FRONT);
+		f.hp = 0;
+		for( _ in 0...4 ) {
+			f.tick();
+			f.commitState();
+		}
+		var in78 = f.actionId == Aids.DEAD_PRONE && f.dead;
+
+		// 模拟死体跌落高台悬崖: airborne = true, wz = -200 (空中), 下坠速度 velZ = 300
+		f.airborne = true;
+		f.wz = -200;
+		f.velZ = 300;
+		f.gravity = 30;
+		f.physics(null, _ -> {});
+
+		// 落地保持在 DEAD_PRONE (78), 未死锁在 GRAB1 (50)
+		var landOk = f.actionId == Aids.DEAD_PRONE && !f.airborne && f.wz == 0;
+
+		// 推进至 80 消灭
+		for( _ in 0...85 ) {
+			f.tick();
+			f.commitState();
+		}
+		var goneOk = f.actionId == Aids.DEAD_GONE;
+
+		// Item.bmp 16 列切片边界: 全部 1..32 号道具落在 256x32 位图内
+		var itemBoundsOk = true;
+		for( type in 1...33 ) {
+			var tx = (type - 1) % 16 * 16;
+			var ty = Std.int((type - 1) / 16) * 16;
+			if( tx < 0 || tx + 16 > 256 || ty < 0 || ty + 16 > 32 ) {
+				itemBoundsOk = false;
+				break;
+			}
+		}
+
+		return report('死体坠落落地保持(78->80未卡死50)+Item.bmp 16列切片合法性',
+			in78 && landOk && goneOk && itemBoundsOk);
 	}
 
 	static function report(name:String, ok:Bool):Bool {

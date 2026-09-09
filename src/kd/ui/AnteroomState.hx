@@ -225,6 +225,7 @@ class AnteroomState extends h2d.Object {
 			case 100: swayTick = Std.int(t / 2); f = (swayTick % 10 > 5 ? 1 : 0) + (idx == 1 ? 7 : 9); // 9-2*(i==1)
 			case 101: swayTick = Std.int(t / 3); f = (swayTick % 10 > 5 ? 1 : 0) + 11;
 			case 102: swayTick = Std.int(t / 12); f = (swayTick % 2) + 15;
+			case 103: swayTick = Std.int(t / 2); f = (swayTick % 10 > 5 ? 1 : 0) + (idx == 0 ? 7 : 9); // 1P 败者 7/8, 2P 胜者 9/10
 			default: swayTick = Std.int(t / 2); f = (swayTick % 10 > 5 ? 1 : 0) + 0;
 		}
 		// 152 字节/帧: AnteroomCG 帧 = 摆动选择帧号 (原版 v39 = char*基址偏移, 除以帧尺寸 152 得帧号)
@@ -298,28 +299,41 @@ class AnteroomState extends h2d.Object {
 	function renderPair() {
 		var n = Assets.anteroomCg.length;
 		if( n == 0 ) return;
+		if( sp3 != null ) sp3.visible = (actState == 2);
+		if( sp4 != null ) sp4.visible = (actState == 2);
 		switch( actState ) {
 			case 2:
 				// case 2 (L48661-48689): 主组 x=15j+152, flip=(j==0), 帧 152*((tick/10)%2+2) 交替;
 				// 第二组 (同一对记录的另一姿态) x=168-17j, y=112+2*((tick/10)%2) 上下摆动,
-				// 帧 = 基址+608 固定 (= 主帧+4), flip=(j==1), 后画盖在主组上
+				// 帧 = 基址+608 固定 (= 4 帧), flip=(j==1), 后画盖在主组上
 				if( sp1 != null ) place(sp1, game.p1Char, 0, 152, 112, true, frameFor(0));
 				if( sp2 != null ) place(sp2, game.p2Char, 1, 167, 112, false, frameFor(1));
 				var sway2 = 112 + 2 * (Std.int(tickCount / 10) % 2);
-				if( sp3 != null ) place(sp3, game.p1Char, 0, 168, sway2, false, (frameFor(0) + 4) % n);
-				if( sp4 != null ) place(sp4, game.p2Char, 1, 151, sway2, true, (frameFor(1) + 4) % n);
+				if( sp3 != null ) place(sp3, game.p1Char, 0, 168, sway2, false, 4 % n);
+				if( sp4 != null ) place(sp4, game.p2Char, 1, 151, sway2, true, 4 % n);
 			case 100:
-				// case 0x64: (160, 112-3*n) flip=n==0
+				// case 0x64 (L48725-48743): (160, 112-3*n), flip=(n==0); 1P(n=0) 112 胜者在前, 2P(n=1) 109 败者在后
 				if( sp1 != null ) place(sp1, game.p1Char, 0, 160, 112, true, frameFor(0));
 				if( sp2 != null ) place(sp2, game.p2Char, 1, 160, 109, false, frameFor(1));
+			case 102:
+				// case 0x66 (L48761-48777): jj=0..1, (32jj+144, 112), flip=(jj==0)
+				// 1P(jj=0) flip=true, 2P(jj=1) flip=false
+				if( sp1 != null ) place(sp1, game.p1Char, 0, 144, 112, true, frameFor(0));
+				if( sp2 != null ) place(sp2, game.p2Char, 1, 176, 112, false, frameFor(1));
+			case 103:
+				// case 103 (L48780-48800): kk=0..1, (160, 112-3*kk), flip=(kk==0)
+				// kk=0: 2P(v5=1) 112 胜者在前 flip=true; kk=1: 1P(v5=0) 109 败者在后 flip=false
+				if( sp2 != null ) place(sp2, game.p2Char, 1, 160, 112, true, frameFor(1));
+				if( sp1 != null ) place(sp1, game.p1Char, 0, 160, 109, false, frameFor(0));
 			default:
-				// case 1/3/4/101/102: (144,112)/(176,112) flip=i==1
+				// case 1/3/4/101: (144,112)/(176,112) flip=i==1
 				if( sp1 != null ) place(sp1, game.p1Char, 0, 144, 112, false, frameFor(0));
 				if( sp2 != null ) place(sp2, game.p2Char, 1, 176, 112, true, frameFor(1));
 		}
 	}
 
 	function place(sp:FighterSprite, charId:Int, idx:Int, x:Int, y:Int, flip:Bool, f:Int) {
+		sp.visible = true;
 		sp.x = x;
 		sp.y = y;
 		// setFrame 会重设 flipped (默认 false), 因此翻转必须作为参数传入
