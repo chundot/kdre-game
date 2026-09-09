@@ -60,7 +60,8 @@ class WeaponEnt {
 	public var hitReg:Array<Bool> = [for( _ in 0...10 ) false]; // +181..188 按斗士槽命中登记
 	public var power:Int = 200;              // +190 威力词 (sub_4950AF 按类型随机, ×100)
 	public var dmg:Int = 0;                  // +192 当前伤害 (投掷/爆炸时算好)
-	public var kType:Int = 5;                // +195 击飞类型 (投出=5 爆炸=16)
+	public var kType:Int = 5;                // +195 纵深容差 (投出=5 爆炸=16/24)
+	public var hitType:Int = 0;              // +194 命中受击属性 (常规投掷/打飞=0, 定向投/爆炸=3)
 	public var variantAid:Int = 0;           // 投掷变体 AID (143/171..198; 伤害/弹道修正)
 	public var thrower:Null<Fighter> = null; // 伤害归属 (C 走 +56; 投出后仍持有)
 	public var flashWhite:Bool = false;      // +71 调色板白光闪烁 (大炸弹引信期间)
@@ -183,6 +184,7 @@ class WeaponEnt {
 			default:
 		}
 		kType = 5;
+		hitType = (isBall(wtype) && track != null) ? 3 : 0; // L71563/L72239: 常规投掷=0 (轻受击), 定向投=3 (LAUNCH_ARC)
 		state = FLY;
 		thrown = true;
 		hitOk = true;
@@ -628,7 +630,8 @@ class WeaponEnt {
 		bounces = 0;
 		phase = 0;
 		dir = dirS;
-		kType = 5; // C +195=5: 击飞类型
+		kType = 5; // C +195=5: 纵深容差
+		hitType = 0; // C +194=0: 打飞滑行命中属性恒为 0 (普通轻受击, 不击飞)
 		for( i in 0...hitReg.length ) hitReg[i] = false;
 		var v = 10 * dmgVal;
 		if( v < 100 ) v = 100;
@@ -852,6 +855,7 @@ class WeaponEnt {
 		var base80 = fuse > 300 ? fuse : 300;
 		dmg = Std.int((base80 - 300) / 10 + power / 8);
 		kType = (wtype == 13 ? 24 : 16); // 爆炸: type11=16, type13=16+8=24 (C L74404-74406)
+		hitType = 3; // 爆炸: 抛物线击飞 (LAUNCH_ARC)
 		hitOk = true;
 		thrown = false;
 		for( i in 0...hitReg.length ) hitReg[i] = false;

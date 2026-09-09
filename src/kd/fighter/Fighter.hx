@@ -136,6 +136,8 @@ class Fighter {
 	public var comboTimer:Int = 0;
 	/** +250 纵深命中容差 px (出招入口公共段默认 5, 部分招覆盖; sub_4264B0, 13087)。 */
 	public var attackDepth:Int = 5;
+	/** 角色等级 (sub_41D84A L20930 等级成长, 默认 1) */
+	public var level:Int = 1;
 
 	// ---- 输入 ----
 	public var input:kd.core.PlayerInput;
@@ -214,21 +216,26 @@ class Fighter {
 		var r = Std.int(hp * 100 / maxHp);
 		return r < 10 ? 150 : r < 20 ? 135 : r < 30 ? 125 : r < 40 ? 115 : r < 50 ? 110 : 100;
 	}
-	public function punchVal():Int return hasSkill(0x82) ? Std.int(punch * lowHpMul() / 100) : punch;
-	public function kickVal():Int return hasSkill(0x82) ? Std.int(kick * lowHpMul() / 100) : kick;
-	public function thwVal():Int return hasSkill(0x82) ? Std.int(thw * lowHpMul() / 100) : thw;
-	public function weaponVal():Int return hasSkill(0x82) ? Std.int(weapon * lowHpMul() / 100) : weapon;
-	public function wtVal():Int return hasSkill(0x82) ? Std.int(wt * lowHpMul() / 100) : wt;
+	/** 特技 0x8C うみんちゅ: 水地形 (terrainType == 11) 全属性加成 (拳踢投武+Lv+15, 敏跳防+Lv+10) */
+	inline function waterBonus(isMajor:Bool):Int {
+		return (hasSkill(0x8C) && terrainType == 11) ? (level + (isMajor ? 15 : 10)) : 0;
+	}
+	public function punchVal():Int return (hasSkill(0x82) ? Std.int(punch * lowHpMul() / 100) : punch) + waterBonus(true);
+	public function kickVal():Int return (hasSkill(0x82) ? Std.int(kick * lowHpMul() / 100) : kick) + waterBonus(true);
+	public function thwVal():Int return (hasSkill(0x82) ? Std.int(thw * lowHpMul() / 100) : thw) + waterBonus(true);
+	public function weaponVal():Int return (hasSkill(0x82) ? Std.int(weapon * lowHpMul() / 100) : weapon) + waterBonus(true);
+	public function wtVal():Int return (hasSkill(0x82) ? Std.int(wt * lowHpMul() / 100) : wt) + waterBonus(true);
 	/** 敏捷 (0x84 いだてん: 奔跑增幅 ×5/4 — +448 计时项未核, 常数近似) */
 	public function aglVal():Int {
-		return hasSkill(0x84) && actionId == Aids.RUN && !airborne ? Std.int(agl * 5 / 4) : agl;
+		return (hasSkill(0x84) && actionId == Aids.RUN && !airborne ? Std.int(agl * 5 / 4) : agl) + waterBonus(false);
 	}
 	/** 跳力 (0x86 くうちゅうさっぽう ×3/2; 连跳 +238 门未核) */
-	public function jmpVal():Int return hasSkill(0x86) ? Std.int(jmp * 3 / 2) : jmp;
+	public function jmpVal():Int return (hasSkill(0x86) ? Std.int(jmp * 3 / 2) : jmp) + waterBonus(false);
 	/** 防御 (0x83 そこぢから低血增幅) */
-	public function defVal():Int return hasSkill(0x83) ? Std.int(defense * lowHpMul() / 100) : defense;
+	public function defVal():Int return (hasSkill(0x83) ? Std.int(defense * lowHpMul() / 100) : defense) + waterBonus(false);
 
 	public var defense:Int = 0;
+	public var terrainType:Int = 0;
 
 	// ---------- 像素访问器 (战斗外部的既有代码按 px 读坐标) ----------
 	/** 世界 X (像素) */
@@ -1112,6 +1119,12 @@ class Fighter {
 				if( animTick >= (ball ? 25 : 22) ) setState(airborne ? Aids.GRAB1 : Aids.IDLE);
 			case 170, 174, 175: // 武器横扫/上挑/下砸 (31377-31439 区): ≥24 → air?50:3
 				if( animTick >= 24 ) setState(airborne ? Aids.GRAB1 : Aids.IDLE);
+			case Aids.HIGH_SPIN_KICK: // 150 ハイスピンキック (sub_426990:29622-29695): tick12 俯冲下砸
+				if( animTick == 12 ) {
+					velX = facing * 700;
+					velZ = 800;
+					gravity = 0;
+				}
 			case Aids.S40: // 40 腹击吹飞 (15375-15390): 每 tick +348=800 强制下坠; tick8 +436=1; 落地 +436≥1 → 46
 				velZ = 800;
 				if( animTick >= 8 ) stateArg0 = 1;
@@ -1191,6 +1204,27 @@ class Fighter {
 						}
 					}
 				}
+			case Aids.TELEPORT:
+				if( animTick == 16 ) {
+					var joyX = input != null ? ((input.right ? 1 : 0) - (input.left ? 1 : 0)) : 0;
+					var joyY = input != null ? ((input.down ? 1 : 0) - (input.up ? 1 : 0)) : 0;
+					if( stateArg0 == 0 ) {
+						wx += 16000 + (joyX << 7) * 100;
+						wy += joyY * 300;
+					} else {
+						wx += (joyX << 7) * 100;
+						wy += joyY * 4400;
+					}
+					wz = -4000;
+					airborne = true;
+					velX = 0; velY = 0; velZ = 0; gravity = 0;
+					kd.res.SoundBank.playSe("Down02");
+				}
+				if( animTick >= 32 ) {
+					setState(Aids.GRAB1);
+				}
+			case Aids.SELF_TORPEDO:
+				velX = 400 * facing;
 			default:
 				if( isStrikeState(actionId) ) {
 					tryDashJumpCancel(); // {125,126,166,97} 冲刺攻击跳打断 (10961-10968)
@@ -1369,6 +1403,14 @@ class Fighter {
 		// 拳树武器支 (L11235) 凌驾奔跑/空中/背负/骑乘 (位于 11275/11292/11300 之前) —
 		// 持械时奔跑拳/空中拳全走 142 (126/128/130 写点不可达), 跑中自动吃 +237 冲刺加成
 		if( holdWeapon ) { armedPunch(); return; }
+		// 落地硬直取消 (Landing Cancel, sub_402C05:11108-11156):
+		// 当处于着地硬直 (AID 13 tick >= 2) 且空手未背人时，按 A 取消硬直发动必杀
+		if( actionId == Aids.HIT2 && animTick >= 2 && !holdWeapon && holdPartner == null ) {
+			if( hasSkill(0x04) ) { attack(Aids.SPIN_ATTACK); return; }
+			else if( hasSkill(0x0D) ) { attack(Aids.TENSATSU_PUNCH); return; }
+			else if( hasSkill(0x0F) ) { attack(Aids.BOMB_PUNCH); return; }
+			else if( hasSkill(0x48) ) { stateArg0 = 0; attack(Aids.TELEPORT); return; }
+		}
 		if( actionId == Aids.RUN ) { // v62==10: 含空中腾空循环 (C 只查 AID)
 			var aid = Aids.RUN_PUNCH;
 			if( hasSkill(0x17) ) aid = Aids.RUN_RUSH;
@@ -1379,14 +1421,23 @@ class Fighter {
 			return;
 		}
 		if( airborne ) {
+			if( input != null && input.down && hasSkill(0x25) ) { // 0x25 じぶんぎょらい (空中下+A)
+				attack(Aids.SELF_TORPEDO);
+				return;
+			}
 			if( actionId == Aids.DASH ) {
 				var aid = Aids.AIR_PUNCH_DASH;
-				if( hasSkill(0x17) ) aid = Aids.RUN_RUSH;
+				if( hasSkill(0x11) ) aid = Aids.DOUBLE_CHOP;
+				else if( hasSkill(0x17) ) aid = Aids.RUN_RUSH;
 				else if( hasSkill(0x28) && !hasSkill(0x29) ) aid = Aids.BOSS_COMBO;
 				attack(aid);
 			} else {
 				if( actionId == Aids.TAKEOFF && velZ > 0 && hasSkill(9) ) {
 					attack(Aids.JUMP_ELBOW);
+				} else if( hasSkill(0x13) && (input == null || (!input.left && !input.right)) ) {
+					attack(Aids.BRAIN_CHOP); // 原地垂直跳 0x13 のーてんチョップ
+				} else if( hasSkill(0x11) ) {
+					attack(Aids.DOUBLE_CHOP); // 斜跳 0x11 ダブルチョップ
 				} else {
 					attack(Aids.AIR_PUNCH);
 				}
@@ -1420,8 +1471,15 @@ class Fighter {
 	public function kickAttack() {
 		// 踢树 default 支武器门 (L11639) 无 AID 判定 — 持械奔跑/空中踢全走 143 或 +237 特技变体 (125/127/129 不可达)
 		if( holdWeapon ) { armedKick(); return; }
+		// 落地硬直取消 (Landing Cancel, sub_402C05:11389-11403):
+		// 当处于着地硬直 (AID 13 tick >= 2) 且空手未背人时，按 B 取消硬直发动必杀
+		if( actionId == Aids.HIT2 && animTick >= 2 && !holdWeapon && holdPartner == null ) {
+			if( hasSkill(0x03) ) { attack(Aids.BAKURETSU_KICK); return; }
+			else if( hasSkill(0x0C) ) { attack(Aids.BAKUMA_KICK); return; }
+			else if( hasSkill(0x48) ) { stateArg0 = 1; attack(Aids.TELEPORT); return; }
+		}
 		if( actionId == Aids.RUN ) {
-			if( hasSkill(0x16) ) { kickGround(); return; } // 0x16: 奔跑中也走常规踢树
+			if( hasSkill(0x16) ) { attack(Aids.HEADBUTT); return; } // 0x16 ずつきスペシャル (冲刺中按B)
 			attack(Aids.RUN_KICK);
 			return;
 		}
@@ -1446,6 +1504,7 @@ class Fighter {
 	/** 地面踢: 持人 B→投出 67/68 (11783-11800); 近身(弯腰态) → 134(+436=1); 殴打(v36) → 特技5?148:132; 远身 123 + 特技升级 (11802-11881) */
 	function kickGround() {
 		if( holdPartner != null ) { releaseThrow(true); return; }
+		if( hasSkill(0x16) ) { attack(Aids.HEADBUTT); return; } // 0x16 地面站立按B亦优先头槌
 		if( battle != null && battle.findBendTarget(this) != null ) { grabStrike(1); return; }
 		if( battle != null && battle.findPoundTarget(this) != null ) {
 			attack(hasSkill(5) ? 148 : Aids.POUND_KICK); return; // v36 → 特技5?148:132 (11814-11823)
@@ -1549,6 +1608,7 @@ class Fighter {
 		if( input == null ) return;
 		switch( actionId ) {
 			case Aids.RUN_KICK, Aids.RUN_PUNCH, Aids.RUN_SPIN, Aids.BOSS_COMBO:
+			case Aids.HEADBUTT: if( animTick > 4 ) return;
 			default: return;
 		}
 		if( !((input.pressedA && input.bDown) || (input.pressedB && input.aDown)) ) return;
@@ -1600,10 +1660,17 @@ class Fighter {
 	}
 
 	/** 空中微操: 跳跃动作 7/8 中方向键每 tick ±3 单位漂移 (11476), 支持空中拳/飞踢 */
-	inline function airControlLite() {
+	function airControlLite() {
 		if( input == null ) return;
 		var dx = (input.right ? 1 : 0) - (input.left ? 1 : 0);
 		var dy = (input.down ? 1 : 0) - (input.up ? 1 : 0);
+		// 特技 7 ハイスピンキック (sub_402C05:11097-11105): 助跑跳(8) 且空手/未持人/下按沿 → 150
+		if( actionId == Aids.DASH && !holdWeapon && holdPartner == null && hasSkill(7) ) {
+			if( input.pressedDown || (dy > 0 && input.pressedDown) ) {
+				attack(Aids.HIGH_SPIN_KICK);
+				return;
+			}
+		}
 		if( dx != 0 ) { bufX += 3 * dx; facing = dx; }
 		if( dy != 0 ) bufY += 3 * dy;
 		if( input.pressedA ) punchAttack();
@@ -1616,11 +1683,17 @@ class Fighter {
 		if( input == null ) return;
 		if( tryPickup() ) return; // 空中接武器/拾取 (10814-10828 AID∈{7,8,10} 资格支, L11025-11036)
 		var dx = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+		var dy = (input.down ? 1 : 0) - (input.up ? 1 : 0);
+		if( actionId == Aids.DASH && !holdWeapon && holdPartner == null && hasSkill(7) ) {
+			if( input.pressedDown || (dy > 0 && input.pressedDown) ) {
+				attack(Aids.HIGH_SPIN_KICK);
+				return;
+			}
+		}
 		if( dx != 0 ) {
 			facing = dx;
 			bufX += Std.int(Math.max(-300, Math.min(300, dx * 30)));
 		}
-		var dy = (input.down ? 1 : 0) - (input.up ? 1 : 0);
 		if( dy != 0 ) bufY += dy * 20;
 		if( input.pressedA ) punchAttack();
 		else if( input.pressedB ) kickAttack();
@@ -1669,6 +1742,8 @@ class Fighter {
 		var fricA = 50;
 		var fricB = 100;
 		if( st != null ) {
+			var cell = st.cellOf(Std.int(wx / 100), Std.int(wy / 100));
+			if( cell != null ) terrainType = cell.terrainType;
 			fricA = st.fricAAt(Std.int(wx / 100), Std.int(wy / 100));
 			fricB = st.fricBAt(Std.int(wx / 100), Std.int(wy / 100));
 		}
@@ -2180,9 +2255,15 @@ class Fighter {
 				decX = decY = 0;
 				stateArg0 = 0;
 				setState(Aids.HIT2);
+			case Aids.HIGH_SPIN_KICK, Aids.TORNADO_ATTACK, Aids.BAKURETSU_KICK, Aids.SPIN_ATTACK,
+				Aids.BAKUMA_KICK, Aids.TENSATSU_PUNCH, Aids.BOMB_PUNCH, Aids.DOUBLE_CHOP,
+				Aids.BRAIN_CHOP, Aids.SELF_TORPEDO:
+				velZ = 0;
+				gravity = 0;
+				setState(Aids.HIT2);
 			case Aids.LAUNCH_HEAVY, Aids.LAUNCH_L, Aids.LAUNCH, Aids.LAUNCH_RECOVER, Aids.SPIN_DOWN, Aids.S38,
 				Aids.BLOWBACK_START, Aids.FALL, Aids.BLOWBACK, Aids.ROLL1, Aids.ROLL2, Aids.ROLL3,
-				Aids.ROLL4, Aids.ROLL5, Aids.ROLL6, Aids.S41, Aids.S33:
+				Aids.ROLL4, Aids.ROLL5, Aids.ROLL6, Aids.S41, Aids.S33, Aids.HUMAN_TORPEDO:
 				kd.res.SoundBank.playSe("Down01"); // 触地即倒 (17455 区)
 				setState(supine ? Aids.HELD_SIDE : Aids.HELD_FRONT);
 			case Aids.LAUNCH_ARC, Aids.S39, Aids.S30: // 36/39/30: 落地 → 42 倒地翻滚 (17480-17489)
@@ -2492,10 +2573,17 @@ class Fighter {
 			v.velZ = 400;        // +348=+400 向下砸
 			v.gravity = 30;
 		} else {
-			v.setStateHard(138);
-			v.velX = 250 * fdir;
-			v.velZ = -340;       // 向上抛
-			v.gravity = 25;
+			if( hasSkill(0x24) ) {
+				v.setStateHard(Aids.HUMAN_TORPEDO);
+				v.velX = 150 * fdir;
+				v.velZ = -340;
+				v.gravity = 30;
+			} else {
+				v.setStateHard(138);
+				v.velX = 250 * fdir;
+				v.velZ = -340;       // 向上抛
+				v.gravity = 25;
+			}
 		}
 		attack(airborne ? (kick ? Aids.THROW_BODY_B_AIR : Aids.THROW_BODY_AIR) : (kick ? Aids.THROW_BODY_B : Aids.THROW_BODY_A));
 	}
@@ -3195,15 +3283,54 @@ class Fighter {
 	/** 出招态入场物理 (C 在分派点/AnimTick==1 写入 +340/+348; 仅 docs 给出显式数值的招式) */
 	function applyStrikeEntry(aid:Int) {
 		switch( aid ) {
-			case Aids.SLIDE: // 146 滑铲: +340=±500, +348=-220 (docs/logic.md 状态表)
+			case Aids.BAKURETSU_KICK: // 146 バクレツキック (0x03): +340=±500, +348=-220, g=20
 				velX = 500 * facing;
 				velZ = -220;
-				gravity = 30;
+				gravity = 20;
 				airborne = true;
-			case Aids.JUMP_HEAVY: // 155 跳重击: +348=-420
+			case Aids.SPIN_ATTACK: // 147 スピンアタック (0x04): +340=±450, +348=-300, g=20
+				velX = 450 * facing;
+				velZ = -300;
+				gravity = 20;
+				airborne = true;
+				kd.res.SoundBank.playSe("Sliding");
+			case Aids.BAKUMA_KICK: // 155 ばくまりゅうじんきゃく (0x0C): +340=±350, +348=-420, g=30
+				velX = 350 * facing;
 				velZ = -420;
 				gravity = 30;
 				airborne = true;
+			case Aids.TENSATSU_PUNCH: // 156 てんさつりゅうじんけん (0x0D): +340=±50, +348=-280, g=30
+				velX = 50 * facing;
+				velZ = -280;
+				gravity = 30;
+				airborne = true;
+			case Aids.BOMB_PUNCH: // 158 ばくだんパンチ (0x0F): +340=±460, +348=-350, g=30
+				velX = 460 * facing;
+				velZ = -350;
+				gravity = 30;
+				airborne = true;
+			case Aids.DOUBLE_CHOP: // 159 ダブルチョップ (0x11)
+				airborne = true;
+			case Aids.BRAIN_CHOP: // 161 のーてんチョップ (0x13)
+				airborne = true;
+			case Aids.HEADBUTT: // 164 ずつきスペシャル (0x16): 继承冲刺速度或 300*facing
+				velX = bufX != 0 ? bufX : (300 * facing);
+				velZ = 0;
+				gravity = 0;
+				airborne = false;
+			case Aids.HUMAN_TORPEDO: // 178 にんげんぎょらい (0x24)
+				velX = 150 * facing;
+				velZ = -340;
+				gravity = 30;
+				airborne = true;
+			case Aids.SELF_TORPEDO: // 179 じぶんぎょらい (0x25): 下+A
+				velX = 400 * facing;
+				velZ = 100;
+				gravity = 10;
+				airborne = true;
+			case Aids.TELEPORT: // 200 テレポート (0x48)
+				velX = 0; velY = 0; velZ = 0; gravity = 0;
+				airborne = false;
 			case Aids.POUND_KICK, Aids.POUND_PUNCH, Aids.MOUNT_JUMP: // 132/133/139 跳砸 tick1 (case 0x84/0x85/0x8B 共用体 27362-27428): 清速度 + +348=-420/+360=30, 挥击音
 				velX = 0; velY = 0; decX = 0; decY = 0;
 				velZ = -420;
@@ -3211,6 +3338,18 @@ class Fighter {
 				airborne = true;
 				stateArg0 = 0;
 				kd.res.SoundBank.playSe("Jump"); // dword_4B9A04=SE2 (27388)
+			case Aids.HIGH_SPIN_KICK: // 150 ハイスピンキック tick1 (sub_426990:29626-29638): vz -= 700, g = 70
+				velZ -= 700;
+				gravity = 70;
+				airborne = true;
+				stateArg0 = 0;
+				kd.res.SoundBank.playSe("Sliding");
+			case Aids.TORNADO_ATTACK: // 149 トルネードアタック tick1 (sub_426990:29596-29621): vz = -400, g = 20
+				velZ = -400;
+				gravity = 20;
+				airborne = true;
+				stateArg0 = 0;
+				kd.res.SoundBank.playSe("Sliding");
 			case Aids.RUN_KICK: // 125 TY3 柔道 (27084-27092): tick1 音+ax=ay=0, vz=-400/az=30 腾空 —
 				// 保留奔跑速度滑行踢击, 无计时出口 (27121 区无 tick 写点), 落地分派结束
 				if( type == 3 ) {

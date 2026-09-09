@@ -20,9 +20,10 @@ class WeaponFlowTest {
 		var tireBounceOk = testTireElasticWall(mapData);
 		var heavyKnockOk = testHeavyWeaponHitAndKnock(mapData);
 		var throwRecoveryOk = testDodgeballSpeedAndWeaponThrowRecovery();
-		var ok = spawnOk && frameOk && chainOk && landOk && rollOk && knockOk && throwHeightOk && bombOk && meleeOk && tireBounceOk && heavyKnockOk && throwRecoveryOk;
-		trace('[WEAPONFLOW] ==== ${ok ? "PASS ✓" : "FAIL ✗"} (spawn=$spawnOk frames=$frameOk chain=$chainOk land=$landOk roll=$rollOk knock=$knockOk throwHeight=$throwHeightOk bomb=$bombOk melee=$meleeOk tireBounce=$tireBounceOk heavyKnock=$heavyKnockOk throwRecovery=$throwRecoveryOk) ====');
-		return { ok: ok, spawn: spawnOk, frames: frameOk, chain: chainOk, land: landOk, roll: rollOk, knock: knockOk, throwHeight: throwHeightOk, bomb: bombOk, melee: meleeOk, tireBounce: tireBounceOk, heavyKnock: heavyKnockOk, throwRecovery: throwRecoveryOk };
+		var hitReactOk = testWeaponHitReactions();
+		var ok = spawnOk && frameOk && chainOk && landOk && rollOk && knockOk && throwHeightOk && bombOk && meleeOk && tireBounceOk && heavyKnockOk && throwRecoveryOk && hitReactOk;
+		trace('[WEAPONFLOW] ==== ${ok ? "PASS ✓" : "FAIL ✗"} (spawn=$spawnOk frames=$frameOk chain=$chainOk land=$landOk roll=$rollOk knock=$knockOk throwHeight=$throwHeightOk bomb=$bombOk melee=$meleeOk tireBounce=$tireBounceOk heavyKnock=$heavyKnockOk throwRecovery=$throwRecoveryOk hitReact=$hitReactOk) ====');
+		return { ok: ok, spawn: spawnOk, frames: frameOk, chain: chainOk, land: landOk, roll: rollOk, knock: knockOk, throwHeight: throwHeightOk, bomb: bombOk, melee: meleeOk, tireBounce: tireBounceOk, heavyKnock: heavyKnockOk, throwRecovery: throwRecoveryOk, hitReact: hitReactOk };
 	}
 
 	/** 反弹/打飞链必须收敛 (2026-09 报障「地面滚动永不停止」根因: 滚中被撞→state3 滑行无摩擦; 撞墙跳→落地重滚):
@@ -522,6 +523,65 @@ class WeaponFlowTest {
 		}
 
 		return report('躲避球高速投掷与武器投掷 143 完整后摇不被瞬断', ballSpeedOk && beforeThrowOk && throwTickOk && recoveryHeldOk && exitOk);
+	}
+
+	/** 武器命中受击属性核验 (原版 +194 / 复刻 hitType):
+	 *  常规投掷武器 hitType=0 (地面轻受击 14/15, 绝非高空击飞 35);
+	 *  打飞滑行武器 (state 7 KNOCK) hitType=0 (普通轻受击);
+	 *  定向投 / 爆炸 hitType=3 (抛物线击飞 LAUNCH_ARC 36)。 */
+	static function testWeaponHitReactions():Bool {
+		var b = new Battle();
+		var fThrower = new Fighter();
+		var fTarget = new Fighter();
+		fThrower.input = new kd.core.PlayerInput(-1);
+		fTarget.input = new kd.core.PlayerInput(-1);
+		b.addFighter(fThrower, 0);
+		b.addFighter(fTarget, 1);
+
+		// 1. 常规投掷武器
+		var w = new WeaponEnt(b);
+		w.wtype = 0; // 木棒
+		w.throwFrom(fThrower, Aids.WEAPON_THROW);
+		var throwHitTypeOk = w.hitType == 0 && w.kType == 5;
+
+		// 目标被击中
+		fTarget.actionId = Aids.IDLE;
+		fTarget.subActionId = Aids.IDLE;
+		fTarget.airborne = false;
+		fTarget.wz = 0;
+		fTarget.velZ = 0;
+		fTarget.comboMeter = 0;
+		fTarget.hurt(10, fThrower, w.hitType);
+		fTarget.commitState();
+
+		// hitType=0 且 comboMeter<=12: 动作 14 (KNOCKBACK_L 滑退), 垂直速度为 0 (绝非 LAUNCH 35 的 -700!)
+		var throwReactOk = (fTarget.actionId == Aids.KNOCKBACK_L || fTarget.actionId == Aids.HIT_BEND) && fTarget.velZ == 0;
+
+		// 2. 打飞滑行武器 (state 7 KNOCK)
+		var wKnock = new WeaponEnt(b);
+		wKnock.wtype = 8; // 木箱
+		wKnock.knocked(fThrower, 20, 1, false);
+		var knockHitTypeOk = wKnock.hitType == 0 && wKnock.kType == 5;
+
+		fTarget.actionId = Aids.IDLE;
+		fTarget.subActionId = Aids.IDLE;
+		fTarget.airborne = false;
+		fTarget.wz = 0;
+		fTarget.velZ = 0;
+		fTarget.comboMeter = 0;
+		fTarget.hurt(15, fThrower, wKnock.hitType);
+		fTarget.commitState();
+
+		var knockReactOk = (fTarget.actionId == Aids.KNOCKBACK_L || fTarget.actionId == Aids.HIT_BEND) && fTarget.velZ == 0;
+
+		// 3. 爆炸武器 (BOOM)
+		var wBomb = new WeaponEnt(b);
+		wBomb.wtype = 11; // 小炸弹
+		wBomb.explode();
+		var bombHitTypeOk = wBomb.hitType == 3;
+
+		return report('武器受击属性 (投掷/打飞=0轻受击不冲天, 爆炸=3击飞)',
+			throwHitTypeOk && throwReactOk && knockHitTypeOk && knockReactOk && bombHitTypeOk);
 	}
 
 	static function report(name:String, ok:Bool):Bool {

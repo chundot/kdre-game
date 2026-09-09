@@ -33,16 +33,23 @@ class StatePhysicsTest {
 		var weaponRunOk = testWeaponRunDispatch();
 		var hitBendHoldOk = testHitBendHoldTsukami();
 		var jumpSpecialsOk = testJumpSpecialMoves();
+		var highSpinKickOk = testHighSpinKick();
+		var tornadoAttackOk = testTornadoAttack();
+		var landingCancelOk = testLandingCancelSpecials();
+		var headbuttOk = testHeadbuttAndAirMoves();
+		var torpedoPassiveOk = testHumanTorpedoAndPassive();
 		var ok = seqOk && inputOk && damageOk && claimOk && guardOk && knockdownOk && crossingOk && wallOk && shadowOk
 			&& teleportOk && throwOk && dashOk && guardCorpseOk && bodyProjOk && tripleOk && tripleLandOk && boxerThrowOk
-			&& deathRouteOk && weaponRunOk && hitBendHoldOk && jumpSpecialsOk;
+			&& deathRouteOk && weaponRunOk && hitBendHoldOk && jumpSpecialsOk && highSpinKickOk && tornadoAttackOk
+			&& landingCancelOk && headbuttOk && torpedoPassiveOk;
 
 		trace('[STATEPHYS] ==== ${ok ? "PASS ✓" : "FAIL ✗"} '
 			+ '(seq=$seqOk input=$inputOk dmg=$damageOk claim=$claimOk '
 			+ 'guard=$guardOk knockdown=$knockdownOk crossing=$crossingOk wall=$wallOk shadow=$shadowOk '
 			+ 'teleport=$teleportOk throw242=$throwOk dashcancel=$dashOk '
 			+ 'guardCorpse=$guardCorpseOk bodyProj=$bodyProjOk tripleFace=$tripleOk tripleLand=$tripleLandOk boxerThrow=$boxerThrowOk '
-			+ 'deathRoute=$deathRouteOk weaponRun=$weaponRunOk hitBendHold=$hitBendHoldOk jumpSpecials=$jumpSpecialsOk) ====');
+			+ 'deathRoute=$deathRouteOk weaponRun=$weaponRunOk hitBendHold=$hitBendHoldOk jumpSpecials=$jumpSpecialsOk highSpinKick=$highSpinKickOk tornadoAttack=$tornadoAttackOk '
+			+ 'landingCancel=$landingCancelOk headbutt=$headbuttOk torpedoPassive=$torpedoPassiveOk) ====');
 		return {
 			ok: ok,
 			seq: seqOk,
@@ -631,6 +638,294 @@ class StatePhysicsTest {
 		okGuillotine = okGuillotine && f.actionId == Aids.IDLE && f.stateArg0 == 0;
 
 		return report('跳跃下落特技 8(断头台)与 9(肘击)触发、帧机、首触反弹与二次落地', okElbow && okGuillotine);
+	}
+
+	static function testHighSpinKick():Bool {
+		var f = new Fighter();
+		f.type = 0; // TY0 格斗家
+		f.kick = 20;
+		f.jmp = 20;
+		f.facing = 1;
+		f.specials = [7]; // 特技 7: ハイスピンキック
+		f.input = new PlayerInput(0);
+		f.actionId = Aids.DASH;
+		f.subActionId = Aids.DASH;
+		f.airborne = true;
+		f.velZ = -200;
+		f.shortHopDone = true;
+
+		// 冲刺跳中按下键触发 (不需要按 A 或 B)
+		f.input.pressedDown = true;
+		f.tick();
+		var okTrigger = f.subActionId == Aids.HIGH_SPIN_KICK;
+		f.commitState();
+		okTrigger = okTrigger && f.actionId == Aids.HIGH_SPIN_KICK;
+		// 检查初速: velZ -= 700, gravity = 70
+		var okInitPhysics = f.velZ == -900 && f.gravity == 70;
+
+		// 模拟推进至 tick 12
+		for( i in 1...12 ) {
+			f.animTick = i;
+			f.tickState();
+		}
+		// tick 12: 极速俯冲下砸 (velX = facing * 700, velZ = 800, gravity = 0)
+		f.animTick = 12;
+		f.tickState();
+		var okDive = f.animTick == 12 && f.velX == 700 && f.velZ == 800 && f.gravity == 0;
+
+		// 落地转 HIT2 (动作 13)
+		f.landDispatch();
+		f.commitState();
+		var okLand = f.actionId == Aids.HIT2 && f.velZ == 0 && f.gravity == 0;
+
+		return report('特技 7(ハイスピンキック) 冲刺跳+下键触发、回旋上升、tick12极速俯冲与落地HIT2',
+			okTrigger && okInitPhysics && okDive && okLand);
+	}
+
+	static function testTornadoAttack():Bool {
+		var battle = new Battle();
+		var atk = new Fighter();
+		var tgt = new Fighter();
+		atk.battle = battle;
+		tgt.battle = battle;
+		atk.type = 0;
+		atk.punch = 20;
+		atk.jmp = 20;
+		atk.facing = 1;
+		atk.specials = [6]; // 特技 6: トルネードアタック
+		atk.input = new PlayerInput(0);
+		atk.actionId = Aids.AIR_KICK_DASH; // 129 助跑跳踢
+		atk.subActionId = Aids.AIR_KICK_DASH;
+		atk.airborne = true;
+		atk.velZ = 50;
+
+		// 1. 守方正在防御 (Aids.GUARD) + 攻方提前按住右方向键 (hasX == true)
+		tgt.actionId = Aids.GUARD;
+		tgt.subActionId = Aids.GUARD;
+		atk.input.right = true;
+
+		battle.fighters = [atk, tgt];
+		battle.applyHit(atk, tgt);
+
+		// 验证: 命中防御仍成功派生 149
+		var okTriggerGuard = atk.subActionId == Aids.TORNADO_ATTACK;
+		// 验证初速度: 向上升空 velZ == -400, gravity == 20, 前向翻滚 velX == 200, airborne == true
+		var okForwardPhysics = atk.velZ == -400 && atk.gravity == 20 && atk.velX == 200 && atk.airborne;
+		atk.commitState();
+		okTriggerGuard = okTriggerGuard && atk.actionId == Aids.TORNADO_ATTACK;
+
+		// 2. 测试朝后按键倒翻 (朝右按左: back == true)
+		atk.actionId = Aids.AIR_KICK_DASH;
+		atk.subActionId = Aids.AIR_KICK_DASH;
+		atk.input.right = false;
+		atk.input.left = true;
+		battle.applyHit(atk, tgt);
+		var okBackPhysics = atk.subActionId == Aids.TORNADO_ATTACK && atk.velX == -200 && atk.velZ == -400;
+		atk.commitState();
+
+		// 3. 测试朝上按键水平减半
+		atk.actionId = Aids.AIR_KICK_DASH;
+		atk.subActionId = Aids.AIR_KICK_DASH;
+		atk.input.left = false;
+		atk.input.right = true;
+		atk.input.up = true;
+		battle.applyHit(atk, tgt);
+		var okUpPhysics = atk.subActionId == Aids.TORNADO_ATTACK && atk.velX == 100 && atk.velZ == -400;
+		atk.commitState();
+
+		// 4. 测试周期解封 isMemsetTick
+		atk.animTick = 1;
+		var okMemset1 = battle.isMemsetTick(atk) == true;
+		atk.animTick = 13;
+		var okMemset13 = battle.isMemsetTick(atk) == true;
+		atk.animTick = 5;
+		var okMemset5 = battle.isMemsetTick(atk) == false;
+		var okMemset = okMemset1 && okMemset13 && okMemset5;
+
+		// 5. 落地转 HIT2 (动作 13)
+		atk.landDispatch();
+		atk.commitState();
+		var okLand = atk.actionId == Aids.HIT2 && atk.velZ == 0 && atk.gravity == 0;
+
+		return report('特技 6(トルネードアタック) 命中防御触发、提前按方向派生、升空velZ=-400/前翻/倒翻/减半及落地转13',
+			okTriggerGuard && okForwardPhysics && okBackPhysics && okUpPhysics && okMemset && okLand);
+	}
+
+	static function testLandingCancelSpecials():Bool {
+		var battle = new Battle();
+		var defAtk:kd.parsers.Types.CharacterDef = {
+			name: "Atk", faceId: 0, headId: 0, skinId: 0, typeId: 0,
+			hp: 200, punch: 50, kick: 50, thw: 50, weapon: 50, wt: 50,
+			agl: 50, jmp: 50, rev: 50, def: 50, specials: []
+		};
+		var atk = new Fighter();
+		atk.setChar(defAtk, 0, false);
+		atk.input = new kd.core.PlayerInput(0);
+		atk.battle = battle;
+
+		// 1. 落地取消 0x03 (146 バクレツキック)
+		atk.specials = [0x03];
+		atk.actionId = Aids.HIT2;
+		atk.subActionId = Aids.HIT2;
+		atk.animTick = 3;
+		atk.facing = 1;
+		atk.kickAttack();
+		atk.commitState();
+		var ok146 = atk.actionId == Aids.BAKURETSU_KICK && atk.velX == 500 && atk.velZ == -220;
+
+		// 2. 落地取消 0x04 (147 スピンアタック)
+		atk.specials = [0x04];
+		atk.actionId = Aids.HIT2;
+		atk.subActionId = Aids.HIT2;
+		atk.animTick = 3;
+		atk.facing = 1;
+		atk.punchAttack();
+		atk.commitState();
+		var ok147 = atk.actionId == Aids.SPIN_ATTACK && atk.velX == 450 && atk.velZ == -300;
+
+		// 3. 落地取消 0x0C (155 ばくまりゅうじんきゃく)
+		atk.specials = [0x0C];
+		atk.actionId = Aids.HIT2;
+		atk.subActionId = Aids.HIT2;
+		atk.animTick = 3;
+		atk.facing = 1;
+		atk.kickAttack();
+		atk.commitState();
+		var ok155 = atk.actionId == Aids.BAKUMA_KICK && atk.velX == 350 && atk.velZ == -420;
+
+		// 4. 落地取消 0x0D (156 てんさつりゅうじんけん)
+		atk.specials = [0x0D];
+		atk.actionId = Aids.HIT2;
+		atk.subActionId = Aids.HIT2;
+		atk.animTick = 3;
+		atk.facing = 1;
+		atk.punchAttack();
+		atk.commitState();
+		var ok156 = atk.actionId == Aids.TENSATSU_PUNCH && atk.velX == 50 && atk.velZ == -280;
+
+		// 5. 落地取消 0x0F (158 ばくだんパンチ)
+		atk.specials = [0x0F];
+		atk.actionId = Aids.HIT2;
+		atk.subActionId = Aids.HIT2;
+		atk.animTick = 3;
+		atk.facing = 1;
+		atk.punchAttack();
+		atk.commitState();
+		var ok158 = atk.actionId == Aids.BOMB_PUNCH && atk.velX == 460 && atk.velZ == -350;
+
+		// 6. 落地取消 0x48 (200 テレポート)
+		atk.specials = [0x48];
+		atk.actionId = Aids.HIT2;
+		atk.subActionId = Aids.HIT2;
+		atk.animTick = 3;
+		atk.punchAttack();
+		atk.commitState();
+		var ok200 = atk.actionId == Aids.TELEPORT && atk.stateArg0 == 0;
+
+		return report('落地硬直(AID 13 tick 2..6)取消必杀 (0x03->146, 0x04->147, 0x0C->155, 0x0D->156, 0x0F->158, 0x48->200)',
+			ok146 && ok147 && ok155 && ok156 && ok158 && ok200);
+	}
+
+	static function testHeadbuttAndAirMoves():Bool {
+		var battle = new Battle();
+		var defAtk:kd.parsers.Types.CharacterDef = {
+			name: "Atk", faceId: 0, headId: 0, skinId: 0, typeId: 0,
+			hp: 200, punch: 50, kick: 50, thw: 50, weapon: 50, wt: 50,
+			agl: 50, jmp: 50, rev: 50, def: 50, specials: []
+		};
+		var atk = new Fighter();
+		atk.setChar(defAtk, 0, false);
+		atk.input = new kd.core.PlayerInput(0);
+		atk.battle = battle;
+
+		// 1. 0x16 冲刺按 B 触发 164 (ずつきスペシャル)
+		atk.specials = [0x16];
+		atk.actionId = Aids.RUN;
+		atk.subActionId = Aids.RUN;
+		atk.facing = 1;
+		atk.bufX = 400;
+		atk.kickAttack();
+		atk.commitState();
+		var ok164Trigger = atk.actionId == Aids.HEADBUTT && atk.velX == 400;
+
+		// 164 前 4 帧跳跃取消
+		atk.animTick = 2;
+		atk.input.pressedA = true;
+		atk.input.bDown = true;
+		atk.tick();
+		atk.commitState();
+		var ok164Cancel = atk.actionId == Aids.DASH || atk.actionId == Aids.TAKEOFF;
+
+		// 2. 空中 0x11 (159 ダブルチョップ)
+		atk.specials = [0x11];
+		atk.actionId = Aids.DASH;
+		atk.subActionId = Aids.DASH;
+		atk.airborne = true;
+		atk.punchAttack();
+		atk.commitState();
+		var ok159 = atk.actionId == Aids.DOUBLE_CHOP;
+
+		// 3. 空中 0x13 (161 のーてんチョップ)
+		atk.specials = [0x13];
+		atk.actionId = Aids.TAKEOFF;
+		atk.subActionId = Aids.TAKEOFF;
+		atk.airborne = true;
+		atk.input.left = false;
+		atk.input.right = false;
+		atk.punchAttack();
+		atk.commitState();
+		var ok161 = atk.actionId == Aids.BRAIN_CHOP;
+
+		// 4. 空中 0x25 (179 じぶんぎょらい)
+		atk.specials = [0x25];
+		atk.actionId = Aids.TAKEOFF;
+		atk.subActionId = Aids.TAKEOFF;
+		atk.airborne = true;
+		atk.input.down = true;
+		atk.punchAttack();
+		atk.commitState();
+		var ok179 = atk.actionId == Aids.SELF_TORPEDO && atk.velX == 400;
+
+		return report('冲刺铁头槌(164)前4帧跳取消、空中手刀(159/161)与自身鱼雷(179)',
+			ok164Trigger && ok164Cancel && ok159 && ok161 && ok179);
+	}
+
+	static function testHumanTorpedoAndPassive():Bool {
+		var battle = new Battle();
+		var defAtk:kd.parsers.Types.CharacterDef = {
+			name: "Atk", faceId: 0, headId: 0, skinId: 0, typeId: 0,
+			hp: 200, punch: 50, kick: 50, thw: 50, weapon: 50, wt: 50,
+			agl: 50, jmp: 50, rev: 50, def: 50, specials: [0x24]
+		};
+		var atk = new Fighter();
+		atk.setChar(defAtk, 0, false);
+		atk.input = new kd.core.PlayerInput(0);
+		atk.battle = battle;
+
+		var vic = new Fighter();
+		vic.setChar(defAtk, 1, false);
+		vic.battle = battle;
+
+		// 1. 柴田 0x24 人体鱼雷投出
+		atk.holdPartner = vic;
+		vic.actionId = Aids.HELD_FRONT;
+		atk.facing = 1;
+		atk.kickGround();
+		vic.commitState();
+		var ok178 = vic.actionId == Aids.HUMAN_TORPEDO && vic.velX == 150 && vic.velZ == -340 && vic.gravity == 30;
+
+		// 2. 被动 0x8C うみんちゅ
+		atk.specials = [0x8C];
+		atk.level = 5;
+		atk.terrainType = 0;
+		var punchLand = atk.punchVal();
+		atk.terrainType = 11; // 水地形
+		var punchWater = atk.punchVal();
+		var defWater = atk.defVal();
+		var okWaterBonus = (punchWater == punchLand + 5 + 15) && (defWater == 50 + 5 + 10);
+
+		return report('柴田人体鱼雷投掷(178)及海人(0x8C)水地形全属性等级加成',
+			ok178 && okWaterBonus);
 	}
 
 	static function report(name:String, ok:Bool):Bool {

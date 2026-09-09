@@ -29,6 +29,8 @@ class PlayerInput {
 	public var pressedC = false;
 	public var pressedStart = false;
 	public var pressedSelect = false;
+	public var pressedUp = false;
+	public var pressedDown = false;
 
 	// 原版键计数窗 (v59/v53 = 0<+230<5, sub_402C05 L10449-10504): 新按后按住 1..4 tick 内视为「新按」,
 	// 第 5 tick 起饱和失效 — A+C 抓投/拾取等组合键允许先后 1..4 tick 按下 (复刻旧版 1-tick 边沿导致 L→J 永远抓不上)
@@ -41,6 +43,8 @@ class PlayerInput {
 
 	var prevLeft = false;
 	var prevRight = false;
+	var prevUp = false;
+	var prevDown = false;
 	var lastDirKey = 0;   // 1=左 2=右
 	var lastDirTick = 0;
 	public var dashed = false;
@@ -85,8 +89,12 @@ class PlayerInput {
 
 		var lPressed = l && !prevLeft;
 		var rPressed = r && !prevRight;
+		pressedUp = u && !prevUp;
+		pressedDown = d && !prevDown;
 		prevLeft = l;
 		prevRight = r;
+		prevUp = u;
+		prevDown = d;
 
 		left = l; right = r; up = u; down = d;
 		aDown = a; bDown = b; cDown = c; startDown = st;

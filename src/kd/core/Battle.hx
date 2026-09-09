@@ -465,7 +465,7 @@ class Battle {
 					dmg = Std.int(4 * w.dmg / d);
 					if( dmg <= 0 ) dmg = 1;
 				}
-				f.hurt(dmg, w.thrower != null ? w.thrower : f, w.kType);
+				f.hurt(dmg, w.thrower != null ? w.thrower : f, w.hitType);
 				// 命中反弹 (L40760 sub_494257(·,0,0,1) → sub_494754 L72430-72433 + 调用方续写 vx/=2、vy/=2):
 				// 净效果 vx=−vx/4、vy=/4、vz=/2、+168=0; 类型尾 roll 映射 → 滚中轮胎下 tick 起跳 → 触地链全停
 				if( w.state == WeaponEnt.FLY ) {
@@ -669,6 +669,28 @@ class Battle {
 			atk.bufX = Std.int(atk.bufX / -2);
 			atk.velZ = -300;
 		}
+		// 129 助跑跳踢命中且有特技 6 (トルネードアタック) 派生 149 (KD.exe.c sub_407756:12439-12468):
+		// 原版无防御排除门 (命中防御亦触发); 读 +224 水平电平或 +225 上电平 (提前按住即生效)
+		if( atk.actionId == Aids.AIR_KICK_DASH && atk.hasSkill(6) ) {
+			var hasX = atk.input != null && (atk.input.left || atk.input.right);
+			var hasUp = atk.input != null && atk.input.up;
+			if( hasX || hasUp || (atk.brain != null && Math.random() < 0.5) ) {
+				atk.stateArg0 = 1;
+				atk.setState(Aids.TORNADO_ATTACK);
+				var vx = 200 * atk.facing;
+				if( atk.input != null ) {
+					var back = (atk.facing > 0 && atk.input.left) || (atk.facing < 0 && atk.input.right);
+					if( back ) vx = -vx; // 朝后按键: 倒退翻滚
+					if( atk.input.up ) vx = Std.int(vx / 2); // 朝上按键: 水平速度减半
+				}
+				atk.velX = vx;
+				atk.velY = 0;
+				atk.velZ = -400; // 向上升空初速
+				atk.gravity = 20;
+				atk.airborne = true;
+				kd.res.SoundBank.playSe("Sliding");
+			}
+		}
 		// 135 冲刺体命中支 (sub_407756 攻方侧 L12419-12426): 撞到任何人当 tick 自身也离场 —
 		// sub_41261C 直扣 rand%10+1 (无反应) + 待执行 34 (+436=(a3+12==0) → 反向) = 反向撞飞
 		// (34 入场 ±200/-500/g40; 复刻缺此支时 135 冲满 240 tick 才停)
@@ -762,18 +784,35 @@ class Battle {
 				: (air ? Std.int(f.punchVal() * f.jmpVal() / 200) + Std.int(f.punchVal() / 2) : Std.int(f.punchVal() / 2));
 			case 146: f.kickVal() + Std.int(f.kickVal() / 10);
 			case 155: Std.int(f.kickVal() * 3 / 2) + Std.int(f.kickVal() * f.aglVal() / 200);
+			case Aids.TENSATSU_PUNCH: Std.int(f.punchVal() * 3 / 2) + Std.int(f.punchVal() * f.jmpVal() / 200);
+			case Aids.BOMB_PUNCH: f.punchVal() + Std.int(f.punchVal() * f.jmpVal() / 100) + Std.int(f.punchVal() / 5);
+			case Aids.DOUBLE_CHOP: Std.int(f.punchVal() * 17 / 10) + Std.int(f.punchVal() * f.jmpVal() / 100) + Std.int(f.punchVal() * f.wtVal() / 100);
+			case Aids.BRAIN_CHOP: Std.int(f.punchVal() * 3 / 2) + Std.int(f.punchVal() * f.jmpVal() / 100);
+			case Aids.HEADBUTT: Std.int(3 * (f.punchVal() + f.kickVal() + f.wtVal()) / 5) + Std.int(f.punchVal() * f.jmpVal() / 200);
+			case Aids.HUMAN_TORPEDO: f.throwFrom != null ? Std.int((f.throwFrom.level + f.defVal()) / 2) : Std.int((f.level + f.defVal()) / 2);
+			case Aids.SELF_TORPEDO: f.punchVal();
 			case 165: air ? Std.int(f.punchVal() * f.jmpVal() / 100) + Std.int(f.punchVal() * 7 / 5)
 				: Std.int(f.punchVal() * 7 / 5) + Std.int(f.punchVal() * f.aglVal() / 200);
 			case 166: Std.int(f.punchVal() * f.aglVal() / 200) + Std.int(f.punchVal() / 3);
 			// 57 骑乘/58 投技 tick1 伤害基数 ×投/100 (13809-13813/14444 区): TY0→28/38, 1→27/35, 2→26/30, 3→30/40
 			case 57: Std.int((switch( f.type ) { case 1: 27; case 2: 26; case 3: 30; default: 28; }) * f.thwVal() / 100);
 			case 58: Std.int((switch( f.type ) { case 1: 35; case 2: 30; case 3: 40; default: 38; }) * f.thwVal() / 100);
+			// 150 ハイスピンキック (sub_426990:29628-29644): tick1..11 腿×跳/200+腿/2, tick12+ 腿×跳/200+9×腿/10
+			case Aids.HIGH_SPIN_KICK:
+				f.animTick >= 12
+					? Std.int(f.kickVal() * f.jmpVal() / 200) + Std.int(f.kickVal() * 9 / 10)
+					: Std.int(f.kickVal() * f.jmpVal() / 200) + Std.int(f.kickVal() / 2);
+			case Aids.TORNADO_ATTACK:
+				// 149 トルネードアタック (sub_426990:29596-29621): base = punch*jump/100 + punch; scale = (t-1)*1.3+75
+				var scale = (f.animTick - 1) * 1.3 + 75;
+				var base = Std.int(f.punchVal() * f.jmpVal() / 100) + f.punchVal();
+				Std.int(scale * base / 100);
 			// 151/152 (KD.exe.c L29696-29730): 151=腿+腿×跳/200; 152=1.2×拳+拳×跳/100
 			case Aids.JUMP_GUILLOTINE: f.kickVal() + Std.int(f.kickVal() * f.jmpVal() / 200);
 			case Aids.JUMP_ELBOW: Std.int(f.punchVal() * 6 / 5) + Std.int(f.punchVal() * f.jmpVal() / 100);
 			// 其余特技招: 无 +240 记录, 拳系按拳/踢系按踢 (近似)
-			case 97, 160, 161, 162, 163, 179, 187, 200: f.punchVal();
-			case 157, 159, 177: f.kickVal();
+			case 97, 160, 162, 163, 187, 200: f.punchVal();
+			case 157, 177: f.kickVal();
 			case 167: f.thwVal();
 			// 132/133/139 跳砸 tick1 (case 0x84/0x85/0x8B 共用体 27362-27428): stat×1.2 + stat×跳力/200 (133 拳/132·139 踢)
 			case 132, 139: Std.int(f.kickVal() * 12 / 10) + Std.int(f.kickVal() * f.jmpVal() / 200);
@@ -925,7 +964,11 @@ class Battle {
 		// 连打系周期 memset
 		return switch( aid ) {
 			case 144, 145: t % 4 == 0;
+			case Aids.TORNADO_ATTACK: (t - 1) % 12 == 0; // sub_426990:29618
+			case 147: (t - 1) % 12 == 0;
+			case 150: t == 12 || (t < 12 && t % 4 == 0);
 			case 166: t == 2 || t == 8 || t == 16 || t == 22;
+			case 178, 179: (t - 1) % 8 == 0;
 			case 181: atk.type == 2 ? (t == 4 || t == 11 || t == 18) : t % 4 == 0;
 			// 182 memset 实测 (34779/34864/34952/35039): TY0 {4,12,22}, TY1 {4,11,18}, TY2/3 {4,12,23}
 			case 182: switch( atk.type ) { case 0: t == 4 || t == 12 || t == 22; case 1: t == 4 || t == 11 || t == 18; default: t == 4 || t == 12 || t == 23; };
@@ -966,9 +1009,9 @@ class Battle {
 			case 131, 134, 140, 141, 146, 147, 149, 150, 151, 84, 163, 167, 169: 1;
 			case 154: (atk.bossType == 2 || atk.bossType == 3) ? 12 : 1;
 			case 129, 130, 135, 61, 89, 161, 187: 2;
-			case 159: atk.type == 3 ? 3 : 2;
+			case 159: (atk.actionId == Aids.DASH || atk.subActionId == Aids.DASH || atk.type == 3) ? 3 : 2;
 			case 97: atk.airborne ? 2 : 3;
-			case 164: (atk.type == 3 && atk.airborne) ? 3 : 2;
+			case 164: (atk.actionId == Aids.RUN || atk.subActionId == Aids.RUN || Math.abs(atk.velX) > 200) ? 3 : 2;
 			case 125, 126, 155, 165: (atk.bossType == 2 || atk.bossType == 3) ? 0 : 3;
 			case 158: 3;
 			case 17: 4;

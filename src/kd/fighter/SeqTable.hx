@@ -306,10 +306,11 @@ class SeqTable {
 			S(Aids.JUMP_ELBOW, "ジャンプエルボー", false, base, [[10000, [54]]]),
 			// 154 空中压制 (普通 SO0 78..81→F5; BO2/3 另支 68..71→F4, 未建) / 155 跳重击 (82→83)
 			S(154, "空中压制", false, base, [[40, [78, 79, 80, 81]], [10000, [5]]]),
-			S(155, "跳重击", false, base, [[5, [82]], [10000, [83]]]),
-			// 157 空中连踢 (0,87,88,80 每3t) / 158 冲刺重击 (6→89)
+			S(Aids.BAKUMA_KICK, "ばくまりゅうじんきゃく", false, base, [[5, [82]], [10000, [83]]]),
+			S(Aids.TENSATSU_PUNCH, "てんさつりゅうじんけん", false, base, [[4, [84]], [4, [85]], [10000, [86]]]),
+			// 157 空中连踢 (0,87,88,80 每3t) / 158 ばくだんパンチ (6→89)
 			S(157, "空中连踢", true, base, [[12, [0, 87, 88, 80]]]),
-			S(158, "冲刺重击", false, base, [[6, [6]], [10000, [89]]]),
+			S(Aids.BOMB_PUNCH, "ばくだんパンチ", false, base, [[6, [6]], [10000, [89]]]),
 			// 159 冲刺跳拳 (95→96) / 160 冲刺拳变体 (97/98 每2t) / 161 原地跳拳 (97→98)
 			S(159, "冲刺跳拳", false, base, [[9, [95]], [10000, [96]]]),
 			S(160, "冲刺拳变体", true, base, [[4, [97, 98]]]),
@@ -354,6 +355,7 @@ class SeqTable {
 			S(68, "同伴B投空中", false, base, [[10000, [29]]]),
 			S(69, "骑乘倒地体", false, base, [[10000, [56]]]),
 			S(70, "骑乘踩踏", false, base, [[10000, [57]]]),
+			S(Aids.TELEPORT, "テレポート", true, base, [[8, [273, 274]]]),
 		];
 		LIST = defs;
 	}
@@ -461,7 +463,7 @@ class SeqTable {
 			case 124, 128: [17, 17, 20, 20, 16][clampTy(ty)];
 			case 125: ty == 3 ? -1 : 31; // TY3 柔道跑踢无计时出口 (27084-27121): 腾空由落地分派结束 (2026-09)
 			case 126: 31;
-			case 129, 130: -1; // 空中动作由落地状态分派结束
+			case 129, 130, 146, 147, 149, 150, 151, 152, 155, 156, 158, 159, 161, 178, 179: -1; // 空中动作由落地状态分派结束
 			case 134: [25, 25, 36, 28, 38][clampTy(ty)];
 			case 144: [29, 29, 26, 29, 21][clampTy(ty)];   // TY0/1/3 >28, TY2 >25, TY4 >20 → SA=air?50:4
 			case 145: [29, 25, 29, 29, 22][clampTy(ty)];   // TY4 ≥22, 持械 >25 未分档
@@ -473,7 +475,7 @@ class SeqTable {
 			case 177: 36;                                  // tick==36 → SA=air?50:3
 			case 181: [33, 37, 31, 36, -1][clampTy(ty)];   // TY0 ≥33, TY1 >36, TY2 >30, TY3 ≥36
 			case 182: [36, 33, 36, 36, -1][clampTy(ty)];   // TY0/2/3 ≥36, TY1 >32 (34849/34934/35022/35112); 持械 ≥32 未建
-			case 200: 32;                                  // ≥32 → SA=50 (tick==16 触发合体技)
+			case 200: 32;                                  // ≥32 → SA=50 (瞬移结束转落地缓冲)
 			default: total(aid, ty);
 		}
 	}
@@ -483,9 +485,10 @@ class SeqTable {
 		return switch( aid ) {
 			case Aids.READY: Aids.IDLE_WINK;
 			case 125, 126: Aids.IDLE_WINK;
+			case 164: airborne ? Aids.GRAB1 : Aids.IDLE_WINK; // 头槌结束
 			case 168: Aids.GUARD;    // 防御反击回防
 			case 182: Aids.IDLE;     // 指令抓投退出 SA=3 (35280)
-			case 200: Aids.HOLD_WAIT; // 合体技起手 → 持人
+			case 200: Aids.GRAB1;    // 瞬移结束 → 50 落地缓冲
 			default: airborne ? Aids.GRAB1 : Aids.IDLE_WINK;
 		}
 	}

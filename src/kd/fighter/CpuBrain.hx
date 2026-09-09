@@ -63,7 +63,7 @@ class CpuBrain {
 		var inp = fighter.input;
 		if( inp == null ) return;
 			// 按钮衰减 (18756-18760): 边沿/按住位每 tick 清零, 本 tick 由持有者重写
-		inp.pressedA = inp.pressedB = inp.pressedC = false;
+		inp.pressedA = inp.pressedB = inp.pressedC = inp.pressedUp = inp.pressedDown = false;
 		inp.aDown = inp.bDown = inp.cDown = false;
 		inp.dashed = false;
 		// 摇杆同样逐 tick 重写 (sub_4181B5 每 tick 生成摇杆+按钮): 残留旧方向位 → 目标换边后
