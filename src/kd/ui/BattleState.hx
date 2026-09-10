@@ -34,6 +34,15 @@ class BattleState extends h2d.Object {
 	var winVeil:h2d.Graphics = null;
 	var winTeam = 0;
 	var knockoutRecorded = false;
+	var endMenuRoot:h2d.Object = null;
+	var endMenuCursor:h2d.Bitmap = null;
+	var endMenuSel:Int = 0;
+	static final END_MENU_ITEMS = [
+		"コンティニュー",
+		"ステージセレクト",
+		"キャラクターセレクト",
+		"タイトルへもどる"
+	];
 
 	public function new(game:kd.core.Game) {
 		super();
@@ -125,8 +134,14 @@ class BattleState extends h2d.Object {
 			if( holdWin ) winTick = 20; // 定在 WIN 亮相位 (20/10=2 偶数亮)
 			if( winText != null ) winText.visible = Std.int(winTick / 10) % 2 == 0;
 			if( winTick >= WIN_LEN ) {
-				phase = 3;
 				if( winVeil != null ) winVeil.visible = false;
+				if( winText != null ) winText.visible = false;
+				if( game.mode == 0 || game.mode == 4 ) {
+					phase = 4;
+					showEndMenu();
+					return;
+				}
+				phase = 3;
 				if( game.mode == 2 ) {
 					game.survivalStreak = battle.survivalStreak;
 					var d = game.survivalDifficulty;
@@ -136,13 +151,33 @@ class BattleState extends h2d.Object {
 						kd.core.Config.save();
 					}
 				}
-					switch( game.mode ) {
+				switch( game.mode ) {
 					case 1: game.resolveStoryBattle(winTeam);
 					case 3: game.gotoKnockoutRoundResult();
-					case 0, 2, 4: game.gotoResult(winTeam);
+					case 2: game.gotoResult(winTeam);
 					default: game.gotoMenu();
 				}
 			}
+		} else if( phase == 4 ) {
+			battle.tick(1 / 60);
+			if( kd.core.UiInput.up() ) {
+				endMenuSel = (endMenuSel + 3) % 4;
+				kd.res.SoundBank.playSe("Cursour");
+				updateEndMenuCursor();
+			} else if( kd.core.UiInput.down() ) {
+				endMenuSel = (endMenuSel + 1) % 4;
+				kd.res.SoundBank.playSe("Cursour");
+				updateEndMenuCursor();
+			} else if( kd.core.UiInput.ok() ) {
+				kd.res.SoundBank.playSe("Click");
+				switch( endMenuSel ) {
+					case 0: game.gotoBattle();
+					case 1: game.gotoStageSelect();
+					case 2: game.gotoCharSelect();
+					case 3: game.gotoMenu();
+				}
+			}
+			return;
 		}
 
 		battle.tick(1 / 60);
@@ -165,7 +200,33 @@ class BattleState extends h2d.Object {
 		}
 	}
 
+	function showEndMenu() {
+		if( endMenuRoot != null ) return;
+		endMenuRoot = new h2d.Object(battle.root);
+		var bg = new h2d.Graphics(endMenuRoot);
+		bg.beginFill(0x000000, 1.0);
+		bg.drawRect(100, 60, 108, 72);
+		bg.endFill();
+
+		for( i in 0...END_MENU_ITEMS.length ) {
+			KFont.drawText(endMenuRoot, 120, 68 + i * 16, END_MENU_ITEMS[i]);
+		}
+		endMenuCursor = new h2d.Bitmap(KFont.pairGlyphTile(">>"), endMenuRoot);
+		updateEndMenuCursor();
+	}
+
+	function updateEndMenuCursor() {
+		if( endMenuCursor != null ) {
+			endMenuCursor.x = 108;
+			endMenuCursor.y = 68 + endMenuSel * 16;
+		}
+	}
+
 	public function cleanup() {
+		if( endMenuRoot != null ) {
+			endMenuRoot.remove();
+			endMenuRoot = null;
+		}
 		if( battle != null ) battle.dispose();
 	}
 }

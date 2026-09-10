@@ -606,6 +606,7 @@ class Battle {
 				entry.f.revive(entry.f.maxHp);
 				placeFighter(entry.f, Std.int(60 + Math.random() * ((stage != null ? stage.stageW : 496) - 120)));
 				entry.f.hitStop = 40;
+				entry.f.invuln = 120;
 			}
 			i--;
 		}
@@ -814,7 +815,7 @@ class Battle {
 			case 97, 160, 162, 163, 187, 200: f.punchVal();
 			case 157, 177: f.kickVal();
 			case 167: f.thwVal();
-			// 132/133/139 跳砸 tick1 (case 0x84/0x85/0x8B 共用体 27362-27428): stat×1.2 + stat×跳力/200 (133 拳/132·139 踢)
+			case Aids.AIR_DASH_KICK: Std.int(f.punchVal() * 1.5);
 			case 132, 139: Std.int(f.kickVal() * 12 / 10) + Std.int(f.kickVal() * f.jmpVal() / 200);
 			case 133: Std.int(f.punchVal() * 12 / 10) + Std.int(f.punchVal() * f.jmpVal() / 200);
 			// 181/182 连打: tick1 +240=stat×75% (空中 + stat×跳力/200), 收尾重击窗起 ×85% 覆写
@@ -874,9 +875,17 @@ class Battle {
 			teams.set(f.team, true);
 			if( !f.gone() ) aliveTeams.set(f.team, true);
 		}
-		if( Lambda.count(aliveTeams) == 1 && Lambda.count(teams) > 1 )
-			for( f in fighters )
+		if( Lambda.count(aliveTeams) == 1 && Lambda.count(teams) > 1 ) {
+			for( f in fighters ) {
 				if( !f.gone() && f.rankMarker == 0 ) f.rankMarker = 1;
+			}
+			var nextRank = 2;
+			for( f in fighters ) {
+				if( f.team != winnerTeam && f.rankMarker == 0 ) {
+					f.rankMarker = (rankCounter > 1) ? (rankCounter - 1) : nextRank;
+				}
+			}
+		}
 	}
 
 	/** 队伍全灭顺序 (原版 +13044 名次判定 sub_448929 L40763-40863) */

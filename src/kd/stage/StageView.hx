@@ -146,9 +146,32 @@ class StageView {
 	}
 }
 
+	/** Stage 10 传送带 1440 ticks 变速周期 (Stage10_Obj.txt *MAIN/*ADD/*DEC) */
+	public static function stage10Cycle(tTick:Int):{ tier:Int, bonus:Int, v0:Int } {
+		var t = tTick % 1440;
+		var tier = 0;
+		if( t < 180 ) tier = 0;
+		else if( t < 360 ) tier = 1;
+		else if( t < 540 ) tier = 2;
+		else if( t < 720 ) tier = 3;
+		else if( t < 900 ) tier = 2;
+		else if( t < 1080 ) tier = 1;
+		else tier = 0;
+
+		var bonus = tier * 50;
+		var v0 = 16 >> tier;
+		return { tier: tier, bonus: bonus, v0: v0 };
+	}
+
 	/** 场景 + 物件动画更新 (30fps: 由外部按半频调用) */
 	public function tickObjs() {
 		tick++;
+		if( stageId == 10 && map != null ) {
+			map.stage10Dynamic = true;
+			var cyc = stage10Cycle(tick);
+			map.stage10BonusVx = cyc.bonus;
+			map.stage10BonusVy = cyc.bonus;
+		}
 		if( objRoot == null || objTile == null ) return;
 		var total = objSprites.length;
 		var used = 0;
@@ -157,15 +180,21 @@ class StageView {
 			var inst = objData.instances[i];
 			var anim = objData.anims.get(inst.animName);
 			if( anim == null || anim.length == 0 ) continue;
-			var totalDur = 0;
-			for( f in anim ) totalDur += f.durationTicks;
-			if( totalDur <= 0 ) totalDur = 1;
-			var cur = tick % totalDur;
-			var acc = 0;
 			var activePat = anim[0].patIndex;
-			for( f in anim ) {
-				acc += f.durationTicks;
-				if( cur < acc ) { activePat = f.patIndex; break; }
+			if( stageId == 10 && inst.animName != null && inst.animName.indexOf("BELTCOMBEYOR") >= 0 ) {
+				var cyc = stage10Cycle(tick);
+				var frameIdx = Std.int(tick / cyc.v0) % anim.length;
+				activePat = anim[frameIdx].patIndex;
+			} else {
+				var totalDur = 0;
+				for( f in anim ) totalDur += f.durationTicks;
+				if( totalDur <= 0 ) totalDur = 1;
+				var cur = tick % totalDur;
+				var acc = 0;
+				for( f in anim ) {
+					acc += f.durationTicks;
+					if( cur < acc ) { activePat = f.patIndex; break; }
+				}
 			}
 			if( activePat < 0 || activePat >= objPatterns.length ) continue;
 			var pat = objPatterns[activePat];

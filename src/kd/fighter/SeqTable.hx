@@ -55,8 +55,8 @@ class SeqTable {
 			S(Aids.RUN, "奔跑", true, base, [[30, [7, 8, 9, 10, 11, 12]]]),
 			S(Aids.AIR, "腾空循环", true, base, [[30, [7, 8, 9, 10, 11, 12]]]),
 			S(Aids.LAND, "奔跑急停", true, base, [[10000, [4]]]),
-			S(Aids.HIT1, "轻受击A", true, base, [[10000, [6]]]),
-			S(Aids.HIT2, "轻受击B", true, base, [[10000, [6]]]),
+			S(Aids.HIT1, "轻受击A", false, base, [[6, [6]], [10000, [3]]]),
+			S(Aids.HIT2, "轻受击B", false, base, [[6, [6]], [10000, [3]]]),
 			S(Aids.KNOCKBACK_L, "腹击预备", true, base, [[10000, [13]]]),
 			S(Aids.HIT_BEND, "腹击弯腰", false, base, [[10, [14]], [10000, [15]]]),
 			S(Aids.BLOWBACK_START, "重击承受", false, base, [[5, [13]], [10000, [16]]]),
@@ -177,7 +177,7 @@ class SeqTable {
 			S(Aids.VICTIM_TRIPLE, "三拳受害", false, base, [[4, [15]], [4, [15]], [4, [13]], [4, [14]], [4, [15]], [4, [15]], [4, [13]], [4, [14]], [10, [15]], [10000, [13]]]),
 			// 169 人体弹: 飞行 F123 (31305); 命中后 F17 由 frameOverride 覆盖
 			S(Aids.BODY_PROJECTILE, "人体弹", true, base, [[10000, [123]]]),
-			S(Aids.AIR_DASH_KICK, "冲刺跳踢", true, base, [[10000, [54]]]),
+			S(Aids.AIR_DASH_KICK, "斜坡滑铲", false, base, [[10000, [54]]]),
 			// 132/133/139: +348(垂直速度符号) 上升/下降二选一, 复刻取上升帧; 136/137: +436(被投向) 条件帧, 复刻取非零向
 			S(132, "状态132", true, base, [[10000, [55]]]),
 			S(133, "状态133", true, base, [[10000, [54]]]),

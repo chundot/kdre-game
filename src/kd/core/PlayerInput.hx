@@ -49,6 +49,8 @@ class PlayerInput {
 	var lastDirTick = 0;
 	public var dashed = false;
 	var dashedDir = 0;
+	public var dashDown = false;
+	var lastDownTick = 0;
 
 	var tick = 0;
 
@@ -122,10 +124,23 @@ class PlayerInput {
 		} else if( tick - lastDirTick > 14 ) {
 			lastDirKey = 0;
 		}
+
+		dashDown = false;
+		if( pressedDown ) {
+			if( (tick - lastDownTick) <= 14 ) {
+				dashDown = true;
+				lastDownTick = 0;
+			} else {
+				lastDownTick = tick;
+			}
+		} else if( tick - lastDownTick > 14 ) {
+			lastDownTick = 0;
+		}
 	}
 
 	public function consumeDash() {
 		dashed = false;
+		dashDown = false;
 	}
 
 	var selDown = false;

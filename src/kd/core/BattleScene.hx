@@ -146,6 +146,7 @@ class BattleScene {
 				refreshSurvivalCpuScale();
 			};
 			battle.onSurvivalRespawn = f -> rerollSurvivalCpu(f);
+			for( f in battle.fighters ) if( f.team == 1 ) f.invuln = 120;
 		}
 		stage.load(root, () -> {
 			// 相机可视窗口 = 屏幕宽 320 (原版逻辑屏), 窄场景取场景宽
@@ -308,17 +309,19 @@ class BattleScene {
 	function applySurvivalScale(f:Fighter, restoreHp:Bool) {
 		var def = Assets.chars[f.charId];
 		var m = survivalMultiplier();
+		// 原版 sub_41D61F (L20733): 生存模式仅缩放 HP (v3 = +11400 * baseHp / 200)，
+		// 敏捷、攻击、跳跃等各项属性完全不打折，保留原型满值！
 		f.maxHp = scaledStat(def.hp, m, 200);
 		if( restoreHp ) f.hp = f.maxHp;
-		f.punch = scaledStat(def.punch, m, 100);
-		f.kick = scaledStat(def.kick, m, 100);
-		f.thw = scaledStat(def.thw, m, 100);
-		f.weapon = scaledStat(def.weapon, m, 100);
-		f.wt = scaledStat(def.wt, m, 100);
-		f.agl = scaledStat(def.agl, m, 100);
-		f.jmp = scaledStat(def.jmp, m, 100);
-		f.rev = scaledStat(def.rev, m, 100);
-		f.defense = scaledStat(def.def, m, 100);
+		f.punch = def.punch;
+		f.kick = def.kick;
+		f.thw = def.thw;
+		f.weapon = def.weapon;
+		f.wt = def.wt;
+		f.agl = def.agl;
+		f.jmp = def.jmp;
+		f.rev = def.rev;
+		f.defense = def.def;
 	}
 
 	function refreshSurvivalCpuScale() {
@@ -344,6 +347,7 @@ class BattleScene {
 		f.setChar(Assets.chars[charId], charId);
 		f.playerIdx = -1;
 		applySurvivalScale(f, true);
+		f.invuln = 120; // 120 ticks 无敌与闪烁 (KD.exe.c L20764-20768)
 		spObject(f, f.sprite, 1); // 生存 CPU = 02p (C 38959-38962: +193=人类数); SkinColor 覆盖键仍随 Skin 列
 	}
 
@@ -705,9 +709,10 @@ class BattleScene {
 				sp.patterns = pats; // 切库必须连切片表一起换 (specTp/misuzuTp/ddTp)
 				sp.setFrame(frame, wantFlip);
 			}
-			// 78/79 死亡受身闪烁 (+176=tick/5%2 本体隔帧跳绘, 15860/10151)
-			sp.applyBlink((f.actionId == Aids.DEAD_PRONE || f.actionId == Aids.DEAD_SUPINE)
-				&& Std.int(f.animTick / 5) % 2 == 1);
+			// 78/79 死亡受身闪烁 (+176=tick/5%2, 15860/10151) 与 无敌生成极速闪烁 (+176=tick/2%2, 20768)
+			var deadBlink = (f.actionId == Aids.DEAD_PRONE || f.actionId == Aids.DEAD_SUPINE) && Std.int(f.animTick / 5) % 2 == 1;
+			var invulnBlink = f.invuln > 0 && Std.int(battle.tick / 2) % 2 == 1;
+			sp.applyBlink(deadBlink || invulnBlink);
 			// 被持武器: 角色精灵内按当前帧姿势类/手部锚点插层绘制 (sub_40230C 10186-10197)
 			sp.syncHeldWeapon(f);
 			// Pixel Perfect: 锚点取整, 避免 8x8 切片落在半像素上产生细线缝隙

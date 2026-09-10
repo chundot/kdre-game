@@ -20,6 +20,9 @@ class StageMap {
 	public var data:StageMapData;
 	public var stageW:Int;   // 背景宽 (px)
 	public var viewW = 496;
+	public var stage10Dynamic:Bool = false;
+	public var stage10BonusVx:Int = 0;
+	public var stage10BonusVy:Int = 0;
 
 	/** 地面高度哨兵值 (单位: px, 与 sub_486633 返回值同义) */
 	public static inline var PIT:Int = -1020;
@@ -146,7 +149,36 @@ class StageMap {
 			var v = c.slope <= 2 ? 30 : (c.slope <= 4 ? 60 : 120);
 			return (c.slope & 1) == 1 ? -v : v;
 		}
-		return c.vx;
+		var vx = c.vx;
+		if( stage10Dynamic ) {
+			var col = Std.int(xPx / 8);
+			var row = Std.int(yPx / 8);
+			if( col >= 3 && col <= 30 && row >= 0 && row <= 2 ) vx -= stage10BonusVx;
+			else if( col >= 50 && col <= 59 && row >= 5 && row <= 6 ) vx += stage10BonusVx;
+		}
+		return vx;
+	}
+
+	public function pushVy(xPx:Int, yPx:Int):Int {
+		var c = cellOf(xPx, yPx);
+		if( c == null || isPitCell(c) || isWallCell(c) ) return 0;
+		var vy = c.vy;
+		if( stage10Dynamic ) {
+			var col = Std.int(xPx / 8);
+			var row = Std.int(yPx / 8);
+			if( col >= 60 && col <= 61 && row >= 0 && row <= 4 ) vy += stage10BonusVy;
+		}
+		return vy;
+	}
+
+	/** 是否处于下坡朝向 (斜坡 1/3/5 朝左下 facing<0, 斜坡 2/4/6 朝右下 facing>0; KD.exe.c L10733-10738) */
+	public function isSlopeFacingDown(wx:Float, wy:Float, facing:Int):Bool {
+		var col = Std.int(wx / 800);
+		var row = Std.int(wy / 800);
+		var c = cellAt(col, row);
+		if( c == null || c.slope <= 0 || c.slope > 6 ) return false;
+		var downDir = (c.slope & 1) == 1 ? -1 : 1;
+		return (facing > 0 ? 1 : -1) == downDir;
 	}
 
 	/** 格摩擦 frictionA (落地动量保留率% / 起动加速系数, sub_4126CE 17862-17884): 50=普通 90=冰 */

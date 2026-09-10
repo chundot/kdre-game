@@ -383,6 +383,29 @@ class Fighter {
 				if( !holdGuard && velX == 0
 					&& (!kd.core.Config.attackButtonGuard || animTick > 18) )
 					setState(Aids.IDLE);
+			case Aids.HIT2: // 13 落地硬直/蹲姿 (持续 6 ticks; L13395-13413, L11108-11140, L11389-11404)
+				if( !airborne ) {
+					if( animTick >= 2 && input != null ) {
+						var both = (input.pressedA && input.bDown) || (input.pressedB && input.aDown);
+						if( both ) {
+							tryJump(facing, 0);
+						} else if( input.pressedA ) {
+							punchAttack();
+						} else if( input.pressedB ) {
+							kickAttack();
+						}
+					}
+					if( animTick > 6 ) setState(Aids.IDLE_LOOK);
+				}
+			case Aids.AIR_DASH_KICK: // 131: 斜坡滑铲 (KD.exe.c L27340-27361)
+				if( input != null ) {
+					var both = (input.pressedA && input.bDown) || (input.pressedB && input.aDown);
+					if( both ) {
+						tryJump(facing, 0);
+						return;
+					}
+				}
+				if( animTick > 30 ) setState(Aids.IDLE_WINK);
 			case Aids.GRAB1, Aids.GRAB2: // 50/51 落地缓冲: tick≥5 输入使能 (C tick==5 置 +412/+404)
 				if( animTick >= 5 && !airborne ) handleGroundInput(true);
 			case Aids.HOLD_FRONT, Aids.HOLD_BACK, Aids.HOLD_CARRY:
@@ -1304,6 +1327,20 @@ class Fighter {
 		tryJump(dx, dy);
 		if( airborne ) return;
 
+		// 斜坡向下下双击通用滑铲 (KD.exe.c L10725-10741 & L11062-11069)
+		if( inp.dashDown && !holdWeapon && holdPartner == null && carriedBy == null && actionId != Aids.STOMP_STAND ) {
+			if( battle != null && battle.map != null && battle.map.isSlopeFacingDown(wx, wy, facing) ) {
+				inp.consumeDash();
+				velX = 300 * facing;
+				decX = -10 * facing;
+				velY = 0;
+				decY = 0;
+				kd.res.SoundBank.playSe("Sliding");
+				setState(Aids.AIR_DASH_KICK);
+				return;
+			}
+		}
+
 		if( dx != 0 || dy != 0 ) {
 			// 踩体上骑 (sub_402C05 11536-11575): 行走中按上下, 倒地体 44/45 重叠在脚下
 			// (sub_444DE2: |dx|<600 |dy|≤500 |dz|≤1600, 异队; sub_41B65C: 存活/无人踩/未被举) → 69
@@ -1779,7 +1816,10 @@ class Fighter {
 				bufX += (push != 0 && (push > 0) == (conveyorPrev > 0)) ? conveyorPrev - push : conveyorPrev;
 				conveyorPrev = push;
 			}
-			if( !airborne ) bufX += push;
+			if( !airborne ) {
+				bufX += push;
+				bufY += st.pushVy(Std.int(wx / 100), Std.int(wy / 100));
+			}
 		}
 
 		var mvx = (lagActive ? iceLagX : velX) + bufX;
@@ -3167,6 +3207,7 @@ class Fighter {
 		// 库选择 (sub_41C915 优先级 BO → SO → 通用): SO 按 tick 所在段 (混合 SO 状态段级切换);
 		// 脚本强帧期不切库 (骑乘帧属基础库)
 		specialOverlay = bossType == 0 && frameOverride < 0 && pk != null && pk.spec > 0;
+		if( (aid == Aids.JUMP_GUILLOTINE || aid == Aids.JUMP_ELBOW) && stateArg0 != 0 ) specialOverlay = false;
 
 		// Boss 重映射 (sub_41C915): bossType 1=美铃, 2=双截龙
 		if( bossType > 0 ) {

@@ -39,10 +39,11 @@ class StatePhysicsTest {
 		var headbuttOk = testHeadbuttAndAirMoves();
 		var torpedoPassiveOk = testHumanTorpedoAndPassive();
 		var deadFallLandItemOk = testDeadFallLandAndItemPickup();
+		var slopeSlideCycleOk = testSlopeSlideAndConveyorCycle();
 		var ok = seqOk && inputOk && damageOk && claimOk && guardOk && knockdownOk && crossingOk && wallOk && shadowOk
 			&& teleportOk && throwOk && dashOk && guardCorpseOk && bodyProjOk && tripleOk && tripleLandOk && boxerThrowOk
 			&& deathRouteOk && weaponRunOk && hitBendHoldOk && jumpSpecialsOk && highSpinKickOk && tornadoAttackOk
-			&& landingCancelOk && headbuttOk && torpedoPassiveOk && deadFallLandItemOk;
+			&& landingCancelOk && headbuttOk && torpedoPassiveOk && deadFallLandItemOk && slopeSlideCycleOk;
 
 		trace('[STATEPHYS] ==== ${ok ? "PASS ✓" : "FAIL ✗"} '
 			+ '(seq=$seqOk input=$inputOk dmg=$damageOk claim=$claimOk '
@@ -970,6 +971,84 @@ class StatePhysicsTest {
 
 		return report('死体坠落落地保持(78->80未卡死50)+Item.bmp 16列切片合法性',
 			in78 && landOk && goneOk && itemBoundsOk);
+	}
+
+	static function testSlopeSlideAndConveyorCycle():Bool {
+		// 1. 肘击反弹特别图层关闭与落地 B 爆裂踢 (AID 13 landing cancel)
+		var f = new Fighter();
+		f.input = new PlayerInput(0);
+		f.specials = [0x03, 0x09]; // 爆裂踢 (3) + 肘击 (9)
+		f.actionId = Aids.JUMP_ELBOW;
+		f.subActionId = Aids.JUMP_ELBOW;
+		f.stateArg0 = 1; // 触地反弹状态
+		f.resolveFrame();
+		var elbowBounceOk = f.resolveFrame() == 6 && !f.specialOverlay;
+
+		// 落地进入 AID 13 (Aids.HIT2)
+		f.landDispatch();
+		f.commitState();
+		var hit2Ok = f.actionId == Aids.HIT2;
+
+		// 在 AID 13 tick 2 按 B 取消触发爆裂踢 146
+		f.animTick = 2;
+		f.input.pressedB = true;
+		f.input.bDown = true;
+		f.tick();
+		var bakuretsuOk = f.subActionId == Aids.BAKURETSU_KICK;
+		f.commitState();
+		bakuretsuOk = bakuretsuOk && f.actionId == Aids.BAKURETSU_KICK;
+
+		// 2. 斜坡向下下双击通用滑铲 (AID 131)
+		var f2 = new Fighter();
+		f2.input = new PlayerInput(0);
+		f2.actionId = Aids.IDLE;
+		f2.facing = 1;
+		f2.wx = 1000;
+		f2.wy = 1000;
+		// 模拟斜坡向下
+		var fakeMapData:kd.parsers.Types.StageMapData = {
+			version: 1, headerByte13: 0, widthInTiles: 10, heightInTiles: 10,
+			cells: [for( _ in 0...100 ) {
+				x: 0, y: 0,
+				terrainType: 0, height: 0, slope: 2, flags: 0,
+				vx: 0, vy: 0, frictionA: 50, frictionB: 100,
+				drawOmit: 0, damageFloorId: -1, hazardType: 0
+			}],
+			damageFloors: []
+		};
+		var map = new kd.stage.StageMap(fakeMapData, 80);
+		var slopeFacingOk = map.isSlopeFacingDown(1000, 1000, 1) && !map.isSlopeFacingDown(1000, 1000, -1);
+
+		f2.input.dashDown = true;
+		// 在地面输入触发 131
+		if( map.isSlopeFacingDown(f2.wx, f2.wy, f2.facing) ) {
+			f2.input.consumeDash();
+			f2.velX = 300 * f2.facing;
+			f2.decX = -10 * f2.facing;
+			f2.setState(Aids.AIR_DASH_KICK);
+		}
+		f2.commitState();
+		var slideOk = f2.actionId == Aids.AIR_DASH_KICK && f2.velX == 300 && f2.decX == -10
+			&& f2.resolveFrame() == 54 && !f2.specialOverlay;
+
+		// 3. Stage 10 传送带 1440 ticks 周期变速
+		var c0 = kd.stage.StageView.stage10Cycle(0);
+		var c1 = kd.stage.StageView.stage10Cycle(200);
+		var c2 = kd.stage.StageView.stage10Cycle(400);
+		var c3 = kd.stage.StageView.stage10Cycle(600);
+		var c4 = kd.stage.StageView.stage10Cycle(800);
+		var c5 = kd.stage.StageView.stage10Cycle(1000);
+		var c6 = kd.stage.StageView.stage10Cycle(1200);
+		var cycleOk = (c0.tier == 0 && c0.bonus == 0 && c0.v0 == 16)
+			&& (c1.tier == 1 && c1.bonus == 50 && c1.v0 == 8)
+			&& (c2.tier == 2 && c2.bonus == 100 && c2.v0 == 4)
+			&& (c3.tier == 3 && c3.bonus == 150 && c3.v0 == 2)
+			&& (c4.tier == 2 && c4.bonus == 100 && c4.v0 == 4)
+			&& (c5.tier == 1 && c5.bonus == 50 && c5.v0 == 8)
+			&& (c6.tier == 0 && c6.bonus == 0 && c6.v0 == 16);
+
+		return report('落地B爆裂踢取消+肘击反弹净帧+斜坡滑铲131+Stage10传送带24秒周期变速',
+			elbowBounceOk && hit2Ok && bakuretsuOk && slopeFacingOk && slideOk && cycleOk);
 	}
 
 	static function report(name:String, ok:Bool):Bool {
