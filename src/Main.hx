@@ -58,6 +58,51 @@ class Main extends hxd.App {
 				game.gotoStoryConfig();
 				return;
 			}
+			if( q.indexOf("story=") >= 0 ) {
+				// 调试: &story=16|17|18 直接进故事结算/ランキング/レベルアップ; &dt=2|3|4 每场队数
+				var mS = ~/[?&]story=([0-9]+)/;
+				if( mS.match(q) ) {
+					var per = 4;
+					var mD = ~/[?&]dt=([0-9]+)/;
+					if( mD.match(q) ) per = Std.parseInt(mD.matched(1));
+					var tn = 8;
+					var mT = ~/[?&]teams=([0-9]+)/;
+					if( mT.match(q) ) tn = Std.parseInt(mT.matched(1));
+					kd.core.StoryDebug.setup(Std.parseInt(mS.matched(1)), per, tn);
+					game.gotoDebugState(Std.parseInt(mS.matched(1)));
+					return;
+				}
+			}
+			if( q.indexOf("anteroom=1") >= 0 ) {
+				// 调试: &anteroom=1 直接进准备室 (可加 &phase=0|1|2 覆盖故事状态)
+				kd.core.StoryDebug.setupAnteroom();
+				var mp = ~/[?&]phase=([0-9]+)/;
+				game.storySelectPhase = mp.match(q) ? Std.parseInt(mp.matched(1)) : 2;
+				if( q.indexOf("anteroom=1") >= 0 && q.indexOf("charstatus=1") >= 0 ) {
+					game.storyEditIdx = 0;
+					game.gotoStoryCharSelect();
+					return;
+				}
+				if( q.indexOf("anteroom=1") >= 0 && q.indexOf("confirm=1") >= 0 ) {
+					// 调试: &confirm=1 直接进 try用キャラ 确认子状态 (+2566=1)
+					game.storySelectPhase = 3;
+					game.storyEditIdx = 0;
+					game.gotoStoryCharSelect();
+					kd.core.StoryDebug.forceCharSelectConfirm = true;
+					return;
+				}
+				game.gotoAnteroom(0, false, false);
+				return;
+			}
+			if( q.indexOf("savesel=1") >= 0 ) {
+				// 调试: &savesel=1 存档槽界面 (mode=0 读档 / 1 存档)
+				kd.core.StoryDebug.setupAnteroom();
+				var mm2 = ~/[?&]smode=([0-9]+)/;
+				var sm = mm2.match(q) ? Std.parseInt(mm2.matched(1)) : 0;
+				var ss = new kd.ui.SaveSelectState(game, sm, false);
+				game.installState(ss);
+				return;
+			}
 			if( q.indexOf("battle=1") >= 0 ) {
 				// 调试: 跳过菜单直接进战斗 (P1 vs CPU, Stage01)
 				game.mode = 0;

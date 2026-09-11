@@ -69,6 +69,9 @@ class SeqTable {
 			S(Aids.ROLL2, "落地翻滚A", true, base, [[12, [178, 179, 180]]]),
 			S(Aids.ROLL6, "落地翻滚B", true, base, [[12, [178, 179, 180]]]),
 			S(Aids.ROLL3, "翻滚变体", true, base, [[8, [185, 186]]]),
+			// 26 緊急回避 (前滚受身): 帧 = tick/4%4+74 (顺向) / 77-tick/4%4 (逆向), 出口与 +372==0 取 F24
+			// — 逆向与出口帧在 Fighter.resolveFrame 按 +436/+440 动态覆盖
+			S(Aids.EVADE_ROLL, "緊急回避", false, base, [[4, [74]], [4, [75]], [4, [76]], [4, [77]], [8, [24]]]),
 			S(Aids.DOWN, "被击倒地", false, base, [[12, [6]], [4, [0]]]),
 			S(Aids.DOWN2, "被击倒地2", false, base, [[12, [6]], [4, [0]]]),
 			// 29/34/35/36/39: 每 tick 按朝向×水平速度同号选 F26/F16 (方向对), 静帧取 F16, 方向帧在 resolveFrame 换

@@ -38,7 +38,38 @@ class SaveSelectState extends h2d.Object {
 
 		slotsRoot = new h2d.Object(this);
 
+		// 光标落点 = 上次使用的槽 (原版 sub_461335 L49410: +2528 = +13124)
+		sel = kd.core.StoryData.lastSaveSlot;
+		if( sel < 0 || sel > 5 ) sel = 0;
+
+		renderSlots();
+
+		// 3. 光标
+		cursorIcon = new h2d.Bitmap(KFont.sheet.sub(8 * (54 % 16), 8 * Std.int(54 / 16), 8, 8), this);
+		refreshCursor();
+
+		// 4. 底部说明
+		refreshDescription();
+	}
+
+	/**
+	 * 六槽绘制 (原版 sub_461335 L49413-49461)。
+	 * 保存完成后 C 会**再次调用本段**(L49531 `sub_461335(this)`) 立即刷出新内容 —— 复刻同样重绘。
+	 */
+	function renderSlots() {
+		if( slotsRoot == null ) return;
+		slotsRoot.removeChildren();
+
 		// 2. 绘制 6 个独立窗口 (sub_461335: 19*(i/3)+1, 7*(i%3)+1, 18, 6)
+		//    槽内布局 (v10=8*tileX, v9=8*tileY):
+		//      "NO%d"       @ (v10+16, v9+8)   (半宽 sub_47B7ED)
+		//      名字1        @ (v10+48, v9+8)   ＆ @ (v10+88, v9+8)   名字2 @ (v10+96, v9+8)
+		//      "%2d"+かいせん@ (v10+8, v9+20)/(v10+24, v9+20)
+		//      "%2dPOINT"   @ (v10+8, v9+32)
+		//      LV%2d ×2     @ (v10+88, v9+20)/(v10+88, v9+32)
+		//    空槽: "ファイルがありません" @ (v10+48, v9+8)
+		//    回合分支 (L49430-49446): 存档回合 v14=round-1; 0 → 「はじめから」,
+		//      <0x11 → "%2d"(v14+1) + 「かいせん」, >=0x11 → 「さいしゅうけっせん」
 		for( i in 0...6 ) {
 			var col = Std.int(i / 3);
 			var row = i % 3;
@@ -52,51 +83,75 @@ class SaveSelectState extends h2d.Object {
 			var y = ty * 8;
 
 			var data = kd.core.StoryData.saveSummary(i);
-			KFont.drawText(slotsRoot, x + 24, y + 8, "NO" + KFont.fw(i + 1));
+			KFont.drawHalf(slotsRoot, x + 16, y + 8, "NO" + (i + 1), 0);
 			if( data == null ) {
-				KFont.drawText(slotsRoot, x + 40, y + 24, "ファイルがありません");
+				KFont.drawText(slotsRoot, x + 48, y + 8, "ファイルがありません");
 			} else {
 				var pp:Array<Dynamic> = cast Reflect.field(data, "profiles");
+				var names:Array<String> = [];
+				var levels:Array<Int> = [];
 				for( p in 0...2 ) {
 					var prof = pp != null && p < pp.length ? pp[p] : null;
-					var name = prof == null ? "-----" : Std.string(Reflect.field(prof, "name"));
-					var lv = prof == null ? 1 : Std.int(Reflect.field(prof, "level"));
-					KFont.drawText(slotsRoot, x + 16 + p * 72, y + 24, name);
-					KFont.drawText(slotsRoot, x + 16 + p * 72, y + 36, "LV" + KFont.fw(lv));
+					names.push(prof == null ? "-----" : Std.string(Reflect.field(prof, "name")));
+					levels.push(prof == null ? 1 : Std.int(Reflect.field(prof, "level")));
 				}
+				KFont.drawText(slotsRoot, x + 48, y + 8, names[0]);
+				KFont.drawText(slotsRoot, x + 88, y + 8, "＆");
+				KFont.drawText(slotsRoot, x + 96, y + 8, names[1]);
+				// 第几回大会 + かいせん
 				var round = Std.int(Reflect.field(data, "round"));
-				var chapter = round == 0 ? "はじめから" : (round >= 17 ? "さいしゅうけっせん" : "だい" + KFont.fw(round + 1) + "かいせん");
-				KFont.drawText(slotsRoot, x + 72, y + 8, chapter);
+				if( round == 1 ) {
+					KFont.drawText(slotsRoot, x + 8, y + 20, "はじめから");
+				} else if( round <= 17 ) {
+					KFont.drawHalf(slotsRoot, x + 8, y + 20, KFont.half2(round), 0);
+					KFont.drawText(slotsRoot, x + 24, y + 20, "かいせん");
+				} else {
+					KFont.drawText(slotsRoot, x + 8, y + 20, "さいしゅうけっせん");
+				}
+				// 累计点数 (%2d POINT)
+				var pts:Array<Dynamic> = Reflect.hasField(data, "points") ? (cast Reflect.field(data, "points") : Array<Dynamic>) : null;
+				var point = 0;
+				if( pts != null && pts.length > 0 ) for( v in pts ) point += Std.int(v);
+				KFont.drawHalf(slotsRoot, x + 8, y + 32, KFont.half2(point) + "POINT", 0);
+				// 两人等级 (半宽 "LV%2d")
+				KFont.drawHalf(slotsRoot, x + 88, y + 20, "LV" + KFont.half2(levels[0]), 0);
+				KFont.drawHalf(slotsRoot, x + 88, y + 32, "LV" + KFont.half2(levels[1]), 0);
 			}
 		}
-
-		// 3. 光标
-		cursorIcon = new h2d.Bitmap(KFont.sheet.sub(8 * (54 % 16), 8 * Std.int(54 / 16), 8, 8), this);
-		refreshCursor();
-
-		// 4. 底部说明
-		refreshDescription();
 	}
 
 	function refreshDescription() {
 		if( descRoot != null ) descRoot.remove();
-		var msg = switch( mode ) {
-			case 0: "よみこむ　ファイルを　えらんでください";
-			case 1: "きろくする　ファイルを　えらんでください";
-			case 2: "うわがきしても　いいですか？\n　" + (confirmYes ? "1>" : "　") + "いいよ！　" + (!confirmYes ? "1>" : "　") + "だめだ！";
-			default: "ばっちり　きろく　しました\nＡボタンで　つぎへ";
-		};
-		descRoot = KFont.drawMulti(this, 16, 208, msg);
+		descRoot = new h2d.Object(this);
+		switch( mode ) {
+			case 0:
+				KFont.drawText(descRoot, 16, 208, "よみこむ　ファイルを　えらんでください");
+			case 2:
+				// byte_4B2F38 @(16,208) + byte_4B2F64 @(16,224) (全角空白×5 + いいよ！ + ×2 + だめだ！)
+				KFont.drawText(descRoot, 16, 208, "ほんとうに　きろくして　よろしいですか？");
+				KFont.drawText(descRoot, 16, 224, "　　　　　いいよ！　　だめだ！");
+				// 确认光标 ">>" @ (48*sel+44, 224) (主帧 L49608)
+				var bm = new h2d.Bitmap(KFont.sheet.sub(8 * (54 % 16), 8 * Std.int(54 / 16), 8, 8), descRoot);
+				bm.x = 48 * (confirmYes ? 0 : 1) + 44;
+				bm.y = 224;
+			case 3:
+				// byte_4B2F84 @(16,208) ("$1" = 继续标记, 复刻字表无此格)
+				KFont.drawText(descRoot, 16, 208, "ばっちり　きろく　しました");
+			default:
+				// mode 1 与覆盖确认取消后 (byte_4B2FA4) 同文案
+				KFont.drawText(descRoot, 16, 208, "きろくする　ファイルを　えらんでください");
+		}
 	}
 
 	function refreshCursor() {
 		if( cursorIcon == null ) return;
+		// 原版 sub_4617E5 L49605: sub_47B91A(152*(+2528/3)+12, 56*(+2528%3)+16, ">>")
+		// 注意: 152/56 是槽间距像素 (窗口 tile 19x7 → 19*8=152 / 7*8=56),
+		// 光标不用 v10/v9 (那是文本基准, 含 +8 边框), 因此不能再加窗口内沿偏移。
 		var col = Std.int(sel / 3);
 		var row = sel % 3;
-		var tx = 19 * col + 1;
-		var ty = 7 * row + 1;
-		cursorIcon.x = tx * 8 + 12;
-		cursorIcon.y = ty * 8 + 16;
+		cursorIcon.x = 152 * col + 12;
+		cursorIcon.y = 56 * row + 16;
 	}
 
 	public function tick() {
@@ -158,7 +213,7 @@ class SaveSelectState extends h2d.Object {
 					game.storyPlayerCount = kd.core.StoryData.editMode <= 0 ? 1 : kd.core.StoryData.editMode;
 					game.p2Cpu = game.storyPlayerCount == 1;
 					if( kd.core.StoryData.round == 0 ) game.gotoStoryConfig();
-					else game.gotoAnteroom(-1, false);
+					else game.gotoAnteroom(-1, false, false);
 				}
 			} else {
 				mode = 2;
@@ -170,13 +225,13 @@ class SaveSelectState extends h2d.Object {
 		if( cancel ) {
 			if( mode == 0 ) game.gotoMenu();
 			else if( endingEntry ) game.gotoTitle();
-			else game.gotoAnteroom(game.lastRoundWinTeam, false);
+			else game.gotoAnteroom(game.lastRoundWinTeam, false, false);
 		}
 	}
 
 	function finishSave() {
 		kd.res.SoundBank.playSe("Click");
 		if( endingEntry ) game.gotoTitle();
-		else game.gotoAnteroom(game.lastRoundWinTeam, false);
+		else game.gotoAnteroom(game.lastRoundWinTeam, false, false);
 	}
 }

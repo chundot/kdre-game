@@ -335,6 +335,27 @@ class Game {
 		});
 	}
 
+	/** 调试: ?story=16|17|18 直接安装故事结算三状态 (跳过转场, 便于截图核对布局)。 */
+	public function gotoDebugState(state:Int) {
+		lastRoundWinTeam = 0;
+		var install = () -> {
+			kd.res.SoundBank.playBgm("Menu");
+			switch( state ) {
+				case 17:
+					var s = new kd.ui.StoryRankingState(this, false);
+					switchTo(s, () -> s.tick());
+				case 18:
+					var s = new kd.ui.StoryLevelUpState(this);
+					switchTo(s, () -> s.tick());
+				default:
+					var s = new kd.ui.StoryResultState(this);
+					switchTo(s, () -> s.tick());
+			}
+		};
+		if( inTransition() ) { install(); return; }
+		transitionTo(install);
+	}
+
 	static function demoBaseName(name:String):String {
 		var n = StringTools.replace(name, "\\", "/");
 		var slash = n.lastIndexOf("/");
@@ -488,20 +509,26 @@ class Game {
 	// ---- 回合结算/准备室 (原版状态 18/19, sub_45DC7E/sub_45E773) ----
 	public var lastRoundWinTeam:Int = 0;
 
-	/** 调试状态直接安装 (不做转场): AnimViewerState 等工具界面用 */
+	/** 调试状态直接安装 (不做转场): AnimViewerState / SaveSelectState 等工具界面用 */
 	public function installState(obj:h2d.Object) {
 		var s = obj;
-		switchTo(s, () -> (cast s : kd.ui.AnimViewerState).tick());
+		switchTo(s, () -> (cast s : Dynamic).tick());
 	}
 
-	public function gotoAnteroom(winTeam:Int, recordWin:Bool = true) {
+	/**
+	 * 进准备室 (原版状态 19 init sub_45DC7E)。
+	 * @param messages false = 从 きろく(20)/キャラステータス(14)/调试 进入 → +13101 恒 0, 跳过提示页直接菜单;
+	 *                 true  = 从战斗结算链 (16/17/18) 进入 → 按回合数出提示页。
+	 */
+	public function gotoAnteroom(winTeam:Int, recordWin:Bool = true, ?messages:Bool = true) {
 		lastRoundWinTeam = winTeam;
 		if( recordWin && winTeam >= 0 ) winHistory.push(winTeam);
 		transitionTo(() -> {
-			// 原版状态 19 init sub_45DC7E L48287-48290: +13044>=3 → Loser.wav 否则 Winner.wav,
-			// sub_456D33 传 (1,0) = 循环 BGM (复刻无 +13044 败北计数, 按回合胜队近似)
-			kd.res.SoundBank.playBgm(winTeam == 0 ? "Winner" : "Loser");
-			var s = new kd.ui.AnteroomState(this);
+			// 原版 L48287-48290: +13044 >= 3 (玩家队名次 = 败退) → Loser.wav, 否则 Winner.wav。
+			// 名次经存档持久化 (S.playerRank), 读档后同样正确。
+			var rank = mode == 1 ? kd.core.StoryData.playerRoundRank() : (winTeam == 0 ? 1 : 3);
+			kd.res.SoundBank.playBgm(rank >= 3 ? "Loser" : "Winner");
+			var s = new kd.ui.AnteroomState(this, messages);
 			switchTo(s, () -> s.tick());
 		});
 	}

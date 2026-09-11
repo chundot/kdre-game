@@ -99,7 +99,10 @@ class StoryConfigState extends h2d.Object {
 				if( valStr != "" ) KFont.drawText(itemRoot, 216, y, valStr);
 			}
 		}
-		cursorIcon.x = 76;   // 项目文本 x=88 左侧 (原版 `>>` 实心光标 sub_4805DF)
+		// 原版 sub_4805DF (L63288-63295): sub_47B91A(8*(+28) + 8*(+4) - 12, ...) 的 a1 是
+		// **文本块右边缘**, 字形 tile 落在 [a1-8, a1); +28=3(边框), +4=8 → a1=76, tile x=[68,76)。
+		// 项目文本 x=88, 故光标与文字间隔 12px (与 AnteroomConfig/菜单一致)。
+		cursorIcon.x = 68;
 		cursorIcon.y = 68 + (sel - scrollOffset) * 16;
 		upArrow.y = 56;
 		downArrow.y = 173;   // 8*byte7+8*byte5-11 (63311-63319)

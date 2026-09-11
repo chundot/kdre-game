@@ -94,17 +94,46 @@ class BattleState extends h2d.Object {
 		callout.visible = visible;
 	}
 
-	/** 原版状态 12 的 WIN 文本: (160,168) 居中闪烁 */
+	/**
+	 * 原版状态 12 的 WIN 文本 (sub_44B5EF, L41330-41375): 居中闪烁 @(160,168)。
+	 * 文案分支 (L41353-41372), 其中:
+	 *   v22 = 胜者的**槽位号** (fighter +184, 由 sub_475030 在开战时写入; 见 L38844/L57457)
+	 *   v23 = 胜队的**参战人数** (this + 队伍槽 + 2546, L38827-38842 每个出战者 ++; 见 L41196)
+	 *   分支:
+	 *     +116==0 (mode 0, 1P vs CPU): CPU 胜 → "YOUR TEAM LOSE" ; 否则 "YOUR TEAM WIN!!"
+	 *     +116!=0: CPU 侧 → v23==1 ? "CPU WIN!!"      : "CPU TEAM WIN!!"
+	 *              玩家侧 → v23==1 ? "%dP WIN!!"      : "%dP TEAM WIN!!"
+	 * 即「TEAM WIN」只在**该队参战人数 >1** 时出现, 与存活人数无关;
+	 * 故事模式队伍固定 2 人, 故始终显示「1P TEAM WIN!!」而非「1P WIN!!」。
+	 */
 	function showWinText(team:Int) {
 		if( winText != null ) return;
-		var msg = team < 0 ? "DRAW GAME" : (team == 0 ? "1P WIN!!" : (game.p2Cpu ? "CPU WIN!!" : "2P WIN!!"));
-		// battleTeams 为空 = ?battle=1 调试直入路径 (未装配编队) → 按玩家侧胜处理
-		if( game.mode == 0 ) msg = team < 0 ? "DRAW GAME" : (game.battleTeams.length == 0 || game.battleTeamHasPlayer(team) ? "YOUR TEAM WIN!!" : "CPU TEAM WIN!!");
-		if( game.mode == 3 ) msg = team < 0 ? "DRAW GAME" : "TEAM " + (team + 1) + " WIN!!";
-		if( game.mode == 4 ) msg = team == 0 ? "1P WIN!!" : "CPU TEAM WIN!!";
+		var teamCnt = team >= 0 ? battle.battle.teamSize(team) : 0; // 原版 v23
+		// 该胜队的代表槽位号 (原版 v22 = 胜者 fighter +184, 由 sub_475030 在开战时写入槽位号;
+		// 复刻侧等价字段 = playerIdx: -1=CPU, 0..N = 玩家槽)
+		var slot = 0;
+		for( f in battle.battle.fighters ) if( f.team == team ) { slot = f.playerIdx < 0 ? 0 : f.playerIdx; break; }
+		var cpuSide = false;
+		if( team >= 0 ) {
+			cpuSide = game.mode == 0
+				? game.p2Cpu && team != 0
+				: (game.battleTeams.length > 0 && !game.battleTeamHasPlayer(team));
+		}
+		var msg:String;
+		if( team < 0 ) msg = "DRAW GAME";
+		else if( game.mode == 0 ) {
+			msg = (game.battleTeams.length == 0 ? team != 0 : cpuSide) ? "YOUR TEAM LOSE" : "YOUR TEAM WIN!!";
+		} else if( game.mode == 3 ) {
+			msg = "TEAM " + (team + 1) + " WIN!!";
+		} else if( cpuSide ) {
+			msg = teamCnt <= 1 ? "CPU WIN!!" : "CPU TEAM WIN!!";
+		} else {
+			// 故事 (mode 1) / 七面楚歌 (mode 4): "%dP WIN!!" / "%dP TEAM WIN!!"
+			msg = (slot + 1) + "P " + (teamCnt <= 1 ? "WIN!!" : "TEAM WIN!!");
+		}
 		winText = new h2d.Object(battle.root);
 		KFont.drawText(winText, 160, 168, msg, 4);
-		// 结算压暗 (sub_44B63F L41323-41326): +2520<240 且 mode!=3 → (0,168,320,176) alpha 0x20 恒显
+		// 结算压暗 (sub_44B5EF L41322-41325): +2520<240 且 mode!=3 → (0,168,320,176) alpha 0x20 恒显
 		if( game.mode != 2 ) {
 			winVeil = new h2d.Graphics(battle.root);
 			winVeil.beginFill(0x000000, 0x20 / 255.0);

@@ -28,6 +28,9 @@ class Aids {
 	public static inline var ROLL4 = 23;
 	public static inline var ROLL5 = 24;
 	public static inline var ROLL6 = 25;
+	/** 26 緊急回避 / 前滚受身 (case 0x1A, L15815-15849): 防御中已格挡 ≥5 次(+221>=5)时按方向键发动,
+	 *  方向存 +436/+440, 滚动位移 +372=500×+436 / +376=180×+440。(原版手册「緊急回避」) */
+	public static inline var EVADE_ROLL = 26;
 	public static inline var DOWN = 27;
 	public static inline var DOWN2 = 28;
 	public static inline var LAUNCH_RECOVER = 29; // 空中受身击飞 (115 释放后进入, sub_4126CE 落地转 44/45)

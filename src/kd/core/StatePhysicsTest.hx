@@ -17,6 +17,8 @@ class StatePhysicsTest {
 		var damageOk = testDamageBase();
 		var claimOk = testClaimHit();
 		var guardOk = testGuardChip();
+		var guardBreakOk = testGuardBreak();
+		var evadeOk = testGuardEmergencyEvade();
 		var knockdownOk = testKnockdownChain();
 		var crossingOk = testGroundCrossing(map);
 		var wallOk = testWallBounce();
@@ -26,6 +28,7 @@ class StatePhysicsTest {
 		var dashOk = testDashCancel();
 		var guardCorpseOk = testGuardCorpseExit();
 		var bodyProjOk = testBodyProjectileLanding();
+		var fireballHitOk = testFireballHitsThirdThenStillDealsThrowDamage();
 		var tripleOk = testVictimTripleFacing();
 		var tripleLandOk = testTriplePunchLandingDown();
 		var boxerThrowOk = testBoxerBackThrowSequence();
@@ -40,16 +43,16 @@ class StatePhysicsTest {
 		var torpedoPassiveOk = testHumanTorpedoAndPassive();
 		var deadFallLandItemOk = testDeadFallLandAndItemPickup();
 		var slopeSlideCycleOk = testSlopeSlideAndConveyorCycle();
-		var ok = seqOk && inputOk && damageOk && claimOk && guardOk && knockdownOk && crossingOk && wallOk && shadowOk
-			&& teleportOk && throwOk && dashOk && guardCorpseOk && bodyProjOk && tripleOk && tripleLandOk && boxerThrowOk
+		var ok = seqOk && inputOk && damageOk && claimOk && guardOk && guardBreakOk && evadeOk && knockdownOk && crossingOk && wallOk && shadowOk
+			&& teleportOk && throwOk && dashOk && guardCorpseOk && bodyProjOk && fireballHitOk && tripleOk && tripleLandOk && boxerThrowOk
 			&& deathRouteOk && weaponRunOk && hitBendHoldOk && jumpSpecialsOk && highSpinKickOk && tornadoAttackOk
 			&& landingCancelOk && headbuttOk && torpedoPassiveOk && deadFallLandItemOk && slopeSlideCycleOk;
 
 		trace('[STATEPHYS] ==== ${ok ? "PASS ✓" : "FAIL ✗"} '
 			+ '(seq=$seqOk input=$inputOk dmg=$damageOk claim=$claimOk '
-			+ 'guard=$guardOk knockdown=$knockdownOk crossing=$crossingOk wall=$wallOk shadow=$shadowOk '
+			+ 'guard=$guardOk guardBreak=$guardBreakOk evade=$evadeOk knockdown=$knockdownOk crossing=$crossingOk wall=$wallOk shadow=$shadowOk '
 			+ 'teleport=$teleportOk throw242=$throwOk dashcancel=$dashOk '
-			+ 'guardCorpse=$guardCorpseOk bodyProj=$bodyProjOk tripleFace=$tripleOk tripleLand=$tripleLandOk boxerThrow=$boxerThrowOk '
+			+ 'guardCorpse=$guardCorpseOk bodyProj=$bodyProjOk fireballHit=$fireballHitOk tripleFace=$tripleOk tripleLand=$tripleLandOk boxerThrow=$boxerThrowOk '
 			+ 'deathRoute=$deathRouteOk weaponRun=$weaponRunOk hitBendHold=$hitBendHoldOk jumpSpecials=$jumpSpecialsOk highSpinKick=$highSpinKickOk tornadoAttack=$tornadoAttackOk '
 			+ 'landingCancel=$landingCancelOk headbutt=$headbuttOk torpedoPassive=$torpedoPassiveOk deadFallLand=$deadFallLandItemOk) ====');
 		return {
@@ -204,6 +207,67 @@ class StatePhysicsTest {
 		return report('格挡 chip 至少 1 且保持 AID77、不进入 AID61', ok);
 	}
 
+	/**
+	 * 破防: +221 逐次格挡累计, 阈值 = sub_417924(this,3,1)/8+5 (特技 0xA 再 +5); 超出 → C 把 v24 置 0
+	 * 并跳出防御块, **直接落到普通受击路径** (L12076 起) = 吃全额伤害 + 击飞类型分派, 不再削血。
+	 */
+	static function testGuardBreak():Bool {
+		var atk = new Fighter();
+		var d = new Fighter();
+		d.defense = 32; // 阈值 = 32/8 + 5 = 9 (无 0xA / 0x83 / 0x8C)
+		d.maxHp = 500;
+		d.hp = 500;
+		d.setStateHard(Aids.GUARD);
+		var ok = true;
+		for( i in 0...9 ) { // 前 9 次格挡: chip = max(40/4,1) = 10
+			d.hurt(40, atk, 0);
+			if( d.actionId != Aids.GUARD || d.guardHits != i + 1 ) ok = false;
+		}
+		var afterBlocks = d.hp; // 500 - 9*10 = 410
+		d.hurt(40, atk, 0);     // 第 10 次: guardHits=10 > 9 → 破防
+		ok = ok && afterBlocks == 410
+			&& d.hp == afterBlocks - 40       // 全额 40 (而非 chip 10)
+			&& d.subActionId != Aids.GUARD    // +432 已换出防御 (待提交态; commitState 才落 actionId)
+			&& d.guardHits == 0;              // hurtFull 复位 +221
+		return report('破防: +221 超 def/8+5 → 吃全额伤害并脱离防御 (12021-12034, v24=0)', ok);
+	}
+
+	/**
+	 * 緊急回避 (AID 26 前滚受身; 原版手册/change.html「５発以上の攻撃をガードしている時、十字キーの
+	 * 左右上下を入力すると完全無敵な緊急回避」; C 分派树 L11492-11596 的 else 支 + 状态体 L15815-15849):
+	 * 防御中 (+428==77) 且 +221>=5 且输入方向 → +436/+440=方向, +432=26; 滚动位移 +372=500×+436。
+	 * 受击框为 null (帧 74..77 无受击框) → 完全无敌 (投技走独立判定)。
+	 */
+	static function testGuardEmergencyEvade():Bool {
+		var b = new Battle();
+		var f = new Fighter();
+		b.addFighter(f, 0);
+		f.input = new kd.core.PlayerInput(-1);
+		f.setStateHard(Aids.GUARD);
+		f.guardHits = 5;
+		f.input.right = true;
+		f.input.cDown = true; // 按住防御键 (否则会先走退出门)
+		var x0 = f.wx;
+		b.tickBattle();
+		var entered = f.actionId == Aids.EVADE_ROLL;
+		for( _ in 0...6 ) b.tickBattle();
+		var moved = f.wx - x0;
+		var invincible = f.hurtBox() == null;
+		// 对照: 只格挡 4 次 (<5) 时不发动, 保持防御
+		f.setStateHard(Aids.GUARD);
+		f.guardHits = 4;
+		b.tickBattle();
+		var noTrigger = f.actionId == Aids.GUARD;
+		// 对照: 格挡 >=5 但不按方向 → 不发动
+		f.setStateHard(Aids.GUARD);
+		f.guardHits = 9;
+		f.input.right = false;
+		b.tickBattle();
+		var noDir = f.actionId == Aids.GUARD;
+		return report('緊急回避: 格挡>=5 + 方向 → 26 前滚 (位移 + 无受击框)',
+			entered && noTrigger && noDir && moved > 2000 && invincible);
+	}
+
 	/** 防御中被磨死的尸体会退出 77 (退出块 10790-10800 无死亡门; CPU 虚拟键停写归 0 = 松键) */
 	static function testGuardCorpseExit():Bool {
 		var f = new Fighter();
@@ -263,6 +327,44 @@ class StatePhysicsTest {
 		}
 		var ok = sawFlip && landed && f.actionId == Aids.HELD_FRONT;
 		return report('169 火球弹起翻面(速度反号) + 二触落 44 仰卧', ok);
+	}
+
+	/**
+	 * 169 人体弹「中途撞到人」后落地仍须结算投技伤害 (+242, L17392-17395)。
+	 * 撞人本身**不改弹体任何字段**：全文件 `+428 == 169` 仅 L17378/17386 (落地分派读取) 与
+	 * L31226/34280 (入态写入) 四处。旧 Battle 侧误把 L12533/L12563 当成 169 的撞人支 ——
+	 * 那两行的条件键是 `+428 == 146` / `== 147` (见 L12435/L12437 的 `!= 146 || +436` /
+	 * `!= 147 || +436` 分支结构) —— 撞人即置 +436=1 → 落地 `+++436` 由 1→2 跨过 `== 1` 分支 →
+	 * 跳过唯一结算点 → 表现为「火球碰到人后落地就没有投技伤害」。
+	 */
+	static function testFireballHitsThirdThenStillDealsThrowDamage():Bool {
+		var b = new Battle();
+		var thrower = new Fighter();
+		var third = new Fighter();
+		var proj = new Fighter();
+		b.addFighter(thrower, 0);
+		b.addFighter(third, 0); // 与弹体 (team 1) 敌对的第三方
+		b.addFighter(proj, 1);
+		proj.input = new kd.core.PlayerInput(-1); // tick() 输入门: input==null 时状态机不跑
+		proj.setStateHard(Aids.BODY_PROJECTILE);
+		proj.commitState();
+		proj.throwFrom = thrower;
+		proj.throwDmg = 77;
+		proj.maxHp = 240;
+		proj.hp = 240;
+		var hp0 = proj.hp;
+		for( _ in 0...400 ) {
+			// 把弹体持续压在 third 身上, 驱动 169 帧 123 的攻击框命中 (=「中途碰到人」)
+			if( proj.actionId == Aids.BODY_PROJECTILE && proj.stateArg0 == 0 ) {
+				proj.wx = third.wx;
+				proj.wy = third.wy;
+			}
+			b.tickBattle();
+			if( proj.actionId != Aids.BODY_PROJECTILE ) break;
+		}
+		var taken = hp0 - proj.hp;
+		return report('169 撞人后落地仍结算投技伤害 (撞人不改 +436)',
+			taken == 77 && proj.throwDmg == 0);
 	}
 
 	/** 115 三连拳受害 tick1 面向攻方 (+424=(攻朝向==0), 32631) — 朝向同向则 tick41 击飞反向 */

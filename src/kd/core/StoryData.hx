@@ -74,6 +74,14 @@ class StoryData {
 	public static var resultPlayerStats:Array<{ hp:Int, maxHp:Int, actionId:Int }> = [];
 	public static var pitCount:Int = 0;                     // +11691，故事队累计坠穴数
 	public static var clearCount:Int = 0;                   // +11806，通关次数（0..255）
+	/**
+	 * +13044[0]：本章玩家队名次（1=胜出，≥3 败退）。**经存档持久化** —— 原版 Save 文件把它按字节写入
+	 * (sub_460412 L49096) 并在读档时还原 (L49377)。准备室 (状态 19) 的胜负姿势分派
+	 * (sub_45DC7E L48248-48255) 与胜负 BGM (L48287) 都读它，因此**载入存档后必须恢复**，
+	 * 否则玩家明明打赢了存档、读档后却演败者姿势。0=未知（原版未初始化值）。
+	 */
+	public static var playerRank:Int = 0;
+	public static var lastSaveSlot:Int = 0;                 // +13124，上次操作的存档槽（0..5）
 	/** 18..20 回合的 sub_462BA9 setup 号；0 表示普通联赛编成。 */
 	public static var finalSetup:Int = 0;
 	public static var finalCharIds:Array<Int> = [];
@@ -98,6 +106,7 @@ class StoryData {
 	 */
 	public static function newChapter() {
 		finalSetup = 0;
+		playerRank = 0; // 新章节重置 +13044（本章尚无名次）
 		finalCharIds = [];
 		finalTypes = [];
 		finalBossTypes = [];
@@ -258,6 +267,9 @@ class StoryData {
 			}
 		}
 		for( s in 0...bl.length ) resultRanks[battleIdx][s] = ranks.get(s);
+		// +13044[0] = 玩家所在这场槽 0 的名次 (战斗结束 `*(v113+a1+13044)=1` L40860 / 名次逆序 L40805);
+		// 并存进存档 (L49096) 供读档后的准备室还原胜负姿势
+		playerRank = ranks.exists(0) ? ranks.get(0) : 0;
 		resultPlayerStats = [];
 		for( i in 0...2 ) {
 			var f = i < fighters.length ? fighters[i] : null;
@@ -282,7 +294,8 @@ class StoryData {
 	}
 
 	public static function playerRoundRank():Int {
-		return resultRanks.length > battleIdx && resultRanks[battleIdx].length > 0 ? resultRanks[battleIdx][0] : 4;
+		if( resultRanks.length > battleIdx && resultRanks[battleIdx].length > 0 ) return resultRanks[battleIdx][0];
+		return playerRank; // 无本场结果 (例如读档后) → 用存档恢复的 +13044[0]; 0 = 未知
 	}
 
 	/** 状态17确认：两名 profile 固定各结算一次经验，返回是否存在升级。 */
@@ -582,10 +595,12 @@ class StoryData {
 	}
 
 	public static function saveSlot(slot:Int):Bool {
+		lastSaveSlot = slot;
 		#if js
 		try {
 			var data:Dynamic = {
 				version: 1, round: round, pitCount: pitCount, clearCount: clearCount, enemyBaseLevel: enemyBaseLevel,
+				playerRank: playerRank,
 				difficulty: difficulty, friendlyFire: friendlyFire, cpuCombo: cpuCombo, weaponCount: weaponCount,
 				totalTeams: totalTeams, battleTeams: battleTeams, combineMove: combineMove,
 				groundDamage: groundDamage, instantKillGround: instantKillGround, editMode: editMode,
@@ -600,8 +615,19 @@ class StoryData {
 		#end
 	}
 
-	public static function saveSummary(slot:Int):Dynamic {
+	/** 调试: 往槽 0/2 写两份样例存档 (存档槽界面截图用), 不参与正常流程 */
+	public static function seedDebugSave() {
 		#if js
+		saveSlot(0);
+		var keep = profiles[1].name;
+		profiles[1].name = "ともだち";
+		profiles[1].level = 6;
+		saveSlot(2);
+		profiles[1].name = keep;
+		#end
+	}
+
+	public static function saveSummary(slot:Int):Dynamic {		#if js
 		try {
 			var raw = js.Browser.window.localStorage.getItem(saveKey(slot));
 			return raw == null ? null : haxe.Json.parse(raw);
@@ -616,7 +642,9 @@ class StoryData {
 	public static function loadSlot(slot:Int):Bool {
 		var o = saveSummary(slot);
 		if( o == null ) return false;
+		lastSaveSlot = slot;
 		round = intField(o, "round", 0); pitCount = intField(o, "pitCount", 0); clearCount = intField(o, "clearCount", 0);
+		playerRank = intField(o, "playerRank", 0);
 		enemyBaseLevel = intField(o, "enemyBaseLevel", 0); difficulty = intField(o, "difficulty", 2);
 		friendlyFire = boolField(o, "friendlyFire", false); cpuCombo = intField(o, "cpuCombo", 0); weaponCount = intField(o, "weaponCount", 4);
 		totalTeams = intField(o, "totalTeams", 8); battleTeams = intField(o, "battleTeams", 4);
@@ -661,6 +689,7 @@ class StoryData {
 		resultCommitted = false;
 		resultPlayerStats = [];
 		pitCount = 0;
+		playerRank = 0;
 		finalSetup = 0;
 		finalCharIds = [];
 		finalTypes = [];

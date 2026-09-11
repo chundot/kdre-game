@@ -3,6 +3,7 @@ package kd.ui;
 import kd.gfx.Bmp2Tile;
 import kd.gfx.FighterSprite;
 import kd.parsers.Palette;
+import kd.parsers.Types;
 import kd.res.Assets;
 import kd.res.Kd;
 
@@ -55,37 +56,52 @@ class AnteroomState extends h2d.Object {
 	// +2566 (ステータス可选) / +2568 (ランキング可选) — 故事章节控制, 复刻默认 1
 	var statusAvail = 1;
 	var rankAvail = 1;
-	// +13100 动作状态 (1/2/3=日常, 4=持械, 100..103=终章)
+	// +13100 动作状态 (1/2/3=日常, 4=持械, 100..103=败者/终章)
 	var actState = 1;
 	// +13112 动画基址 (AnteroomCG 内帧摆动锚点): 0..N-152
 	var animBase = 0;
+	// +13101 提示集 (0=无提示, 直接进菜单; 1..4 = 胜/负/败者复活的提示页)
+	var msgSet = 0;
+	// +2564 提示页号 (0=菜单模式, 1..3=提示页)
+	var msgPage = 0;
+	// 联赛顺位 (+13060[0]; 用于提示集 1/2 的分支)
+	var standing = 1;
 
-	public function new(game:kd.core.Game) {
+	public function new(game:kd.core.Game, ?messages:Bool = true) {
 		super();
 		this.game = game;
 		if( game.mode == 1 ) {
 			var S = kd.core.StoryData;
 			rankAvail = S.round < 17 ? 1 : 0;
-			if( S.round == 17 && S.points.length > 0 ) {
-				var heroRank = 1;
-				for( p in S.points ) if( p > S.points[0] ) heroRank++;
-				if( heroRank > 1 ) statusAvail = 0;
-			}
+			standing = leagueStanding();
+			if( S.round == 17 && standing > 1 ) statusAvail = 0;
 		}
 
-		// +13100 分派 (sub_45DC7E L48244-48256): 持武器→4 (复刻无武器素材未接);
-		// 否则 (玩家队名次<3 且同场队伍>2) 或 名次==1(刚胜) → rand%3+1; 名次≥3 → rand%4+100
+		// +13100 分派 (sub_45DC7E L48244-48255): 持武器→4 (复刻无武器素材未接);
+		// 否则 (玩家队名次 +13044 < 3 且 同场队伍数 +11812 > 2) 或 名次==1 → rand%3+1 (庆祝 1/2/3);
+		// 名次>=3 (本章败退) → rand%4+100 (100..103 败者/终章姿势)。
+		// 名次取自 +13044[0]：本场刚打完 = resultRanks；读档后 = 存档恢复的 playerRank；0 = 未知。
 		{
-			var rank = 1;
+			var rank = 0;
 			var teams = 2;
 			if( game.mode == 1 ) {
 				var S = kd.core.StoryData;
 				rank = S.playerRoundRank();
-				teams = S.battles.length > S.battleIdx ? S.battles[S.battleIdx].length : 2;
+				teams = S.battleTeams; // +11812 = いちどにたたかうチームすう (2..4)
 			}
 			actState = ((rank < 3 && teams > 2) || rank == 1) ? Std.int(Math.random() * 3) + 1 : Std.int(Math.random() * 4) + 100;
 		}
 		if( actState > 103 || (actState > 3 && actState < 100) ) actState = 1;
+
+		// +13101 提示集 (sub_45DC7E L48257-48279): 仅当上一状态 (+112) 不是 きろく(20)/コンフィグ(4) 时才置位。
+		// 回合 17: 联赛顺位 ==1 → 1 (「つぎは　さいごの　しあいだ！」) 否则 → 2 (「のがしてしまった…」);
+		// 回合 >17: 上一场是美铃 (BossType 1) → 4, 否则 → 3。提示集非 0 时页号从第 1 页开始。
+		if( messages && game.mode == 1 ) {
+			var S = kd.core.StoryData;
+			if( S.round == 17 ) msgSet = standing == 1 ? 1 : 2;
+			else if( S.round > 17 ) msgSet = (S.finalSetup == 3) ? 4 : 3;
+		}
+		msgPage = msgSet != 0 ? 1 : 0;
 		// 帧基址随 tick 摆动在渲染时计算 (dword_4B93B0 = 全局 tick)
 
 		// 原版 sub_45E15F(-1) 全量重绘 = sub_451EB5(1,1) 洋红背景 + 各子窗
@@ -102,23 +118,20 @@ class AnteroomState extends h2d.Object {
 			bg.y = 48;
 		}
 
-		// 胜负提示 (原版为 sub_45E15F(this,1) 按 +13101/+2564 分支文案, 复刻等价合成)
+		// 底部文案 (sub_45E15F(this,1)): 页模式按 msgSet/msgPage, 菜单模式按 sel 提示
 		banner = new h2d.Object(this);
-		var w = game.lastRoundWinTeam;
-		var msg = w < 0 ? "ひきわけ" : (w == 0 ? "１Ｐ　チーム　ＯＫ！" : (game.p2Cpu ? "ＣＰＵ　チーム　ＯＫ！" : "２Ｐ　チーム　ＯＫ！"));
-		KFont.ensure(() -> {
-			KFont.drawText(banner, 16, 208, msg, 0);
-		});
+		KFont.ensure(() -> refreshBanner());
 
-		// 双方身体贴图 (AnteroomBody%02d.bmp, 文件号 = 皮肤组+1); 第二组摆人共用同一贴图
-		loadBody(game.p1Char, sp -> {
+		// 双方身体贴图 (AnteroomBody%02d.bmp, 文件号 = 流派 TYPE+1); 第二组摆人共用同一贴图。
+		// 角色取自 profile (manager +11816/+11892), 而非 game.p1Char/p2Char —— 读档后后者是陈旧值。
+		loadBody(profileDef(0), sp -> {
 			sp1 = sp;
-			if( sp != null ) sp3 = cloneBody(sp, game.p1Char);
+			if( sp != null ) sp3 = cloneBody(profileDef(0));
 			onLoaded();
 		});
-		loadBody(game.p2Char, sp -> {
+		loadBody(profileDef(1), sp -> {
 			sp2 = sp;
-			if( sp != null ) sp4 = cloneBody(sp, game.p2Char);
+			if( sp != null ) sp4 = cloneBody(profileDef(1));
 			onLoaded();
 		});
 
@@ -138,42 +151,107 @@ class AnteroomState extends h2d.Object {
 		});
 	}
 
-	function loadBody(charId:Int, done:FighterSprite->Void) {
-		// 文件号 = 皮肤组 + 1 (sub_45DC7E L48233: AnteroomBody%02d.bmp, %02d = sub_426550(+26)+1);
-		// 4 张图是不同姿势 (调色板完全相同), 对应 4 个皮肤组 (チーム配色)
-		var def = Assets.chars[charId];
-		var n = (def.skinId % 4) + 1;
+	/** 玩家侧两名角色定义 (原版 sub_45DC7E L48230-48239: manager + 11816 + 76*i 的 76B 档案) */
+	function profileDef(i:Int):CharacterDef {
+		if( game.mode == 1 ) {
+			var p = kd.core.StoryData.profiles[i];
+			// profile+18 (baseCharId) > 0 → 选了基础角色, 直接用 CharData; 否则为自创 (用 profile 生成值)
+			if( p.baseCharId > 0 && p.baseCharId <= Assets.chars.length ) return Assets.chars[p.baseCharId - 1];
+			return p.toDef();
+		}
+		return Assets.chars[(i == 0 ? game.p1Char : game.p2Char) % Assets.chars.length];
+	}
+
+	/** 联赛顺位 (+13060[0]): 比玩家点数高的队数 + 1 */
+	function leagueStanding():Int {
+		var S = kd.core.StoryData;
+		var r = 1;
+		if( S.points.length > 0 ) for( p in S.points ) if( p > S.points[0] ) r++;
+		return r;
+	}
+
+	/**
+	 * 底部文案 (sub_45E15F(this,1) 的 switch 分支):
+	 * - msgPage != 0: 提示页 (msgSet 1..4, 见 refreshBanner 的表);
+	 * - msgPage == 0: 菜单提示, 按 sel 取 byte_4B2D84/4B2DA0/4B2DD0/4B2E00。
+	 */
+	function refreshBanner() {
+		if( banner == null ) return;
+		banner.removeChildren();
+		var lines = msgPage != 0 ? msgPageLines() : menuHintLines();
+		for( l in lines ) KFont.drawText(banner, 16, l.y, l.s, 0);
+	}
+
+	function msgPageLines():Array<{ y:Int, s:String }> {
+		var out:Array<{ y:Int, s:String }> = [];
+		var p = msgPage;
+		switch( msgSet ) {
+			case 1: // 回合 17 且联赛顺位 1: 最终战前夕
+				if( p == 1 ) out.push({ y: 208, s: "つぎは　さいごの　しあいだ！" });
+				else if( p == 2 ) {
+					out.push({ y: 208, s: "きみたちが　やられるか、それとも　このしあいに　しょうりするかは" });
+					out.push({ y: 224, s: "きみたち　しだいだ…" });
+				} else out.push({ y: 208, s: "ゆうしょうを　めざし　がんばってくれ！！" });
+			case 2: // 回合 17 且已无望优胜
+				if( p == 1 ) out.push({ y: 208, s: "きみたちは　おしくも　ゆうしょうを　のがしてしまった…" });
+				else out.push({ y: 208, s: "データをきろくし　さいチャレンジしてくれ！" });
+			case 3: // 回合 >17 落败
+				if( p == 1 ) out.push({ y: 208, s: "まけてしまった　きみたちに　もういちど　チャンスを　あたえよう" });
+				else out.push({ y: 208, s: "このチャンスを　いかして　ぜったいに　かちぬいてくれ！" });
+			case 4: // 回合 >17 美铃结局
+				if( p == 1 ) out.push({ y: 208, s: "みすずは　まんぞくしたのか　かえっていった。" });
+				else out.push({ y: 208, s: "きを　とりなおして　チャンピオンに　ちょうせんだ！" });
+			default:
+		}
+		return out;
+	}
+
+	function menuHintLines():Array<{ y:Int, s:String }> {
+		var s = switch( sel ) {
+			case 1: "キャラの　ステータスを　みることが　できます";
+			case 2: "げんざいの　ランキングを　かくにん　できます";
+			case 3: "データを　きろくすることが　できます";
+			default: "つぎのしあいに　すすみます";
+		}
+		return [{ y: 208, s: s }];
+	}
+
+	/**
+	 * 身体贴图 (原版 sub_45DC7E L48230-48233):
+	 * 文件号 = `_GetRuntimeOwnsLifetime(profile) + 1`，该函数即 profile+16 = **TYPE (流派)**，
+	 * `>=4 → 0`，故文件 = 01..04。此前误用肤色 Skin(part) 作文件名；Skin 只用于 L48234-48235
+	 * `sub_478523(文件, 0, profile+26)` 的调色板 SkinColor 覆盖。
+	 */
+	function loadBody(def:CharacterDef, done:FighterSprite->Void) {
+		var n = (def.typeId % 4) + 1;
 		var cached = Assets.anteroomBodyBmp.get(n);
 		if( cached != null ) {
-			done(makeSprite(cached, charId));
+			done(makeSprite(cached, def));
 			return;
 		}
 		Kd.load('Graphic/AnteroomBody${StringTools.lpad(Std.string(n), "0", 2)}.bmp', b -> kd.parsers.Bmp.parse(b), bmp -> {
 			if( bmp != null ) Assets.anteroomBodyBmp.set(n, bmp);
-			done(bmp != null ? makeSprite(bmp, charId) : null);
+			done(bmp != null ? makeSprite(bmp, def) : null);
 		});
 	}
 
 	/** 第二组摆人 (case2 专用): 从已缓存 bmp 再造一个精灵 (Assets.anteroomBodyBmp 已由首次 loadBody 填充) */
-	function cloneBody(from:FighterSprite, charId:Int):FighterSprite {
-		var def = Assets.chars[charId];
-		var n = (def.skinId % 4) + 1;
-		var bmp = Assets.anteroomBodyBmp.get(n);
+	function cloneBody(def:CharacterDef):FighterSprite {
+		var bmp = Assets.anteroomBodyBmp.get((def.typeId % 4) + 1);
 		if( bmp == null ) return null;
-		return makeSprite(bmp, charId);
+		return makeSprite(bmp, def);
 	}
 
-	function makeSprite(bmp:kd.parsers.Types.BMPImage, charId:Int):FighterSprite {
+	function makeSprite(bmp:kd.parsers.Types.BMPImage, def:CharacterDef):FighterSprite {
 		var sp = new FighterSprite(this);
-		// 调色板 (sub_478523 L59229): 01pPalette.bin + SkinColor 皮肤重映射 (sub_485DFD),
-		// 透明索引 0; a2=0 时仍先载入 01p — 复刻直接用 Assets.palettes[0]
-		var def = Assets.chars[charId];
+		// 调色板 (sub_478523 L59229): 01pPalette.bin 起 + SkinColor(profile+26 = Skin) 覆盖, 透明索引 0
 		var pal = Palette.clone(Assets.palettes[0]);
 		var skin = Assets.skinColors.get(def.skinId);
 		if( skin != null ) pal = Palette.applySkin(pal, skin);
-		sp.bodyTile = Bmp2Tile.get('antrbody${def.skinId % 4}', bmp, pal, 0);
+		// 缓存键必须同时含 身体图(typeId) 与 调色板(skinId)
+		sp.bodyTile = Bmp2Tile.get('antrbody${def.typeId % 4}_${def.skinId}', bmp, pal, 0);
 		sp.faceTile = Bmp2Tile.get('face', Assets.faceBmp, Assets.faceBmp.palette, 0);
-		sp.headTile = Bmp2Tile.get('head_p${def.skinId % 4}', Assets.headBmp, pal, 0);
+		sp.headTile = Bmp2Tile.get('head_p${def.skinId}', Assets.headBmp, pal, 0);
 		sp.patterns = Assets.anteroomTp;
 		return sp;
 	}
@@ -181,14 +259,13 @@ class AnteroomState extends h2d.Object {
 	function onLoaded() {
 		loaded++;
 		if( loaded < total ) return;
-		if( sp1 != null ) setup(sp1, game.p1Char, 1);
-		if( sp2 != null ) setup(sp2, game.p2Char, -1);
-		if( sp3 != null ) setup(sp3, game.p1Char, 1);
-		if( sp4 != null ) setup(sp4, game.p2Char, -1);
+		if( sp1 != null ) setup(sp1, profileDef(0), 1);
+		if( sp2 != null ) setup(sp2, profileDef(1), -1);
+		if( sp3 != null ) setup(sp3, profileDef(0), 1);
+		if( sp4 != null ) setup(sp4, profileDef(1), -1);
 	}
 
-	function setup(sp:FighterSprite, charId:Int, facing:Int) {
-		var def = Assets.chars[charId];
+	function setup(sp:FighterSprite, def:CharacterDef, facing:Int) {
 		sp.faceId = def.faceId;
 		sp.headId = def.headId;
 		sp.flipped = facing > 0;
@@ -198,7 +275,9 @@ class AnteroomState extends h2d.Object {
 		if( cursor == null ) return;
 		cursor.x = 72 * (sel % 2) + 86;
 		cursor.y = 16 * Std.int(sel / 2) + 152;
-		cursor.visible = true;
+		// 提示页模式下菜单/h光标不显示 (原版 sub_45E773 仅 +2564==0 时处理菜单)
+		cursor.visible = msgPage == 0;
+		if( menuRoot != null ) menuRoot.visible = msgPage == 0;
 	}
 
 	/** 菜单可用性 (sub_45E15F L48453): sel==1 需 statusAvail, sel==2 需 rankAvail */
@@ -241,6 +320,19 @@ class AnteroomState extends h2d.Object {
 
 		if( game.inTransition() ) return;
 
+		// 提示页 (sub_45E773 L48548-48565: +2564 != 0 时 A 只翻页, 菜单不处理)
+		if( msgPage != 0 ) {
+			if( kd.core.UiInput.ok() ) {
+				kd.res.SoundBank.playSe("Click");
+				msgPage++;
+				if( msgPage == 4 && msgSet == 1 ) msgPage = 0;                                // 3 页后进菜单
+				else if( msgPage == 3 && (msgSet == 2 || msgSet == 3 || msgSet == 4) ) msgPage = 0; // 2 页后进菜单
+				refreshBanner();
+				refreshCursor();
+			}
+			return;
+		}
+
 		// 2x2 菜单导航 (sub_45E773 L48533-48549):
 		// 左右输入仅换列, 上下输入仅换行; 不可选项回跳
 		var left = kd.core.UiInput.left();
@@ -253,47 +345,57 @@ class AnteroomState extends h2d.Object {
 			sel = (sel + hdir + 2) % 2 + 2 * Std.int(sel / 2);
 			kd.res.SoundBank.playSe("Cursour");
 			refreshCursor();
+			refreshBanner();
 		} else if( vdir != 0 ) {
 			sel = (sel + 2 * vdir + 4) % 4;
 			kd.res.SoundBank.playSe("Cursour");
 			refreshCursor();
+			refreshBanner();
 		}
 		if( sel == 2 && rankAvail == 0 ) sel = 0;
 		if( sel == 0 && statusAvail == 0 ) sel = 1;
+		refreshBanner();
 
 		if( kd.core.UiInput.ok() ) {
 			// 确认音 (sub_45E773 L48553: sub_476DC7(0,0) 即播 Click, 先于菜单分派)
 			kd.res.SoundBank.playSe("Click");
 			// 确认分派 (sub_45E773 L48569-587): 0 次战 / 1 ステータス / 2 ランキング / 3 きろく
 				switch( sel ) {
-					case 0:
-						if( game.mode == 1 ) {
-							var S = kd.core.StoryData;
-							if( S.round < 17 ) {
-								S.round++;
-								S.battles = [];
-								S.resultRanks = [];
-								S.resultCommitted = false;
-								game.gotoMatchup();
-							} else if( S.round == 17 ) {
-								game.playStoryDemo("TigerDemo02", () -> {
-									S.round = 18;
-									game.startStoryFinalBattle(S.pitCount > 6 ? 1 : 3);
-								});
-							} else if( S.round == 18 ) game.startStoryFinalBattle(1);
-							else if( S.round == 19 ) game.startStoryFinalBattle(2);
-							else if( S.round == 20 ) game.startStoryFinalBattle(4);
-							else game.gotoMenu();
-						} else game.gotoBattle();
-					case 1: game.gotoCharSelect();      // ステータス (复刻: 转选人)
-					case 2: if( game.mode == 1 ) game.gotoStoryRanking(true); else game.gotoStageSelect();
-					default: if( game.mode == 1 ) game.gotoStorySave(false); else game.gotoTitle();
-				}
+				case 0:
+					if( game.mode == 1 ) {
+						var S = kd.core.StoryData;
+						if( S.round < 17 ) {
+							S.round++;
+							S.battles = [];
+							S.resultRanks = [];
+							S.resultCommitted = false;
+							game.gotoMatchup();
+						} else if( S.round == 17 ) {
+							game.playStoryDemo("TigerDemo02", () -> {
+								S.round = 18;
+								game.startStoryFinalBattle(S.pitCount > 6 ? 1 : 3);
+							});
+						} else if( S.round == 18 ) game.startStoryFinalBattle(1);
+						else if( S.round == 19 ) game.startStoryFinalBattle(2);
+						else if( S.round == 20 ) game.startStoryFinalBattle(4);
+						else game.gotoMenu();
+					} else game.gotoBattle();
+				// ステータス → 状态 14 相位 2 (准备室属性确认; sub_45E773 L48573:
+				// +108=14, +2562=2, +2516=2, +2564=0)
+				case 1:
+					if( game.mode == 1 ) {
+						game.storyEditIdx = 0;
+						game.storySelectPhase = 2;
+						game.gotoStoryCharSelect();
+					} else game.gotoCharSelect();
+				case 2: if( game.mode == 1 ) game.gotoStoryRanking(true); else game.gotoStageSelect();
+				default: if( game.mode == 1 ) game.gotoStorySave(false); else game.gotoTitle();
 			}
-			if( kd.core.UiInput.cancel() ) {
-				if( game.mode != 1 ) game.gotoTitle();
-			}
-	}
+		}
+		if( kd.core.UiInput.cancel() ) {
+			if( game.mode != 1 ) game.gotoTitle();
+		}
+}
 
 	/** 双人渲染 (sub_45E773 各 case 站位) */
 	function renderPair() {

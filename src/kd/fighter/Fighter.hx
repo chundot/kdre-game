@@ -378,11 +378,42 @@ class Fighter {
 				}
 				var holdGuard = input.cDown
 					|| ((input.aDown || input.bDown) && kd.core.Config.attackButtonGuard);
+				// 緊急回避 (原版手册/change.html「５発以上の攻撃をガードしている時、十字キーの左右上下を
+				// 入力すると、完全無敵な緊急回避」; C 分派树 L11492-11596 的 else 支): 防御中且 +221>=5
+				// (= guardHits) 且输入方向 → +436/+440 = 方向, +432 = 26 (前滚受身)。
+				// 该支的进入条件正是走路支 F 的取反: (v61||v58) && !+392 && !+480 &&
+				// (+428==77 && +221>=5 || +608>0 && !v53) —— 复刻取「防御态 + 已格挡 5 次 + 有方向」。
+				if( input != null && guardHits >= 5 && !airborne && !holdWeapon ) {
+					var dx = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+					var dy = (input.down ? 1 : 0) - (input.up ? 1 : 0);
+					if( dx != 0 || dy != 0 ) {
+						stateArg0 = dx; // +436 = v61
+						stateArg1 = dy; // +440 = v58
+						setState(Aids.EVADE_ROLL);
+						return;
+					}
+				}
 				// 10790-10800: 退出 = 防御键计时器≤0 且 vx==0 (滑行/移动中松键维持防御);
 				// AttackButtonGuard 开启时另需 +444>18 最短驻留。去向 4/50, 复刻就近回待机
 				if( !holdGuard && velX == 0
 					&& (!kd.core.Config.attackButtonGuard || animTick > 18) )
 					setState(Aids.IDLE);
+			case Aids.EVADE_ROLL: // 26 緊急回避/前滚受身 (case 0x1A L15815-15849)
+				// 位移 +372=500×+436 / +376=180×+440 每 tick 重写 (滚出后仍按方向滑行);
+				// 出口条件: (tick>=20 && +440==0) ‖ (tick>=12 && +440!=0) → 帧 24 + 清 +340/+344;
+				// (tick>=24 && +440==0) ‖ (tick>=14 && +440!=0) → +432=4 回待机。帧在 resolveFrame 动态取。
+				if( animTick == 1 ) kd.res.SoundBank.playSe("Sliding"); // dword_4B9A18 (15818)
+				if( (animTick >= 20 && stateArg1 == 0) || (animTick >= 12 && stateArg1 != 0) ) {
+					velX = 0; // +340=0
+					velY = 0; // +344=0
+				} else {
+					bufX = 500 * stateArg0; // +372
+					bufY = 180 * stateArg1; // +376
+				}
+				if( (animTick >= 24 && stateArg1 == 0) || (animTick >= 14 && stateArg1 != 0) ) {
+					stateArg1 = 0;
+					setState(Aids.IDLE); // +432=4
+				}
 			case Aids.HIT2: // 13 落地硬直/蹲姿 (持续 6 ticks; L13395-13413, L11108-11140, L11389-11404)
 				if( !airborne ) {
 					if( animTick >= 2 && input != null ) {
@@ -2664,15 +2695,41 @@ class Fighter {
 		if( invuln > 0 || gone() ) return;
 		hitThisTick = true; // +268 本 tick 被击 (L12097; 交换时攻方调用保滑动用)
 		if( actionId == Aids.GUARD ) {
-			guardHits++;
-			// 破防阈值 = def/8 + 5 (+特技 0xA 再 +5) (sub_417924/8+5, 12015-12034); 超过 → 破防 +474=6
-			var threshold = Std.int(defense / 8) + 5 + (hasSkill(0xA) ? 5 : 0);
-			var breaking = guardHits > threshold;
-			// 防御成功音固定 Guard01 (sub_407756 12072); 破防一击不播, 走普通受击路径
-			if( !breaking ) kd.res.SoundBank.playSe("Guard01");
+			// C sub_407756 L12014-12072 精确结构:
+			//   特技 0x1A 防御取消优先 (L12016 条件取反 → L12018-12020): 地面 && +444<8 && 有 0x1A
+			//     && 攻方存在 && 攻方 AID != 168 → +432=168, 且**不进入破防计数**;
+			//   否则 (L12021-12034): +221 上限 255, 计数后阈值 = sub_417924(this,3,1)/8+5
+			//     (特技 0xA 再 +5), 超出 → v24=0 + +474=6 + +475=1 = 破防。
+			var gdir = from != null ? (wx >= from.wx ? 1 : -1) : -1;
+			var cancel168 = hasSkill(0x1A) && !airborne && animTick < 8
+				&& from != null && from.actionId != 168;
+			var breaking = false;
+			if( !cancel168 && guardHits != 255 ) {
+				guardHits++;
+				// C 用 sub_417924(this, 3, 1) —— 完整防御 getter (含特技 0x83 低血防增、0x8C 水地形加成),
+				// 即复刻的 defVal(); 旧码用裸 defense 会漏掉 0x83 持主的低血防御加成。
+				var threshold = Std.int(defVal() / 8) + 5 + (hasSkill(0xA) ? 5 : 0);
+				if( guardHits > threshold ) {
+					breaking = true;
+					hitStop = 6;
+					hitSlide = true;
+				}
+			}
+			if( breaking ) {
+				// C: v24=0 → 跳出 `if (v24)` 防御块, 直接落到普通受击路径 (L12076 起) —
+				// 破防 = **吃全额伤害 + 击飞类型分派**(不再削血、不走走防御击退), 故转 hurtFull。
+				// 旧实现只设 hitStop 就 return → 破防后既无伤害也不换态, 徒有一个停顿。
+				guardHits = 0;
+				hurtFull(dmg, from, type);
+				return;
+			}
+			// ---- 防御成立 (含 0x1A 取消): L12037-12071 ----
+			// 防御成功音固定 Guard01 (12072)
+			kd.res.SoundBank.playSe("Guard01");
+			// +444=8 (L12038): 重置防御驻留 — 退出计时 (animTick>18) 与抓取窗 (animTick<4) 随之闭合
+			animTick = 8;
 			// 击退 (12049-12060): 击翻强化 类型 1/3/5 空中 ×2 / 地面 ×3;
 			// 地面 +340=100×方向, +352=-+340/5; 空中 +372/=2、+340=50×方向、+348=-60
-			var gdir = wx >= from.wx ? 1 : -1;
 			var heavy = type == 1 || type == 3 || type == 5;
 			if( airborne ) {
 				velX = Std.int(velX / 2) + 50 * gdir * (heavy ? 2 : 1);
@@ -2689,16 +2746,9 @@ class Fighter {
 				hp -= chip;
 				lastDamage = chip;
 			}
-			// 特技 0x1A 防御取消: 地面且 +444<8 → 168 (防御反击)
-			if( hasSkill(0x1A) && !airborne && animTick < 8 ) {
-				setState(168);
-				return;
-			}
-			if( breaking ) {
-				guardHits = 0;
-				hitStop = 6;
-				hitSlide = true; // 破防冻结同为受击侧 (破防 +474=6)
-			} else if( kd.core.Config.hitStop ) {
+			// 特技 0x1A 防御取消: 待执行 168 防御反击 (击退/削血已按 C 先行生效, v24 仍为 1)
+			if( cancel168 ) { setState(168); return; }
+			if( kd.core.Config.hitStop ) {
 				// 非破防格挡与普命中共用 +474 段 (12600-12626): 停顿 + 滑动 (+475=1, 12629)
 				hitStop = 6;
 				hitSlide = true;
@@ -3154,6 +3204,20 @@ class Fighter {
 		// 上升(+348<0)帧 25 (普通跳跃), 过最高点下落(≥0): 132/139 (下踢/跳踩) → 55, 133 (跳砸肘) → 54
 		if( aid == Aids.POUND_KICK || aid == Aids.POUND_PUNCH || aid == Aids.MOUNT_JUMP ) {
 			frameId = velZ >= 0 ? ((aid == Aids.POUND_KICK || aid == Aids.MOUNT_JUMP) ? 55 : 54) : 25;
+			return frameId;
+		}
+
+		// 26 緊急回避/前滚受身 (case 0x1A L15815-15846): 帧 = tick/4%4+74 (滚动方向与朝向一致)
+		// / 77-tick/4%4 (逆向翻滚); 出口 (tick>=20 无纵向 / tick>=12 有纵向) 或 +372==0 → F24
+		if( aid == Aids.EVADE_ROLL ) {
+			var dx = stateArg0; // +436 方向
+			var dy = stateArg1; // +440 纵深方向
+			var exiting = (tick >= 20 && dy == 0) || (tick >= 12 && dy != 0);
+			if( exiting || dx == 0 ) frameId = 24;
+			else {
+				var ph = Std.int(tick / 4) % 4;
+				frameId = ((facing > 0) == (dx > 0)) ? (74 + ph) : (77 - ph);
+			}
 			return frameId;
 		}
 

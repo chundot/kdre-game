@@ -701,11 +701,12 @@ class Battle {
 			if( atk.hp == 0 ) atk.ko();
 			atk.reactTo(Aids.LAUNCH_L, 2, -atk.facing);
 		}
-		// 169 人体弹命中第三方 (12533/12563): 弹体 +436=1 (触地 ++→2 → 不反弹直接 44/45) + 空中 vx/=2
-		if( atk.actionId == Aids.BODY_PROJECTILE ) {
-			atk.stateArg0 = 1;
-			if( atk.airborne ) atk.velX = Std.int(atk.velX / 2);
-		}
+		// 注: 169 人体弹命中第三方时**不改弹体任何字段** (2026-09 勘误)。旧实现照 L12533/L12563 置
+		// +436=1 并 halve vx, 但这两行的条件键是 `+428 == 146` / `+428 == 147` (见 L12435/L12437 的
+		// `!= 146 || +436` / `!= 147 || +436` 分支结构), **169 不在其中** —— 全文件 `+428 == 169`
+		// 仅 17378/17386 (落地分派读取) 与 31226/34280 (入态写入) 四处, 无任何撞人写点。
+		// 误置 +436=1 的后果: 落地 `+++436` 直接跨过 `==1` 落到 `==2` 分支 → 跳过 sub_41261C 的
+		// +242 交付 (L17392-17395 唯一结算点) → 「中途碰到人后落地就没有投技伤害」。
 		// onHurt 由 Fighter 侧各实扣血路径触发 (hurtFull 霸体/普通、防御削血、scriptDamage、
 		// 地形 damageType) — 此处不再代发, 否则普通命中双触发 (2026-09 勘正)
 	}
@@ -1209,11 +1210,14 @@ class Battle {
 			}
 			return;
 		}
+		// 原版 sub_448929 L40812-40828 的队伍计数: 只把 **状态 80 (消滅)** 的 fighter 排除在外
+		// (`GetSchedulerProxy(...) != 80`)。死亡闪烁 78/79 仍计入"在场", 因此败者闪烁期间
+		// 队伍数仍 >=2 → sub_41BEBA（胜者重击大叫）不会被调用, 必须等闪烁走完进 80 才起姿势。
 		var teams = new Map<Int, Bool>();
 		var aliveTeams = new Map<Int, Bool>();
 		for( f in fighters ) {
 			teams.set(f.team, true);
-			if( !f.gone() ) aliveTeams.set(f.team, true);
+			if( f.actionId != Aids.DEAD_GONE ) aliveTeams.set(f.team, true);
 		}
 		if( Lambda.count(aliveTeams) == 1 && Lambda.count(teams) > 1 ) {
 			// C 不直接结算: 胜队存活成员逐帧强制胜利姿势 (sub_41BEBA), 全员入 81 才 sub_44B5EF 转 12
@@ -1229,5 +1233,25 @@ class Battle {
 
 	static inline function intersect(a:{ l:Float, t:Float, r:Float, b:Float }, b:{ l:Float, t:Float, r:Float, b:Float }):Bool {
 		return a.l < b.r && a.r > b.l && a.t < b.b && a.b > b.t;
+	}
+
+	/**
+	 * 胜队存活人数 (对应原版 this + 2524 + 2546, 见 L38827-38842 / L41196)。
+	 * 原版在开战时对每个出战 fighter 执行 ++*(this + 队伍槽 + 2546), 故该字节 = 该队参战人数;
+	 * WIN 文本据此区分「1P WIN!!」(单人) 与「1P TEAM WIN!!」(多人, L41363-41369)。
+	 */
+	public function survivorCount(team:Int):Int {
+		if( team < 0 ) return 0;
+		var n = 0;
+		for( f in fighters ) if( f.team == team && !f.gone() ) n++;
+		return n;
+	}
+
+	/** 该队参战总人数 (原版 +2546 的等价: 进场 fighter 数, 不剔除已败者)。 */
+	public function teamSize(team:Int):Int {
+		if( team < 0 ) return 0;
+		var n = 0;
+		for( f in fighters ) if( f.team == team ) n++;
+		return n;
 	}
 }
