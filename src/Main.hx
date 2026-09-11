@@ -54,6 +54,38 @@ class Main extends hxd.App {
 				game.gotoMenu();
 				return;
 			}
+			if( q.indexOf("knockout_team=1") >= 0 ) {
+				var s = new kd.ui.KnockoutTeamSelectState(game);
+				game.switchTo(s, () -> s.tick());
+				if( q.indexOf("test_preset=1") >= 0 ) {
+					kd.ui.KFont.ensure(() -> {
+						@:privateAccess s.promptSel[0] = 1;
+						var occ = @:privateAccess s.buildOccupiedMap();
+						game.knockout.loadPresetTeam(0, 0, occ);
+						@:privateAccess s.teamState[0] = 2;
+						@:privateAccess s.activeTeam = 1;
+						@:privateAccess s.teamState[1] = 1;
+						@:privateAccess s.memberSlot[1] = 0;
+						@:privateAccess s.editCharId[1] = 0;
+						@:privateAccess s.editType[1] = (kd.res.Assets.chars != null && kd.res.Assets.chars.length > 0) ? kd.res.Assets.chars[0].typeId : 0;
+						@:privateAccess s.refresh();
+					});
+				}
+				return;
+			}
+			if( q.indexOf("knockout_settings=1") >= 0 ) {
+				var ms = new kd.ui.MenuState(game);
+				game.switchTo(ms, () -> ms.tick());
+				kd.ui.KFont.ensure(() -> {
+					@:privateAccess ms.gotoPhase(10);
+					if( q.indexOf("scrolled=1") >= 0 ) {
+						@:privateAccess ms.knockoutSel = 7;
+						@:privateAccess ms.knockoutScroll = 2;
+						@:privateAccess ms.refreshKnockoutBasic();
+					}
+				});
+				return;
+			}
 			if( q.indexOf("story_config=1") >= 0 ) {
 				game.gotoStoryConfig();
 				return;

@@ -1231,18 +1231,34 @@ class StatePhysicsTest {
 	}
 
 	static function testBattleTeamsAndKnockoutSetup():Bool {
-		// 1. 第四模式 (かちぬきかくとう) 规则设置项目与原版图 3 对齐 (6项，无おなじキャラ与せっていけってい)
+		// 1. 第四模式 (かちぬきかくとう) 规则设置项目与原版图 3 对齐 (8项带滚动，含ちけいダメージ与そくしちけい)
 		var koItems = kd.ui.MenuState.KNOCKOUT_ITEMS;
-		var koCountOk = koItems != null && koItems.length == 6;
+		var koCountOk = koItems != null && koItems.length == 8;
 		var koLabelsOk = koCountOk
 			&& koItems[0] == "たいせんかいすう"
 			&& koItems[1] == "たいせんけいしき"
 			&& koItems[2] == "プレイヤーにんずう"
 			&& koItems[3] == "アイテムのしよう"
 			&& koItems[4] == "ぶきのこすう"
-			&& koItems[5] == "とくてんのひょうじ";
+			&& koItems[5] == "とくてんのひょうじ"
+			&& koItems[6] == "ちけいダメージ"
+			&& koItems[7] == "そくしちけい";
 
-		// 2. 第二模式 (対戦) 自定义队伍保留验证: P1与P2队伍分配不被覆盖
+		// 2. 预设队伍加载 (kk_team.txt) 与无重叠验证
+		var koData = new KnockoutData();
+		var occMap = new Map<Int, Bool>();
+		koData.loadPresetTeam(0, 0, occMap);
+		var team0Ok = koData.teams[0].members.length == 6 && koData.teams[0].members[0].charId == 0;
+		koData.loadPresetTeam(1, 1, occMap);
+		var team1Ok = koData.teams[1].members.length == 6 && koData.teams[1].members[0].charId == 1;
+		var noOverlapOk = true;
+		for( m0 in koData.teams[0].members ) {
+			for( m1 in koData.teams[1].members ) {
+				if( m0.charId == m1.charId ) noOverlapOk = false;
+			}
+		}
+
+		// 3. 第二模式 (対戦) 自定义队伍保留验证: P1与P2队伍分配不被覆盖
 		var game:kd.core.Game = Type.createEmptyInstance(kd.core.Game);
 		game.participants = 4;
 		game.players = 2;
@@ -1258,7 +1274,7 @@ class StatePhysicsTest {
 		}
 		var teamCapOk = count0 == 2 && count1 == 2;
 
-		// 3. 生存模式首波敌人开局无敌闪烁消除 (invuln == 0)
+		// 4. 生存模式首波敌人开局无敌闪烁消除 (invuln == 0)
 		var battle = new Battle();
 		var f1 = new Fighter();
 		var f2 = new Fighter();
@@ -1273,8 +1289,8 @@ class StatePhysicsTest {
 		battle.tickBattle();
 		var respawnInvulnOk = (fSub.invuln == 120);
 
-		return report('模式四规则6项规范+对战队伍分配保留不覆盖+生存模式首波开局无敌闪烁消除',
-			koLabelsOk && teamRetentionOk && teamCapOk && initialInvulnOk && respawnInvulnOk);
+		return report('模式四规则8项平滑滚动+预设四队读取与查重+对战队伍分配保留+生存首波开局无敌闪烁消除',
+			koLabelsOk && team0Ok && team1Ok && noOverlapOk && teamRetentionOk && teamCapOk && initialInvulnOk && respawnInvulnOk);
 	}
 
 	static function report(name:String, ok:Bool):Bool {

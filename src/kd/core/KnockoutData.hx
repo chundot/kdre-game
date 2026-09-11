@@ -44,9 +44,30 @@ class KnockoutData {
 	public var showPoint:Bool = true;
 	public var groundDamage:Bool = true;
 	public var deathTerrain:Bool = true;
+	public var deathTerrainMode:Int = 0; // 0=あり, 1=なし, 2=げんてん
 	public var combine:Bool = true;
 	public var friendlyFire:Bool = false;
 	public var sameChar:Bool = false;
+
+	public static final PRESET_TEAMS:Array<{ cheer:String, name:String, members:Array<String> }> = [
+		{ cheer: "ももぞの", name: "ねっけつ", members: ["くにお", "すがた", "ななせ", "たかみね", "もりもと", "いちじょう"] },
+		{ cheer: "まみ", name: "はなぞの", members: ["りき", "さおとめ", "よしの", "しみず", "まえだ", "わしお"] },
+		{ cheer: "あいはら", name: "れいほう", members: ["りゅういち", "りゅうじ", "こばやし", "もちづき", "おとなし", "はやさか"] },
+		{ cheer: "きりしま", name: "れんごう", members: ["ごうだ", "ごだい", "にしむら", "さわぐち", "くまだ", "はやみ"] },
+		{ cheer: "＊＊＊＊", name: "かくとういち", members: ["ひめやま", "すが", "みどう", "おおくま", "いしづき", "ましば"] },
+		{ cheer: "＊＊＊＊", name: "かくとうに", members: ["ふじくら", "えびはら", "しばた", "らいどう", "あおい", "あんざわ"] },
+		{ cheer: "＊＊＊＊", name: "だぶるたいがーず", members: ["とらいち", "とらじ", "しんいち", "いちろう", "かみじょう", "やまもと"] },
+		{ cheer: "はせべ", name: "しんれいほう", members: ["とうどう", "やまだ", "おにづか", "きのした", "たいら", "まつど"] },
+		{ cheer: "＊＊＊＊", name: "がいじんさんとおまけ", members: ["じょにー", "らふぁえる", "へいるまん", "じみー", "ねだち", "そのかわ"] }
+	];
+
+	public static function findCharIdByName(name:String):Int {
+		if( Assets.chars == null ) return 0;
+		for( i in 0...Assets.chars.length ) {
+			if( Assets.chars[i].name == name ) return i;
+		}
+		return 0;
+	}
 
 	public var teams:Array<KnockoutTeam> = [];
 	public var stagePlan:Array<Int> = [];
@@ -67,14 +88,39 @@ class KnockoutData {
 		isTag = false;
 		playerCount = 1;
 		item = true;
-		weaponCount = 1;
-		showPoint = true;
+		weaponCount = 4;
+		showPoint = false;
 		groundDamage = true;
 		deathTerrain = true;
+		deathTerrainMode = 0;
 		combine = true;
 		friendlyFire = false;
 		sameChar = false;
 		resetSession();
+	}
+
+	public function loadPresetTeam(t:Int, presetIdx:Int, occupied:Map<Int, Bool>):Void {
+		if( t < 0 || t >= teams.length ) return;
+		var pIdx = (presetIdx + PRESET_TEAMS.length) % PRESET_TEAMS.length;
+		var preset = PRESET_TEAMS[pIdx];
+		var team = teams[t];
+		team.name = preset.name;
+		team.members = [];
+		for( mName in preset.members ) {
+			var cId = findCharIdByName(mName);
+			if( occupied != null && occupied.exists(cId) ) continue;
+			var cDef = Assets.chars != null && cId < Assets.chars.length ? Assets.chars[cId] : null;
+			var m = new KnockoutMember();
+			m.charId = cId;
+			m.name = cDef != null ? cDef.name : mName;
+			m.type = cDef != null ? cDef.typeId : 0;
+			m.palette = team.palette;
+			m.currentHp = cDef != null ? cDef.hp : 200;
+			m.maxHp = m.currentHp;
+			team.members.push(m);
+			if( occupied != null ) occupied.set(cId, true);
+			if( team.members.length >= 6 ) break;
+		}
 	}
 
 	/** 保留配置，重开四队赛事。 */

@@ -27,6 +27,8 @@ class KnockoutTeamSelectState extends h2d.Object {
 	var teamState:Array<Int> = [0, 0, 0, 0];
 	var promptSel:Array<Int> = [0, 0, 0, 0];   // 0 = する, 1 = しない
 	var memberSlot:Array<Int> = [0, 0, 0, 0];  // 当前编辑的队员槽 (0..5)
+	var editCharId:Array<Int> = [0, 0, 0, 0];  // 当前编辑槽预览的角色 ID
+	var editType:Array<Int> = [0, 0, 0, 0];    // 当前编辑槽预览的职业流派 (0..4)
 	var activeTeam:Int = 0;
 
 	public function new(game:kd.core.Game) {
@@ -42,18 +44,23 @@ class KnockoutTeamSelectState extends h2d.Object {
 		// 1. 底图: RIKI KUNIO 花纹
 		UiKit.menuBackground(this);
 
-		// 2. 确保队伍数据健全
+		// 2. 默认四队全空 (0 人)，全空黑框
 		if( game.knockout.teams.length < 4 ) game.knockout.resetSession();
 		for( t in 0...4 ) {
-			if( game.knockout.teams[t].members.length < 6 ) {
-				game.knockout.randomizeTeam(t);
-			}
+			game.knockout.teams[t].members = [];
 		}
 
 		activeTeam = 0;
 		teamState = [0, 0, 0, 0];
 		promptSel = [0, 0, 0, 0];
 		memberSlot = [0, 0, 0, 0];
+		editCharId = [0, 0, 0, 0];
+		editType = [0, 0, 0, 0];
+		if( Assets.chars != null && Assets.chars.length > 0 ) {
+			for( t in 0...4 ) {
+				editType[t] = Assets.chars[0].typeId;
+			}
+		}
 
 		dyn = new h2d.Object(this);
 		refresh();
@@ -95,12 +102,20 @@ class KnockoutTeamSelectState extends h2d.Object {
 			if( j < team.members.length ) {
 				var m = team.members[j];
 				var cDef = Assets.chars[m.charId % Assets.chars.length];
-				// 橙底
-				var fbg = new h2d.Bitmap(h2d.Tile.fromColor(0xFFC67100, 18, 17), dyn);
+				// 橙底 (19x17)
+				var fbg = new h2d.Bitmap(h2d.Tile.fromColor(0xFFC67100, 19, 17), dyn);
 				fbg.x = bx + 1; fbg.y = by + 1;
-				// 迷你脸部与身体
-				drawFaceIcon(dyn, cDef.faceId, bx + 2, by + 1);
-				drawSelBody(dyn, bx - 2, by + 5, m.type, t, m.charId);
+				// 干净半身胸像：16x8 面部 + 19x8 道服领口切片
+				drawFaceIcon(dyn, cDef.faceId, bx + 3, by + 2);
+				drawSelBodyCollar(dyn, bx + 1, by + 10, m.type, t, m.charId);
+
+				// 重复角色显示 16x16 红叉 (KD.exe.c L54116)
+				if( !game.knockout.sameChar && isDuplicateSlot(t, j, m.charId) ) {
+					if( Assets.cheerGirlSelect != null ) {
+						var cross = new h2d.Bitmap(Assets.cheerGirlSelect.sub(0, 24, 16, 16), dyn);
+						cross.x = bx + 2; cross.y = by + 2;
+					}
+				}
 			}
 
 			// 边框高亮
@@ -143,10 +158,9 @@ class KnockoutTeamSelectState extends h2d.Object {
 			}
 		} else if( teamState[t] == 1 ) {
 			// 编辑模式 (图 4 左上)
-			var mIdx = memberSlot[t];
-			var m = team.members[mIdx];
-			var cDef = Assets.chars[m.charId % Assets.chars.length];
-			var tp = m.type % 5;
+			var cId = editCharId[t];
+			var tp = editType[t] % 5;
+			var cDef = Assets.chars[cId % Assets.chars.length];
 
 			// ① 顶部行: 1> くにお　　かくとうか
 			var curTag = (team.controller >= 0) ? (team.controller + 1) + ">" : " >";
@@ -160,7 +174,16 @@ class KnockoutTeamSelectState extends h2d.Object {
 			var pbg = new h2d.Bitmap(h2d.Tile.fromColor(0xFFC67100, 28, 44), dyn);
 			pbg.x = px; pbg.y = py;
 			drawFaceIcon(dyn, cDef.faceId, px + 6, py + 4);
-			drawSelBodyFull(dyn, px + 2, py + 12, tp, t, m.charId);
+			drawSelBodyFull(dyn, px + 2, py + 12, tp, t, cId);
+
+			// 若已被占用且 !sameChar，立绘上叠加 24x24 红叉 (KD.exe.c L53869)
+			if( !game.knockout.sameChar && isOccupied(cId, t) ) {
+				if( Assets.cheerGirlSelect != null ) {
+					var cross = new h2d.Bitmap(Assets.cheerGirlSelect.sub(16, 24, 24, 24), dyn);
+					cross.x = px + 2;
+					cross.y = py + 10;
+				}
+			}
 
 			// ③ 右侧 10 项能力面板 (双列)
 			var pAdd = tp == 0 ? 5 : (tp == 1 ? 15 : 0);
@@ -214,18 +237,66 @@ class KnockoutTeamSelectState extends h2d.Object {
 		}
 	}
 
-	function drawSelBody(parent:h2d.Object, sx:Float, sy:Float, typeId:Int, palIdx:Int, cId:Int) {
+	function drawSelBodyCollar(parent:h2d.Object, sx:Float, sy:Float, typeId:Int, palIdx:Int, cId:Int) {
 		var bmp = Assets.charSelBody;
 		if( bmp == null ) return;
 		var pal = Assets.palettes[palIdx % Assets.palettes.length];
 		var skin = Assets.skinColors.get(Assets.chars[cId].skinId);
 		if( skin != null ) pal = Palette.applySkin(pal, skin);
-		var t = Bmp2Tile.get('charselbody_p${palIdx}_s${Assets.chars[cId].skinId}', bmp, pal, 0);
+		var t = Bmp2Tile.get('charselbody_collar_p${palIdx}_s${Assets.chars[cId].skinId}', bmp, pal, 0);
 		var col = typeId % 5;
-		var sub = t.sub(col * 24, 0, 24, 16);
+		var sub = t.sub(col * 24 + 1, 0, 19, 8);
 		var bm = new h2d.Bitmap(sub, parent);
 		bm.x = sx;
 		bm.y = sy;
+	}
+
+	/** 检查角色 cId 是否已被其它队伍或当前队伍之前槽位占用 (KD.exe.c sub_46D516) */
+	function isOccupied(cId:Int, currentTeam:Int):Bool {
+		if( game.knockout.sameChar ) return false;
+		for( ot in 0...4 ) {
+			var oTeam = game.knockout.teams[ot];
+			if( oTeam == null ) continue;
+			if( ot == currentTeam ) {
+				var limit = memberSlot[ot];
+				for( s in 0...limit ) {
+					if( s < oTeam.members.length && oTeam.members[s].charId == cId ) return true;
+				}
+			} else {
+				if( teamState[ot] == 2 || teamState[ot] == 1 ) {
+					for( m in oTeam.members ) {
+						if( m.charId == cId ) return true;
+					}
+				}
+			}
+		}
+		return false;
+	}
+
+	/** 检查槽位角色是否重复 (KD.exe.c sub_46D48E) */
+	function isDuplicateSlot(currentTeam:Int, slotIdx:Int, cId:Int):Bool {
+		for( ot in 0...4 ) {
+			var oTeam = game.knockout.teams[ot];
+			if( oTeam == null ) continue;
+			for( s in 0...oTeam.members.length ) {
+				if( ot == currentTeam && s == slotIdx ) continue;
+				if( oTeam.members[s].charId == cId ) return true;
+			}
+		}
+		return false;
+	}
+
+	function buildOccupiedMap():Map<Int, Bool> {
+		var occ = new Map<Int, Bool>();
+		if( game.knockout.sameChar ) return occ;
+		for( ot in 0...4 ) {
+			if( teamState[ot] == 2 ) {
+				for( m in game.knockout.teams[ot].members ) {
+					occ.set(m.charId, true);
+				}
+			}
+		}
+		return occ;
 	}
 
 	function drawSelBodyFull(parent:h2d.Object, sx:Float, sy:Float, typeId:Int, palIdx:Int, cId:Int) {
@@ -294,7 +365,8 @@ class KnockoutTeamSelectState extends h2d.Object {
 		if( start ) {
 			for( t in 0...4 ) {
 				if( teamState[t] < 2 ) {
-					game.knockout.randomizeTeam(t);
+					var occ = buildOccupiedMap();
+					game.knockout.loadPresetTeam(t, t, occ);
 					teamState[t] = 2;
 				}
 			}
@@ -317,14 +389,17 @@ class KnockoutTeamSelectState extends h2d.Object {
 				if( ok ) {
 					se.playSe("Click");
 					if( promptSel[t] == 1 ) {
-						// しない: 随机建队完成
-						game.knockout.randomizeTeam(t);
+						// しない: 从预设中加载队伍并置就绪 (KD.exe.c sub_46881A)
+						var occ = buildOccupiedMap();
+						game.knockout.loadPresetTeam(t, t, occ);
 						teamState[t] = 2;
 						nextTeam();
 					} else {
 						// する: 进队员编辑
 						teamState[t] = 1;
 						memberSlot[t] = 0;
+						editCharId[t] = 0;
+						editType[t] = (Assets.chars != null && Assets.chars.length > 0) ? Assets.chars[0].typeId : 0;
 						refresh();
 					}
 				} else if( cancel ) {
@@ -332,6 +407,7 @@ class KnockoutTeamSelectState extends h2d.Object {
 					if( activeTeam > 0 ) {
 						activeTeam--;
 						teamState[activeTeam] = 0;
+						game.knockout.teams[activeTeam].members = [];
 						refresh();
 					} else {
 						game.gotoMenu();
@@ -339,38 +415,63 @@ class KnockoutTeamSelectState extends h2d.Object {
 				}
 			} else if( st == 1 ) {
 				// 队员编辑阶段
-				var mem = game.knockout.teams[t].members[memberSlot[t]];
 				if( left || right ) {
 					var dir = right ? 1 : -1;
-					mem.charId = (mem.charId + dir + Assets.chars.length) % Assets.chars.length;
-					var def = Assets.chars[mem.charId];
-					mem.name = def.name;
-					mem.currentHp = def.hp;
-					mem.maxHp = def.hp;
+					editCharId[t] = (editCharId[t] + dir + Assets.chars.length) % Assets.chars.length;
+					var def = Assets.chars[editCharId[t]];
+					// 选人时流派默认跟随角色的原职业
+					editType[t] = def.typeId;
 					se.playSe("Cursour");
 					refresh();
 				}
 				if( up || down ) {
 					var dir = down ? 1 : 3;
-					mem.type = (mem.type + dir) % 4;
+					editType[t] = (editType[t] + dir) % 4;
 					se.playSe("Cursour");
 					refresh();
 				}
 				if( ok ) {
+					var cId = editCharId[t];
+					if( !game.knockout.sameChar && isOccupied(cId, t) ) {
+						// 已被占用，禁止选取，播放错误音效 (Hit01)
+						se.playSe("Hit01");
+						return;
+					}
 					se.playSe("Click");
+					var cDef = Assets.chars[cId];
+					var m = new KnockoutMember();
+					m.charId = cId;
+					m.name = cDef.name;
+					m.type = editType[t];
+					m.palette = game.knockout.teams[t].palette;
+					m.currentHp = cDef.hp;
+					m.maxHp = cDef.hp;
+					if( memberSlot[t] < game.knockout.teams[t].members.length ) {
+						game.knockout.teams[t].members[memberSlot[t]] = m;
+					} else {
+						game.knockout.teams[t].members.push(m);
+					}
 					memberSlot[t]++;
 					if( memberSlot[t] >= 6 ) {
 						teamState[t] = 2;
 						nextTeam();
 					} else {
+						editCharId[t] = 0;
+						editType[t] = (Assets.chars != null && Assets.chars.length > 0) ? Assets.chars[0].typeId : 0;
 						refresh();
 					}
 				} else if( cancel ) {
 					se.playSe("Click");
 					if( memberSlot[t] > 0 ) {
 						memberSlot[t]--;
+						var popped = game.knockout.teams[t].members.pop();
+						if( popped != null ) {
+							editCharId[t] = popped.charId;
+							editType[t] = popped.type;
+						}
 						refresh();
 					} else {
+						game.knockout.teams[t].members = [];
 						teamState[t] = 0;
 						refresh();
 					}
