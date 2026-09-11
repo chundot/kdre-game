@@ -42,6 +42,14 @@ class MenuState extends h2d.Object {
 	static final DIFFS = ["ちょやさ", "やさしい", "ふつう", "むずかしい", "ちょむず"];
 	// そのほかのせってい 6 项 (0xB0060..0xB0104)
 	static final OTHER_ITEMS = ["アイテムのしゅつげん", "みかたどうしのあたりはんてい", "がったいわざのしよう", "ぶきのかず", "ちけいダメージ", "そくしちけい"];
+	static final KNOCKOUT_ITEMS = [
+		"たいせんかいすう",
+		"たいせんけいしき",
+		"プレイヤーにんずう",
+		"アイテムのしよう",
+		"ぶきのこすう",
+		"とくてんのひょうじ"
+	];
 
 	var game:kd.core.Game;
 	var sel = 0;
@@ -87,6 +95,7 @@ class MenuState extends h2d.Object {
 	var otherSel = 0;
 	var otherScroll = 0;
 	var otherRoot:h2d.Object;
+	var otherDyn:h2d.Object;
 	var otherCursor:h2d.Bitmap;
 	var otherTexts:Array<h2d.Object> = [];
 
@@ -100,6 +109,7 @@ class MenuState extends h2d.Object {
 
 	// 相位 10/11/12: 勝抜き基本/追加设置与 tag 玩家队伍分配
 	var knockoutRoot:h2d.Object;
+	var knockoutDyn:h2d.Object;
 	var knockoutCursor:h2d.Bitmap;
 	var knockoutSel = 0;
 	var knockoutAdvancedSel = 0;
@@ -191,7 +201,14 @@ class MenuState extends h2d.Object {
 			}
 			case 7: "さいしょから　はじめるのか　つづきから　はじめるのか　えらんでください"; // 0xB1B2C
 			case 8: "プレイにんずうを　えらんでください"; // 0xB1B74
-			case 10: "かちぬきの　しあいすうと　きほんルールを　せっていします";
+			case 10: switch( knockoutSel ) {
+				case 0: "たたかうかいすうを　せっていします";
+				case 1: "たいせんの　けいしきを　せっていします";
+				case 2: "プレイヤーの　にんずうを　せっていします";
+				case 3: "アイテムを　だすか　きめます";
+				case 4: "ぶきの　かずを　せっていします";
+				default: "ポイントの　ひょうじを　せっていします";
+			}
 			case 11: "かちぬきの　ついかルールを　せっていします";
 			case 12: "プレイヤーが　たんとうする　チームを　えらんでください";
 			default: "";
@@ -315,10 +332,8 @@ class MenuState extends h2d.Object {
 	function openOtherWindow() {
 		otherRoot = new h2d.Object(this);
 		UiKit.menuWindowTiles(otherRoot, 8, 9, 23, 10, true);
+		otherDyn = new h2d.Object(otherRoot);
 		otherScroll = 0;
-		otherTexts = [];
-		for( i in 0...OTHER_ITEMS.length )
-			otherTexts.push(null);
 		otherCursor = new h2d.Bitmap(cursorTile(), otherRoot);
 		refreshOtherWindow();
 	}
@@ -337,12 +352,12 @@ class MenuState extends h2d.Object {
 	}
 
 	function refreshOtherWindow() {
+		if( otherDyn != null ) otherDyn.removeChildren();
 		for( i in 0...OTHER_ITEMS.length ) {
-			if( otherTexts[i] != null ) otherTexts[i].remove();
 			var row = i - otherScroll;
 			if( row < 0 || row > 3 ) continue;
-			otherTexts[i] = KFont.drawText(otherRoot, 88, 84 + row * 16, OTHER_ITEMS[i]);
-			KFont.drawText(otherRoot, 216, 84 + row * 16, otherValueText(i));
+			KFont.drawText(otherDyn, 88, 84 + row * 16, OTHER_ITEMS[i]);
+			KFont.drawText(otherDyn, 216, 84 + row * 16, otherValueText(i));
 		}
 		// 光标与滚动箭头 (sub_4805DF/sub_480737: X=76, ↑@(156,72) ↓@(156,141) 按 tick/5%2 闪烁)
 		if( otherCursor != null ) {
@@ -352,8 +367,8 @@ class MenuState extends h2d.Object {
 		}
 		if( KFont.sheet != null ) {
 			var blink = (Std.int(tickCount / 5) % 2) == 1;
-			if( otherScroll > 0 ) KFont.drawText(otherRoot, 156, 72, "↑");
-			if( otherScroll < OTHER_ITEMS.length - 4 && blink ) KFont.drawText(otherRoot, 156, 141, "↓");
+			if( otherScroll > 0 ) KFont.drawText(otherDyn, 156, 72, "↑");
+			if( otherScroll < OTHER_ITEMS.length - 4 && blink ) KFont.drawText(otherDyn, 156, 141, "↓");
 		}
 	}
 
@@ -383,29 +398,36 @@ class MenuState extends h2d.Object {
 
 	function openKnockoutBasic() {
 		knockoutRoot = new h2d.Object(this);
-		UiKit.menuWindowTiles(knockoutRoot, 7, 3, 27, 19, true);
+		// 顶部独立标题窗 (tile(14,2,11,4)): モードセレクト
+		UiKit.menuWindowTiles(knockoutRoot, 14, 2, 11, 4, true);
+		KFont.drawText(knockoutRoot, 128, 28, "モードセレクト");
+		// 下方规则窗 (tile(10,8,19,14))
+		UiKit.menuWindowTiles(knockoutRoot, 10, 8, 19, 14, true);
+		knockoutDyn = new h2d.Object(knockoutRoot);
+		knockoutCursor = new h2d.Bitmap(cursorTile(), knockoutRoot);
 		refreshKnockoutBasic();
 	}
 
 	function refreshKnockoutBasic() {
-		knockoutRoot.removeChildren();
-		UiKit.menuWindowTiles(knockoutRoot, 7, 3, 27, 19, true);
+		if( knockoutDyn != null ) knockoutDyn.removeChildren();
 		var d = game.knockout;
-		KFont.drawText(knockoutRoot, 160, 30, "かちぬき　せってい", 4);
-		var labels = [
-			"しあいすう　　　　" + KFont.fw(d.gameCount),
-			"しあいけいしき　　" + (d.isTag ? "タッグ" : "シングル"),
-			"プレイヤー　　　　" + KFont.fw(d.playerCount) + "Ｐ",
-			"アイテム　　　　　" + onOff(d.item),
-			"ぶきのかず　　　　" + KFont.fw(d.weaponCount),
-			"ポイントひょうじ　" + onOff(d.showPoint),
-			"おなじキャラ　　　" + onOff(d.sameChar),
-			"せってい　けってい"
+		var vals = [
+			KFont.fw(d.gameCount),
+			d.isTag ? "タッグ" : "シングル",
+			KFont.fw(d.playerCount),
+			d.item ? "ＯＮ" : "ＯＦＦ",
+			KFont.fw(d.weaponCount),
+			d.showPoint ? "あり" : "なし"
 		];
-		for( i in 0...labels.length ) KFont.drawText(knockoutRoot, 76, 48 + i * 16, labels[i]);
-		knockoutCursor = new h2d.Bitmap(cursorTile(), knockoutRoot);
-		knockoutCursor.x = 64;
-		knockoutCursor.y = 48 + knockoutSel * 16;
+		for( i in 0...KNOCKOUT_ITEMS.length ) {
+			KFont.drawText(knockoutDyn, 104, 76 + i * 16, KNOCKOUT_ITEMS[i]);
+			KFont.drawText(knockoutDyn, 192, 76 + i * 16, vals[i]);
+		}
+		if( knockoutCursor != null ) {
+			knockoutCursor.x = 92;
+			knockoutCursor.y = 76 + knockoutSel * 16;
+		}
+		updateDesc();
 	}
 
 	function openKnockoutAdvanced() {
@@ -627,10 +649,6 @@ class MenuState extends h2d.Object {
 				if( ok ) {
 					se.playSe("Click");
 					if( subSel == 0 ) {
-						// C 快速对战 (L41661-41674): +2546={玩家数,CPU数} + 战斗内队伍 = 人类 0 / CPU 1
-						// (L38957-38962) — 非故事式两队均分; 覆盖チームせってい已做的配置 (同 C 快速路径)
-						var humanTeams = [for( _ in 0...game.players ) 0];
-						game.setBattleTeams([game.players, game.cpus], humanTeams);
 						closeAll();
 						game.gotoCharSelect();
 					} else if( subSel == 1 ) gotoPhase(4);
@@ -775,26 +793,27 @@ class MenuState extends h2d.Object {
 
 			case 10: // 勝抜き基本设置
 				if( up || down ) {
-					knockoutSel = (knockoutSel + (down ? 1 : 7)) % 8;
+					knockoutSel = (knockoutSel + (down ? 1 : 5)) % 6;
 					se.playSe("Cursour"); refreshKnockoutBasic();
 				}
 				if( left || right ) {
 					var d = game.knockout;
 					var dir3 = right ? 1 : -1;
 					switch( knockoutSel ) {
-						case 0: d.gameCount = (d.gameCount + dir3 + 8) % 9 + 1;
+						case 0: d.gameCount = (d.gameCount - 1 + dir3 + 9) % 9 + 1;
 						case 1: d.isTag = !d.isTag;
-						case 2: d.playerCount = (d.playerCount + dir3 + 3) % 4 + 1;
+						case 2: d.playerCount = (d.playerCount - 1 + dir3 + 4) % 4 + 1;
 						case 3: d.item = !d.item;
 						case 4: d.weaponCount = (d.weaponCount + dir3 + 9) % 9;
 						case 5: d.showPoint = !d.showPoint;
-						case 6: d.sameChar = !d.sameChar;
-						default:
 					}
 					se.playSe("Cursour"); refreshKnockoutBasic();
 				}
-				if( ok ) { se.playSe("Click"); gotoPhase(11); }
-				else if( cancel ) gotoPhase(0);
+				if( ok ) {
+					se.playSe("Click");
+					if( game.knockout.isTag ) gotoPhase(12);
+					else beginKnockout();
+				} else if( cancel ) gotoPhase(0);
 
 			case 11: // 勝抜き追加规则
 				if( up || down ) {

@@ -9,6 +9,8 @@ import kd.fighter.SeqTable;
 @:access(kd.fighter.Fighter)
 @:access(kd.fighter.CpuBrain)
 @:access(kd.core.StoryData)
+@:access(kd.ui.MenuState)
+@:access(kd.core.Game)
 class StatePhysicsTest {
 
 	public static function run(map:kd.stage.StageMap):Dynamic {
@@ -46,10 +48,11 @@ class StatePhysicsTest {
 		var deadFallLandItemOk = testDeadFallLandAndItemPickup();
 		var slopeSlideCycleOk = testSlopeSlideAndConveyorCycle();
 		var saveAnteroomCpuOk = testSaveAnteroomAndCpuItem();
+		var battleTeamsKnockoutOk = testBattleTeamsAndKnockoutSetup();
 		var ok = seqOk && inputOk && damageOk && claimOk && guardOk && guardBreakOk && evadeOk && knockdownOk && crossingOk && wallOk && shadowOk
 			&& teleportOk && throwOk && dashOk && guardCorpseOk && bodyProjOk && fireballHitOk && tripleOk && tripleLandOk && boxerThrowOk
 			&& deathRouteOk && weaponRunOk && hitBendHoldOk && jumpSpecialsOk && highSpinKickOk && tornadoAttackOk
-			&& landingCancelOk && headbuttOk && torpedoPassiveOk && deadFallLandItemOk && slopeSlideCycleOk && saveAnteroomCpuOk;
+			&& landingCancelOk && headbuttOk && torpedoPassiveOk && deadFallLandItemOk && slopeSlideCycleOk && saveAnteroomCpuOk && battleTeamsKnockoutOk;
 
 		trace('[STATEPHYS] ==== ${ok ? "PASS ✓" : "FAIL ✗"} '
 			+ '(seq=$seqOk input=$inputOk dmg=$damageOk claim=$claimOk '
@@ -1225,6 +1228,53 @@ class StatePhysicsTest {
 
 		return report('存档Profile肤色发型保持+准备室未战姿势安全+CPU全场道具拾取导航与中距离跳跃归零',
 			profileOk && postureOk && mode4Ok && navigateOk && pickupInputOk && throttleOk);
+	}
+
+	static function testBattleTeamsAndKnockoutSetup():Bool {
+		// 1. 第四模式 (かちぬきかくとう) 规则设置项目与原版图 3 对齐 (6项，无おなじキャラ与せっていけってい)
+		var koItems = kd.ui.MenuState.KNOCKOUT_ITEMS;
+		var koCountOk = koItems != null && koItems.length == 6;
+		var koLabelsOk = koCountOk
+			&& koItems[0] == "たいせんかいすう"
+			&& koItems[1] == "たいせんけいしき"
+			&& koItems[2] == "プレイヤーにんずう"
+			&& koItems[3] == "アイテムのしよう"
+			&& koItems[4] == "ぶきのこすう"
+			&& koItems[5] == "とくてんのひょうじ";
+
+		// 2. 第二模式 (対戦) 自定义队伍保留验证: P1与P2队伍分配不被覆盖
+		var game:kd.core.Game = Type.createEmptyInstance(kd.core.Game);
+		game.participants = 4;
+		game.players = 2;
+		// 设定人类 P1 进队伍 1, P2 进队伍 0 (每队容量 2)
+		game.setBattleTeams([2, 2], [1, 0]);
+		var resolved = game.resolveBattleTeams();
+		var teamRetentionOk = resolved != null && resolved.length == 4 && resolved[0] == 1 && resolved[1] == 0;
+		// 队伍容量统计: 队 0 有 2 人，队 1 有 2 人
+		var count0 = 0, count1 = 0;
+		for( t in resolved ) {
+			if( t == 0 ) count0++;
+			else if( t == 1 ) count1++;
+		}
+		var teamCapOk = count0 == 2 && count1 == 2;
+
+		// 3. 生存模式首波敌人开局无敌闪烁消除 (invuln == 0)
+		var battle = new Battle();
+		var f1 = new Fighter();
+		var f2 = new Fighter();
+		battle.addFighter(f1, 0);
+		battle.addFighter(f2, 1);
+		var initialInvulnOk = (f1.invuln == 0 && f2.invuln == 0);
+
+		// 替补入场队列: 替补斗士保留 120 ticks 闪烁无敌
+		var fSub = new Fighter();
+		battle.respawnQueue.push({ f: fSub, ticks: 1 });
+		// 步进触发出场复活与 120 ticks 无敌
+		battle.tickBattle();
+		var respawnInvulnOk = (fSub.invuln == 120);
+
+		return report('模式四规则6项规范+对战队伍分配保留不覆盖+生存模式首波开局无敌闪烁消除',
+			koLabelsOk && teamRetentionOk && teamCapOk && initialInvulnOk && respawnInvulnOk);
 	}
 
 	static function report(name:String, ok:Bool):Bool {

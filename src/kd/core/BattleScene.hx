@@ -146,7 +146,6 @@ class BattleScene {
 				refreshSurvivalCpuScale();
 			};
 			battle.onSurvivalRespawn = f -> rerollSurvivalCpu(f);
-			for( f in battle.fighters ) if( f.team == 1 ) f.invuln = 120;
 		}
 		stage.load(root, () -> {
 			// 相机可视窗口 = 屏幕宽 320 (原版逻辑屏), 窄场景取场景宽
