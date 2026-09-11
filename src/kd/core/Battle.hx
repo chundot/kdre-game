@@ -187,6 +187,22 @@ class Battle {
 		return null;
 	}
 
+	/** 全场搜寻最近道具 (sub_456B0D a3=0, 45210-45240): 按距离取最近掉落物 */
+	public function findNearestItem(f:Fighter):Null<{ x:Float, y:Float, z:Int, type:Int, age:Int }> {
+		if( items.length == 0 ) return null;
+		var fx = f.wx / 100.0, fy = f.wy / 100.0;
+		var best = null;
+		var bd = 1e9;
+		for( it in items ) {
+			var d = Math.abs(it.x - fx) + Math.abs(it.y - fy) * 1.5;
+			if( d < bd ) {
+				bd = d;
+				best = it;
+			}
+		}
+		return best;
+	}
+
 	/**
 	 * 拾取结算 (sub_41E5C9 → 分派器 21036-21204): 效果立即生效 + Click 音 + 条目移除。
 	 * v5 = 持特技 0x88 → 效果量 ×2 (21053-21055)。属性字段名按 docs/logic.md §10 (+502 拳/+504 腿/+506 投/+508 武器/+512 防/+514 敏/+516 跳)。

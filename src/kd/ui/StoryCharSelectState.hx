@@ -29,10 +29,10 @@ class StoryCharSelectState extends h2d.Object {
 	var p1CharId:Int = 0;
 	var p2CharId:Int = 4;
 	var browseId:Int = 0;               // 相位 1/3 的 roster 浏览
-	var confirmSel:Int = 0;             // 相位 0/2/3-confirm: いいです/いやです 光标
+	var confirmSel:Int = 0;             // 相位 0/3-confirm: いいです/いやです 光标
+	var anteroomSlot:Int = 0;           // 相位 2 (准备室ステータス): 0=1P, 1=2P (原版 +2564)
 	var phase3Confirm = false;          // 相位 3 子状态: 原版 +2566 (1=已按 A 出确认)
-	var promptRoot:h2d.Object;          // 底部文案层 (相位 2 需逐帧重画名字闪烁)
-
+	var promptRoot:h2d.Object;          // 底部文案层
 	var mainRoot:h2d.Object;
 	var previewRoot:h2d.Object;
 	var descRoot:h2d.Object;
@@ -44,6 +44,7 @@ class StoryCharSelectState extends h2d.Object {
 		this.game = game;
 		browseId = 0;
 		confirmSel = 0;
+		anteroomSlot = 0;
 		KFont.ensure(() -> {
 			if( kd.core.StoryDebug.forceCharSelectConfirm && game.storySelectPhase == 3 ) {
 				phase3Confirm = true;
@@ -58,7 +59,7 @@ class StoryCharSelectState extends h2d.Object {
 	function sourceDef():{ def:CharacterDef, palId:Int } {
 		var phase = game.storySelectPhase;
 		if( phase == 0 || phase == 2 ) {
-			var idx = (phase == 2) ? confirmSel % 2 : kd.core.StoryData.editIdx;
+			var idx = (phase == 2) ? anteroomSlot : kd.core.StoryData.editIdx;
 			return { def: kd.core.StoryData.profiles[idx].toDef(), palId: (idx == 0 ? game.p1Pal : game.p2Pal) };
 		}
 		if( phase == 1 || phase == 3 ) {
@@ -118,7 +119,7 @@ class StoryCharSelectState extends h2d.Object {
 
 		// 2. 窗口 2: 右上框 (13, 1, 24, 7): %dP/CPU @(136,20) 名字 @(168,20) LV%2d @(224,20) 流派 @(144,44)
 		UiKit.menuWindowTiles(mainRoot, 13, 1, 24, 7, true);
-		var selIdx = (phase == 2) ? confirmSel % 2 : kd.core.StoryData.editIdx;
+		var selIdx = (phase == 2) ? anteroomSlot : kd.core.StoryData.editIdx;
 		var profileLv = (phase == 0 || phase == 2) ? kd.core.StoryData.profiles[selIdx].level : 1;
 		var tag = (phase == 1) ? "CPU" : (selIdx + 1) + "P";
 		KFont.drawText(mainRoot, 136, 20, tag);
@@ -171,20 +172,22 @@ class StoryCharSelectState extends h2d.Object {
 		//      C 光标 @(a1,224)  ==  drawCursor(..., a1-8, 224)  (">>" 占 1 格)
 		//    相位 0 (+2562=0): 名字 @(16,208); 「いいです　　　いやです」@(120,224);
 		//                      光标 @(56*sel+108 - 8, 224)          L47067
-		//    相位 2 (准备室, +2562=0 同布局, 浏览队伍两人);
+		//    相位 2 (准备室 sub_459E91 L46811-46815: 仅在 (16,208) 显示名字，无 いいです/いやです，无光标);
 		//    相位 3 确认子状态 (+2562=3,+2566=1): 「この　ひとで　よろしいですか？」@(16,208)
 		//                      + 「よろしいです　　　よろしくないです」@(80,224)
 		//                      + 光标 @(72*sel+68 - 8, 224)         L47073
 		//    相位 3 浏览: 「しようする　キャラを　えらんでください」@(16,208)。
 		if( descRoot != null ) descRoot.remove();
 		descRoot = new h2d.Object(this);
-		if( phase == 0 || phase == 2 ) {
-			var idx = (phase == 2) ? confirmSel % 2 : kd.core.StoryData.editIdx;
-			var nm = kd.core.StoryData.profiles[idx].name;
+		if( phase == 2 ) {
+			var nm = kd.core.StoryData.profiles[anteroomSlot].name;
+			KFont.drawText(descRoot, 16, 208, (nm != "" ? nm : "ステータス") + "さんの　ステータスです");
+		} else if( phase == 0 ) {
+			var nm = kd.core.StoryData.profiles[kd.core.StoryData.editIdx].name;
 			KFont.drawText(descRoot, 16, 208, (nm != "" ? nm : "ステータス") + "さんの　ステータスです");
 			// 原版 byte_4B2820 = "いいです　　　いやです" (全角空格 x3)
 			KFont.drawText(descRoot, 112, 224, "いいです　　　いやです");
-			if( phase == 0 ) drawCursor(descRoot, 56 * confirmSel + 100, 224);
+			drawCursor(descRoot, 56 * confirmSel + 100, 224);
 		} else if( phase == 3 ) {
 			if( phase3Confirm ) {
 				KFont.drawText(descRoot, 16, 208, "この　ひとで　よろしいですか？");
@@ -279,7 +282,32 @@ class StoryCharSelectState extends h2d.Object {
 		var phase = game.storySelectPhase;
 		var se = kd.res.SoundBank;
 
-		if( phase == 0 || phase == 2 ) {
+		if( phase == 2 ) {
+			// 原版 KD.exe.c:sub_45AB5E (L46970-47007): 准备室ステータス浏览
+			// A 键 (ok): 0(1P) -> 1(2P) 并刷新; 1(2P) -> 退回状态 19 (Anteroom)
+			// B 键 (cancel): 1(2P) -> 0(1P) 并刷新; 0(1P) -> 退回状态 19
+			// 左右键无响应 (原版不监听)
+			if( kd.core.UiInput.ok() ) {
+				se.playSe("Click");
+				if( anteroomSlot == 0 ) {
+					anteroomSlot = 1;
+					refresh();
+				} else {
+					game.gotoAnteroom(game.lastRoundWinTeam, false, false);
+				}
+			} else if( kd.core.UiInput.cancel() ) {
+				se.playSe("Click");
+				if( anteroomSlot == 1 ) {
+					anteroomSlot = 0;
+					refresh();
+				} else {
+					game.gotoAnteroom(game.lastRoundWinTeam, false, false);
+				}
+			}
+			return;
+		}
+
+		if( phase == 0 ) {
 			// ステータス確認: いいです/いやです
 			if( kd.core.UiInput.left() || kd.core.UiInput.right() ) {
 				confirmSel = (confirmSel + 1) % 2;
@@ -288,10 +316,7 @@ class StoryCharSelectState extends h2d.Object {
 			}
 			if( kd.core.UiInput.ok() ) {
 				se.playSe("Click");
-				if( phase == 2 ) {
-					// 准备室ステータス: いやです → 回状态 19 准备室 (原版 +2564==1 分支)
-					if( confirmSel == 1 ) game.gotoAnteroom(game.lastRoundWinTeam, false, false);
-				} else if( confirmSel == 0 ) {
+				if( confirmSel == 0 ) {
 					nextFlow();
 				} else {
 					// いやです → 状态 13 重编 (L47024-47058)
@@ -299,8 +324,7 @@ class StoryCharSelectState extends h2d.Object {
 				}
 			}
 			if( kd.core.UiInput.cancel() ) {
-				if( phase == 2 ) game.gotoAnteroom(game.lastRoundWinTeam, false, false);
-				else game.gotoStoryEdit(kd.core.StoryData.editIdx);
+				game.gotoStoryEdit(kd.core.StoryData.editIdx);
 			}
 			return;
 		}

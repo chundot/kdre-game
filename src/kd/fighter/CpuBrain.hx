@@ -25,6 +25,7 @@ class CpuBrain {
 	// AI 块 (§7.2) 等价字段
 	var mode:Int = 0;             // +8 意图: 0 空闲 / 2 接近 / 4 捡道具 / 6 跳跃追击 / 7 保持距离
 	var target:Null<Fighter>;     // +124 焦点目标 (非逐 tick 重选, 决策节拍刷新)
+	var targetItem:Null<{ x:Float, y:Float, z:Int, type:Int, age:Int }> = null; // 模式 4 拾取目标道具
 	var decideTimer:Int = 0;      // +140 决策倒计时
 	var guardCount:Int = 0;       // +136 对峙防御计数
 	var aggression:Int = 20;      // +86 攻击性
@@ -96,8 +97,9 @@ class CpuBrain {
 		}
 		if( stuckTicks > 0 ) {
 			stuckTicks--;
-			if( Std.random(2) == 0 && holdABLeft == 0 ) {
-				holdABLeft = 3; // 跳 (摇杆方向由维持段保向, 带水平分量越障/上台阶)
+			if( Math.random() < 0.03 && holdABLeft == 0 && dashCooldown == 0 ) {
+				holdABLeft = 3; // 跳 (脱困约 3% 尝试起跳越障，原版同概率)
+				dashCooldown = 60;
 			} else if( target != null ) {
 				var vdy = target.y - fighter.y;
 				if( vdy < -4 ) inp.up = true;
@@ -182,17 +184,23 @@ class CpuBrain {
 	/** 决策 (§7.4-2/3/4): 刷新目标/模式/攻击意图 — 摇杆在 navigate 逐 tick 落地 */
 	function decide() {
 		target = nearestEnemy();
-		if( target == null ) return;
 		var f = fighter;
-		var dx = target.x - f.x;
-		var dist = Math.abs(dx);
-		// 模式: 脚下近处有道具且概率命中 → 4; 远距 → 6 (跳跃追击) / 2 (接近); 对峙胶着 → 7
+		// 模式 4: 全场搜寻最近掉落道具 (sub_456B0D a3=0 L18895-18906 + sub_4223AF L23096)
 		if( f.battle != null && f.battle.items.length > 0 && Math.random() * 100 < pickupProb
 			&& f.actionId != Aids.RUN && f.holding == null && f.holdWeapon == false ) {
-			var it = f.battle.findItemNear(f);
-			if( it != null ) { mode = 4; return; }
+			var it = f.battle.findNearestItem(f);
+			if( it != null ) {
+				targetItem = it;
+				mode = 4;
+				return;
+			}
 		}
-		mode = dist > 90 && Math.random() < 0.35 ? 6 : 2;
+		targetItem = null;
+		if( target == null ) return;
+		var dx = target.x - f.x;
+		var dist = Math.abs(dx);
+		var hasJumpSkill = f.hasSkill(0x1C) || f.hasSkill(0x18) || f.hasSkill(8) || f.hasSkill(9);
+		mode = dist > 100 && hasJumpSkill && Math.random() < 0.15 ? 6 : 2;
 	}
 
 	/** 逐 tick 导航/攻击执行 (原版摇杆逐 tick 重写的等价) */
@@ -203,6 +211,34 @@ class CpuBrain {
 			case Aids.IDLE, Aids.IDLE_WINK, Aids.IDLE_LOOK, Aids.WALK, Aids.RUN, Aids.GUARD, Aids.GETUP:
 			default: return;
 		}
+
+		// 模式 4: 拾取场上掉落强化道具 (sub_4223AF L23096-23102 导航至道具坐标，L18881-18893 拾取输入)
+		if( mode == 4 && targetItem != null ) {
+			if( f.battle == null || f.battle.items.indexOf(targetItem) < 0 ) {
+				targetItem = null;
+				mode = 2; // 道具已被吃或消失，恢复常规接近
+			} else {
+				var idx = targetItem.x - f.x;
+				var idy = targetItem.y - f.y;
+				var idist = Math.abs(idx);
+				var itoward = idx > 0 ? 1 : -1;
+				fighter.facing = itoward;
+
+				if( Math.abs(idy) > 4 ) {
+					if( idy > 0 ) inp.down = true else inp.up = true;
+				}
+				if( idist > 10 ) {
+					setJoystickToward(inp, itoward);
+					if( idist > 40 && Math.random() < 0.25 ) inp.dashed = true;
+				} else {
+					// 到达道具处，输入拾取 (原版: 奔跑按C, 通常按A)
+					if( f.actionId == Aids.RUN ) inp.pressedC = true;
+					else inp.pressedA = true;
+				}
+				return;
+			}
+		}
+
 		var t = target;
 		if( t == null || t.gone() ) return;
 		var dx = t.x - f.x;
@@ -236,29 +272,24 @@ class CpuBrain {
 
 		// 攻击执行 (§7.4-4); 距离阈值 ~20px = 拳框前伸 26.9px − 受击框半宽 8px (无角色推挤, 贴脸会穿框)
 		if( dist > 128 || Math.abs(dy) > 44 ) {
-			// 远距: 10%/tick 冲刺攻击 (19139-19142: rand%10 + |dx|>12800 || |dy|>4400)
-			if( holdABLeft == 0 && dashCooldown == 0 && Math.random() < 0.10 ) {
+			// 远距: 仅当有跳跃特技或模式6且低频触发冲刺攻击 (原版需特技+94或模式6 L19139-19142)
+			var canDistantJump = f.hasSkill(0x1C) || f.hasSkill(0x18) || f.hasSkill(8) || f.hasSkill(9);
+			if( holdABLeft == 0 && dashCooldown == 0 && (mode == 6 || canDistantJump) && Math.random() < 0.02 ) {
 				holdABLeft = Math.random() < 0.5 ? 3 : 8; // 相位 1 短跳 / 2 满跳
-				dashCooldown = 30;
+				dashCooldown = 90; // 充分节流
 				fighter.facing = toward;
 			}
 			setJoystickToward(inp, toward);
-			if( mode == 6 && dist > 60 && Math.abs(dy) <= 12 && holdABLeft == 0 && Math.random() < 0.05 )
-				holdABLeft = 8; // 跳跃追击 (模式 6)
 			return;
 		}
 		if( dist > 20 ) {
-			// 中距离: 接近为主 + 奔跑合成 (双击缓冲 dashed); 跳攻限远距并节流 (否则原地循环跳不出接近)
+			// 中距离: 接近为主 + 奔跑合成 (双击缓冲 dashed); 严禁高频起跳
 			fighter.facing = toward;
-			var r = Math.random();
-			if( r < 0.72 ) {
-				setJoystickToward(inp, toward);
-				if( dist > 40 && Math.random() < 0.3 ) inp.dashed = true; // 奔跑 (帧奇偶合成的直写等价)
-			} else if( dist > 34 && holdABLeft == 0 && dashCooldown == 0 ) {
-				holdABLeft = 3; // 跳攻接近
-				dashCooldown = 40;
-			} else {
-				inp.pressedB = true; // 远踢 (出口可升级 144/181)
+			setJoystickToward(inp, toward);
+			if( dist > 40 && Math.random() < 0.25 ) {
+				inp.dashed = true; // 奔跑接近
+			} else if( dist <= 36 && Math.random() < 0.15 ) {
+				inp.pressedB = true; // 远踢试探 (出口可升级 144/181)
 			}
 			return;
 		}

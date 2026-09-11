@@ -80,7 +80,7 @@ class AnteroomState extends h2d.Object {
 		// +13100 分派 (sub_45DC7E L48244-48255): 持武器→4 (复刻无武器素材未接);
 		// 否则 (玩家队名次 +13044 < 3 且 同场队伍数 +11812 > 2) 或 名次==1 → rand%3+1 (庆祝 1/2/3);
 		// 名次>=3 (本章败退) → rand%4+100 (100..103 败者/终章姿势)。
-		// 名次取自 +13044[0]：本场刚打完 = resultRanks；读档后 = 存档恢复的 playerRank；0 = 未知。
+		// 名次取自 +13044[0]：本场刚打完 = resultRanks；读档后 = 存档恢复的 playerRank；0 = 未知/未开打。
 		{
 			var rank = 0;
 			var teams = 2;
@@ -89,7 +89,8 @@ class AnteroomState extends h2d.Object {
 				rank = S.playerRoundRank();
 				teams = S.battleTeams; // +11812 = いちどにたたかうチームすう (2..4)
 			}
-			actState = ((rank < 3 && teams > 2) || rank == 1) ? Std.int(Math.random() * 3) + 1 : Std.int(Math.random() * 4) + 100;
+			var isWinner = (rank <= 0 || rank == 1 || (rank < 3 && teams > 2));
+			actState = isWinner ? Std.int(Math.random() * 3) + 1 : Std.int(Math.random() * 4) + 100;
 		}
 		if( actState > 103 || (actState > 3 && actState < 100) ) actState = 1;
 
@@ -124,14 +125,14 @@ class AnteroomState extends h2d.Object {
 
 		// 双方身体贴图 (AnteroomBody%02d.bmp, 文件号 = 流派 TYPE+1); 第二组摆人共用同一贴图。
 		// 角色取自 profile (manager +11816/+11892), 而非 game.p1Char/p2Char —— 读档后后者是陈旧值。
-		loadBody(profileDef(0), sp -> {
+		loadBody(profileDef(0), 0, sp -> {
 			sp1 = sp;
-			if( sp != null ) sp3 = cloneBody(profileDef(0));
+			if( sp != null ) sp3 = cloneBody(profileDef(0), 0);
 			onLoaded();
 		});
-		loadBody(profileDef(1), sp -> {
+		loadBody(profileDef(1), 1, sp -> {
 			sp2 = sp;
-			if( sp != null ) sp4 = cloneBody(profileDef(1));
+			if( sp != null ) sp4 = cloneBody(profileDef(1), 1);
 			onLoaded();
 		});
 
@@ -222,37 +223,41 @@ class AnteroomState extends h2d.Object {
 	 * `>=4 → 0`，故文件 = 01..04。此前误用肤色 Skin(part) 作文件名；Skin 只用于 L48234-48235
 	 * `sub_478523(文件, 0, profile+26)` 的调色板 SkinColor 覆盖。
 	 */
-	function loadBody(def:CharacterDef, done:FighterSprite->Void) {
+	function loadBody(def:CharacterDef, playerIdx:Int, done:Null<FighterSprite>->Void) {
 		var n = (def.typeId % 4) + 1;
 		var cached = Assets.anteroomBodyBmp.get(n);
 		if( cached != null ) {
-			done(makeSprite(cached, def));
+			done(makeSprite(cached, def, playerIdx));
 			return;
 		}
 		Kd.load('Graphic/AnteroomBody${StringTools.lpad(Std.string(n), "0", 2)}.bmp', b -> kd.parsers.Bmp.parse(b), bmp -> {
 			if( bmp != null ) Assets.anteroomBodyBmp.set(n, bmp);
-			done(bmp != null ? makeSprite(bmp, def) : null);
+			done(bmp != null ? makeSprite(bmp, def, playerIdx) : null);
 		});
 	}
 
 	/** 第二组摆人 (case2 专用): 从已缓存 bmp 再造一个精灵 (Assets.anteroomBodyBmp 已由首次 loadBody 填充) */
-	function cloneBody(def:CharacterDef):FighterSprite {
+	function cloneBody(def:CharacterDef, playerIdx:Int):FighterSprite {
 		var bmp = Assets.anteroomBodyBmp.get((def.typeId % 4) + 1);
 		if( bmp == null ) return null;
-		return makeSprite(bmp, def);
+		return makeSprite(bmp, def, playerIdx);
 	}
 
-	function makeSprite(bmp:kd.parsers.Types.BMPImage, def:CharacterDef):FighterSprite {
+	function makeSprite(bmp:kd.parsers.Types.BMPImage, def:CharacterDef, playerIdx:Int):FighterSprite {
 		var sp = new FighterSprite(this);
-		// 调色板 (sub_478523 L59229): 01pPalette.bin 起 + SkinColor(profile+26 = Skin) 覆盖, 透明索引 0
-		var pal = Palette.clone(Assets.palettes[0]);
+		// 调色板 (sub_478523 L59229): 1P 用 01pPalette.bin, 2P 用 02pPalette.bin
+		// 再叠加 SkinColor(profile+26 = Skin) 覆盖, 透明索引 0
+		var palIdx = playerIdx % Assets.palettes.length;
+		var pal = Palette.clone(Assets.palettes[palIdx]);
 		var skin = Assets.skinColors.get(def.skinId);
 		if( skin != null ) pal = Palette.applySkin(pal, skin);
-		// 缓存键必须同时含 身体图(typeId) 与 调色板(skinId)
-		sp.bodyTile = Bmp2Tile.get('antrbody${def.typeId % 4}_${def.skinId}', bmp, pal, 0);
+		// 缓存键必须同时含 身体图(typeId)、队伍色(playerIdx) 与 调色板(skinId)
+		sp.bodyTile = Bmp2Tile.get('antrbody${def.typeId % 4}_p${palIdx}_${def.skinId}', bmp, pal, 0);
 		sp.faceTile = Bmp2Tile.get('face', Assets.faceBmp, Assets.faceBmp.palette, 0);
-		sp.headTile = Bmp2Tile.get('head_p${def.skinId}', Assets.headBmp, pal, 0);
+		sp.headTile = Bmp2Tile.get('head_p${palIdx}_${def.skinId}', Assets.headBmp, pal, 0);
 		sp.patterns = Assets.anteroomTp;
+		sp.faceId = def.faceId;
+		sp.headId = def.headId;
 		return sp;
 	}
 

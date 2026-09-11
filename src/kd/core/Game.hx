@@ -142,7 +142,8 @@ class Game {
 		// 调试 query (battle=/menu=/demo=/anim=/flow=) 保持旧直达路径, 不播开场
 		var bootQ = #if js js.Browser.location.search #else "" #end;
 		var debugBoot = bootQ.indexOf("battle=") >= 0 || bootQ.indexOf("menu=") >= 0
-			|| bootQ.indexOf("demo=") >= 0 || bootQ.indexOf("anim=") >= 0 || bootQ.indexOf("flow=") >= 0;
+			|| bootQ.indexOf("demo=") >= 0 || bootQ.indexOf("anim=") >= 0 || bootQ.indexOf("flow=") >= 0
+			|| bootQ.indexOf("anteroom=") >= 0 || bootQ.indexOf("savesel=") >= 0;
 		if( debugBoot ) {
 			kd.res.SoundBank.playBgm("Title");
 			var s = new TitleState(this);

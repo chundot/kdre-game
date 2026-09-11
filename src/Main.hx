@@ -76,6 +76,7 @@ class Main extends hxd.App {
 			if( q.indexOf("anteroom=1") >= 0 ) {
 				// 调试: &anteroom=1 直接进准备室 (可加 &phase=0|1|2 覆盖故事状态)
 				kd.core.StoryDebug.setupAnteroom();
+				game.mode = 1;
 				var mp = ~/[?&]phase=([0-9]+)/;
 				game.storySelectPhase = mp.match(q) ? Std.parseInt(mp.matched(1)) : 2;
 				if( q.indexOf("anteroom=1") >= 0 && q.indexOf("charstatus=1") >= 0 ) {

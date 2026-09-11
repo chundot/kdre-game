@@ -29,6 +29,8 @@ class StoryProfile {
 	public var def:Int = 30;
 	public var typeId:Int = 0;       // profile+16
 	public var faceId:Int = 19;      // profile+20 (19..22)
+	public var headId:Int = 0;       // profile+21 / def.headId
+	public var skinId:Int = 0;       // profile+22 / def.skinId
 	public var specials:Array<Int> = [0, 0, 0];
 	public var created:Bool = false; // true=自创编辑, false=选了基础角色
 	public var baseCharId:Int = -1;  // 基础角色路径: CharData 索引+1 (profile+18)
@@ -42,7 +44,7 @@ class StoryProfile {
 	/** 转成战斗用 CharacterDef (自创角色经 sub_41D84A 从 profile 直灌角色对象) */
 	public function toDef():CharacterDef {
 		return {
-			name: name, faceId: faceId, headId: 0, skinId: 0, typeId: typeId,
+			name: name, faceId: faceId, headId: headId, skinId: skinId, typeId: typeId,
 			hp: hp, punch: punch, kick: kick, thw: thw, weapon: weapon, wt: wt,
 			agl: agl, jmp: jmp, rev: rev, def: def, specials: specials
 		};
@@ -437,6 +439,8 @@ class StoryData {
 				p.thw += 30; p.growthRate[3] += 10; p.growthRate[6] += 2;
 		}
 		p.faceId = Std.int(v6 / 17) % 4 + 19;
+		p.headId = 0;
+		p.skinId = (p.faceId == 22) ? 1 : 0;
 		// 特技: 生日四位数 + 血液型 的加权和 (原版 %72+1 查重, 复刻同式)
 		var m1 = Std.int(p.month / 10), m2 = p.month % 10, d1 = Std.int(p.day / 10), d2 = p.day % 10;
 		var t = (m1 + m2 + d1 + d2 + p.blood + 1) % 4;
@@ -488,6 +492,8 @@ class StoryData {
 		p.rev = Std.int(8 * def.rev / 10);
 		p.typeId = def.typeId;
 		p.faceId = def.faceId;
+		p.headId = def.headId;
+		p.skinId = def.skinId;
 		p.specials = def.specials.copy();
 		p.created = false;
 		p.baseCharId = charId + 1; // profile+18 (sub_475730)
@@ -559,6 +565,7 @@ class StoryData {
 			name: p.name, blood: p.blood, month: p.month, day: p.day, level: p.level,
 			hp: p.hp, punch: p.punch, kick: p.kick, thw: p.thw, weapon: p.weapon, wt: p.wt,
 			rev: p.rev, agl: p.agl, jmp: p.jmp, def: p.def, typeId: p.typeId, faceId: p.faceId,
+			headId: p.headId, skinId: p.skinId,
 			specials: p.specials.copy(), created: p.created, baseCharId: p.baseCharId,
 			expCarry: p.expCarry, growthRate: p.growthRate.copy(), growthCarry: p.growthCarry.copy()
 		};
@@ -585,7 +592,10 @@ class StoryData {
 		p.kick = intField(o, "kick", p.kick); p.thw = intField(o, "thw", p.thw); p.weapon = intField(o, "weapon", p.weapon);
 		p.wt = intField(o, "wt", p.wt); p.rev = intField(o, "rev", p.rev); p.agl = intField(o, "agl", p.agl);
 		p.jmp = intField(o, "jmp", p.jmp); p.def = intField(o, "def", p.def); p.typeId = intField(o, "typeId", p.typeId);
-		p.faceId = intField(o, "faceId", p.faceId); p.baseCharId = intField(o, "baseCharId", p.baseCharId);
+		p.faceId = intField(o, "faceId", p.faceId);
+		p.headId = intField(o, "headId", p.headId);
+		p.skinId = intField(o, "skinId", p.skinId);
+		p.baseCharId = intField(o, "baseCharId", p.baseCharId);
 		p.expCarry = intField(o, "expCarry", 0); p.created = boolField(o, "created", false);
 		if( Reflect.hasField(o, "specials") ) p.specials = (cast Reflect.field(o, "specials") : Array<Int>).copy();
 		if( Reflect.hasField(o, "growthRate") ) p.growthRate = (cast Reflect.field(o, "growthRate") : Array<Int>).copy();

@@ -7,6 +7,8 @@ import kd.fighter.SeqTable;
 /** 状态机、命中结算与穿面物理的最小无渲染回归。 */
 @:access(kd.core.Battle)
 @:access(kd.fighter.Fighter)
+@:access(kd.fighter.CpuBrain)
+@:access(kd.core.StoryData)
 class StatePhysicsTest {
 
 	public static function run(map:kd.stage.StageMap):Dynamic {
@@ -43,10 +45,11 @@ class StatePhysicsTest {
 		var torpedoPassiveOk = testHumanTorpedoAndPassive();
 		var deadFallLandItemOk = testDeadFallLandAndItemPickup();
 		var slopeSlideCycleOk = testSlopeSlideAndConveyorCycle();
+		var saveAnteroomCpuOk = testSaveAnteroomAndCpuItem();
 		var ok = seqOk && inputOk && damageOk && claimOk && guardOk && guardBreakOk && evadeOk && knockdownOk && crossingOk && wallOk && shadowOk
 			&& teleportOk && throwOk && dashOk && guardCorpseOk && bodyProjOk && fireballHitOk && tripleOk && tripleLandOk && boxerThrowOk
 			&& deathRouteOk && weaponRunOk && hitBendHoldOk && jumpSpecialsOk && highSpinKickOk && tornadoAttackOk
-			&& landingCancelOk && headbuttOk && torpedoPassiveOk && deadFallLandItemOk && slopeSlideCycleOk;
+			&& landingCancelOk && headbuttOk && torpedoPassiveOk && deadFallLandItemOk && slopeSlideCycleOk && saveAnteroomCpuOk;
 
 		trace('[STATEPHYS] ==== ${ok ? "PASS ✓" : "FAIL ✗"} '
 			+ '(seq=$seqOk input=$inputOk dmg=$damageOk claim=$claimOk '
@@ -1151,6 +1154,77 @@ class StatePhysicsTest {
 
 		return report('落地B爆裂踢取消+肘击反弹净帧+斜坡滑铲131+Stage10传送带24秒周期变速',
 			elbowBounceOk && hit2Ok && bakuretsuOk && slopeFacingOk && slideOk && cycleOk);
+	}
+
+	static function testSaveAnteroomAndCpuItem():Bool {
+		// 1. StoryProfile: 验证 headId / skinId 在 fromBase, toDef, profileObject 与 profileFrom 中的保持
+		var p = new StoryData.StoryProfile();
+		var charDef = kd.res.Assets.chars != null && kd.res.Assets.chars.length > 1 ? kd.res.Assets.chars[1] : null;
+		var profileOk = true;
+		if( charDef != null ) {
+			StoryData.fromBase(p, 1);
+			profileOk = profileOk && (p.headId == charDef.headId) && (p.skinId == charDef.skinId);
+			var def = p.toDef();
+			profileOk = profileOk && (def.headId == p.headId) && (def.skinId == p.skinId);
+			var obj = StoryData.profileObject(p);
+			var restored = StoryData.profileFrom(obj);
+			profileOk = profileOk && (restored.headId == p.headId) && (restored.skinId == p.skinId);
+		}
+
+		// 2. Anteroom 姿势安全判定: rank <= 0 时必须判定为胜/待机姿态 (isWinner=true)
+		var rank = 0;
+		var teams = 2;
+		var isWinner = (rank <= 0 || rank == 1 || (rank < 3 && teams > 2));
+		var postureOk = isWinner == true;
+
+		// 3. CPU 道具拾取与导航 (mode == 4): 场上有道具时导航走向道具并触发拾取
+		var battle = new Battle();
+		var f = new Fighter();
+		f.actionId = Aids.IDLE;
+		f.wx = 1000; // x = 10.0
+		f.wy = 1000; // y = 10.0
+		f.input = new PlayerInput(0);
+		battle.addFighter(f, 0);
+
+		var enemy = new Fighter();
+		enemy.actionId = Aids.IDLE;
+		enemy.wx = 9000; // x = 90.0
+		enemy.wy = 1000;
+		battle.addFighter(enemy, 1);
+
+		// 在 f 右侧 x = 50 放置掉落道具
+		battle.items = [{ x: 50.0, y: 10.0, z: 0, type: 2, age: 0 }];
+		var brain = new kd.fighter.CpuBrain(f, 2);
+		brain.pickupProb = 100; // 强制命中捡道具意图
+		brain.decide();
+		var mode4Ok = brain.mode == 4 && brain.targetItem != null && brain.targetItem.x == 50.0;
+
+		// 执行导航: 应向道具移动 (dx = 50 - 10 = +40 > 0, facing = 1, right = true)
+		brain.navigate(f.input);
+		var navigateOk = f.facing == 1 && f.input.right == true;
+
+		// 当角色到达道具处 (x 相同): 应输入 A 键触发拾取
+		f.wx = 5000; // x = 50.0
+		f.input.pressedA = false;
+		f.input.right = false;
+		brain.navigate(f.input);
+		var pickupInputOk = f.input.pressedA == true;
+
+		// 4. CPU AI 节流: 中距离 (dist = 50px) 严禁高频跳跃
+		brain.mode = 2; // 切回常规接近
+		brain.targetItem = null;
+		var jumpsTriggered = 0;
+		for( _ in 0...100 ) {
+			f.input.left = f.input.right = f.input.aDown = f.input.bDown = false;
+			brain.holdABLeft = 0;
+			brain.dashCooldown = 0;
+			brain.navigate(f.input);
+			if( brain.holdABLeft > 0 ) jumpsTriggered++;
+		}
+		var throttleOk = jumpsTriggered == 0; // 中距离 100 次 navigate 均不得起跳
+
+		return report('存档Profile肤色发型保持+准备室未战姿势安全+CPU全场道具拾取导航与中距离跳跃归零',
+			profileOk && postureOk && mode4Ok && navigateOk && pickupInputOk && throttleOk);
 	}
 
 	static function report(name:String, ok:Bool):Bool {

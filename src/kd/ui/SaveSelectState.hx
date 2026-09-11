@@ -175,6 +175,7 @@ class SaveSelectState extends h2d.Object {
 				kd.res.SoundBank.playSe("Click");
 				if( confirmYes ) {
 					kd.core.StoryData.saveSlot(sel);
+					renderSlots();
 					mode = 3;
 				} else mode = 1;
 				refreshDescription();
@@ -212,6 +213,10 @@ class SaveSelectState extends h2d.Object {
 					game.mode = 1;
 					game.storyPlayerCount = kd.core.StoryData.editMode <= 0 ? 1 : kd.core.StoryData.editMode;
 					game.p2Cpu = game.storyPlayerCount == 1;
+					var p0 = kd.core.StoryData.profiles[0];
+					var p1 = kd.core.StoryData.profiles[1];
+					if( p0 != null && p0.baseCharId > 0 ) game.p1Char = p0.baseCharId - 1;
+					if( p1 != null && p1.baseCharId > 0 ) game.p2Char = p1.baseCharId - 1;
 					if( kd.core.StoryData.round == 0 ) game.gotoStoryConfig();
 					else game.gotoAnteroom(-1, false, false);
 				}
