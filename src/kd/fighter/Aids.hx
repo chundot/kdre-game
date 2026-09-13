@@ -93,6 +93,7 @@ class Aids {
 	public static inline var PUNCH_RUSH = 144;   // 拳连打 (踢侧特技 1 升级)
 	public static inline var KICK_RUSH = 145;    // 踢连打 (拳侧特技 2 升级)
 	public static inline var SLIDE = 146;        // 滑铲 (踢必杀 特技 3)
+	public static inline var MACH_FUMIFUMI = 148; // マッハふみふみ (站立踩倒地 特技 5 踢, KD.exe.c L11818/29563)
 	public static inline var JUMP_GUILLOTINE = 151; // ジャンプギロチン (下落中 特技 8 踢)
 	public static inline var JUMP_ELBOW = 152;   // ジャンプエルボー (下落中 特技 9 拳)
 	public static inline var DROP_KICK = 152;    // 落地踢 (旧别名兼容)
@@ -134,7 +135,16 @@ class Aids {
 	public static inline var POUND_KICK = 132;      // 地面殴打·踢 (0x84; 跳砸, 踢×1.2+跳加成; 27395-27427)
 	public static inline var POUND_PUNCH = 133;     // 地面殴打·拳 (0x85; 跳砸, 拳×1.2+跳加成; 27362-27394)
 	public static inline var MOUNT_JUMP = 139;      // 骑乘中按 B 跳踩 (踢树 case 0x45, 11632-11637): 与 132 共 tick1 体;
-	                                                // 落地 +304 目标仍 44..47 → 回 69 重骑 (17537-17563); 特技 0x2A→100 未复刻
+	                                                // 落地 +304 目标仍 44..47 → 回 69 重骑 (17537-17563)
+	public static inline var ACTION_STOMP_RAPID = 100; // 特技 0x2A マッハきうきう (骑乘连打, 32482-32524)
+	public static inline var RYUBI_KICK = 154;         // 特技 0x0B りゅうびらんぷうきゃく (Double Dragon Jump B, 29759-29825)
+	public static inline var AURA_PUNCH_CHARGE = 91;   // 特技 0x14 オーラパンチ 蓄力 (30382-30477)
+	public static inline var AURA_PUNCH_RELEASE = 162; // 特技 0x14 オーラパンチ 释放 (30478-30550)
+	public static inline var CHARGE_PUNCH_CHARGE = 92; // 特技 0x15 ためパンチ 蓄力 (西村, 30561-30681)
+	public static inline var CHARGE_PUNCH_RELEASE = 163; // 特技 0x15 ためパンチ 释放 (30682-30730)
+	public static inline var KUBIKARI_THROW = 99;      // 特技 0x29 くびかりなげ 攻 (32099-32150)
+	public static inline var VICTIM_KUBIKARI_AIR = 113; // 特技 0x29 くびかりなげ 受害空 (32344-32398)
+	public static inline var VICTIM_KUBIKARI_LAND = 114; // 特技 0x29 くびかりなげ 受害地 (32448-32480)
 
 	// ---- 武器系统 (manager+7524; 拾取 SA 27/28, 10814-11043; 持械分派 11235-11274/11632-11830) ----
 	public static inline var PICKUP_ITEM = 27;      // 捡道具 (KO 掉落; 2026-09 勘正非"空中受身")

@@ -37,6 +37,9 @@ class PlayerInput {
 	public var recentA = false;
 	public var recentB = false;
 	public var recentC = false;
+	public var aBufferTicks = 0;
+	public var bBufferTicks = 0;
+	public var cBufferTicks = 0;
 	var aTicks = 0;
 	var bTicks = 0;
 	var cTicks = 0;
@@ -77,13 +80,16 @@ class PlayerInput {
 		pressedB = b && !bDown;
 		pressedC = c && !cDown;
 		pressedStart = st && !startDown;
-		// 键计数窗 (C +230/+231/+232 按住递增 1..5 饱和): 按下当 tick=1, 持住 1..4 视为新按
+		if( pressedA ) aBufferTicks = 8; else if( aBufferTicks > 0 ) aBufferTicks--;
+		if( pressedB ) bBufferTicks = 8; else if( bBufferTicks > 0 ) bBufferTicks--;
+		if( pressedC ) cBufferTicks = 8; else if( cBufferTicks > 0 ) cBufferTicks--;
+		// 键计数窗 (C +230/+231/+232 按住递增 1..5 饱和): 按下当 tick=1, 持住 1..5 视为新按; 松开后 8 ticks 缓冲期内仍生效
 		aTicks = a ? (pressedA ? 1 : aTicks + 1) : 0;
 		bTicks = b ? (pressedB ? 1 : bTicks + 1) : 0;
 		cTicks = c ? (pressedC ? 1 : cTicks + 1) : 0;
-		recentA = a && aTicks <= 4;
-		recentB = b && bTicks <= 4;
-		recentC = c && cTicks <= 4;
+		recentA = (a && aTicks <= 6) || aBufferTicks > 0;
+		recentB = (b && bTicks <= 6) || bBufferTicks > 0;
+		recentC = (c && cTicks <= 6) || cBufferTicks > 0;
 		// Select = 键位槽 9
 		var sel = hxd.Key.isDown(Config.keyBindings[idx][9]);
 		pressedSelect = sel && !selDown;
@@ -141,6 +147,57 @@ class PlayerInput {
 	public function consumeDash() {
 		dashed = false;
 		dashDown = false;
+	}
+
+	public function consumeA() {
+		pressedA = false;
+		recentA = false;
+		aBufferTicks = 0;
+	}
+
+	public function consumeB() {
+		pressedB = false;
+		recentB = false;
+		bBufferTicks = 0;
+	}
+
+	public function consumeC() {
+		pressedC = false;
+		recentC = false;
+		cBufferTicks = 0;
+	}
+
+	public function reset() {
+		left = false;
+		right = false;
+		up = false;
+		down = false;
+		aDown = false;
+		bDown = false;
+		cDown = false;
+		startDown = false;
+		pressedA = false;
+		pressedB = false;
+		pressedC = false;
+		pressedStart = false;
+		pressedSelect = false;
+		pressedUp = false;
+		pressedDown = false;
+		recentA = false;
+		recentB = false;
+		recentC = false;
+		aBufferTicks = 0;
+		bBufferTicks = 0;
+		cBufferTicks = 0;
+		aTicks = 0;
+		bTicks = 0;
+		cTicks = 0;
+		dashed = false;
+		dashDown = false;
+		prevLeft = false;
+		prevRight = false;
+		prevUp = false;
+		prevDown = false;
 	}
 
 	var selDown = false;

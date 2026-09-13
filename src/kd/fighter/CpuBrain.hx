@@ -71,13 +71,24 @@ class CpuBrain {
 		// left/right 同按 dx=0, 走不动且起跳 velX=150*0=0 (原地循环跳攻)
 		inp.left = inp.right = inp.up = inp.down = false;
 		if( dashCooldown > 0 ) dashCooldown--;
+
+		// 弹性擂台反弹保护: 保持反向跑出擂台，防止 CPU 反复撞绳震荡
+		if( fighter.bounceStunTimer > 0 ) {
+			setJoystickToward(inp, fighter.facing);
+			return;
+		}
+
+		// 攻击中 (isStrikeState) 或硬直/抽搐态 (CONVULSE) 期间锁定，禁止 AI 决策与外部输入篡改朝向
+		if( Fighter.isStrikeState(fighter.actionId) || fighter.actionId == Aids.CONVULSE ) return;
 		// 冲刺攻击维持 (19196-19209): A+B 按住 3/8 tick — 起跳后剩余按住键被空中分派消费为跳攻。
 		// 维持段同时保向: tryJump/airControlLite 吃当 tick 摇杆, 而目标反应/脱困等分支会提前 return
 		// 且不写摇杆 → 缺此则跳攻原地竖跳 (2026-09 勘正)
 		if( holdABLeft > 0 ) {
 			holdABLeft--;
 			inp.aDown = inp.bDown = true;
-			inp.pressedA = true;
+			if( !fighter.airborne || mode == 6 ) {
+				inp.pressedA = inp.pressedB = true;
+			}
 			setJoystickToward(inp, fighter.facing);
 		}
 		standoffTick(inp);
@@ -97,9 +108,14 @@ class CpuBrain {
 		}
 		if( stuckTicks > 0 ) {
 			stuckTicks--;
-			if( Math.random() < 0.03 && holdABLeft == 0 && dashCooldown == 0 ) {
-				holdABLeft = 3; // 跳 (脱困约 3% 尝试起跳越障，原版同概率)
+			if( holdABLeft == 0 && dashCooldown == 0 && (Math.random() < 0.08 || (target != null && target.wz < fighter.wz - 300)) ) {
+				holdABLeft = 8; // 满跳越障登上高台
 				dashCooldown = 60;
+				if( target != null ) {
+					var toward = target.x > fighter.x ? 1 : -1;
+					fighter.facing = toward;
+					setJoystickToward(inp, toward);
+				}
 			} else if( target != null ) {
 				var vdy = target.y - fighter.y;
 				if( vdy < -4 ) inp.up = true;
@@ -147,16 +163,29 @@ class CpuBrain {
 	 * - 队友被敌方持/骑 → 5%/tick 走近出拳解救 (sub_420FA1 路径近似)。
 	 */
 	function targetReaction(inp:PlayerInput):Bool {
+		if( fighter.airborne || Fighter.isStrikeState(fighter.actionId) ) return false;
 		var t = target;
 		var dx = t.x - fighter.x;
 		var toward = dx > 0 ? 1 : -1;
-		if( t.actionId == Aids.HELD_FRONT || t.actionId == Aids.HELD_SIDE || t.actionId == Aids.GETUP ) {
-			// 压制走位: 随机小步贴身 (18762-18774 摇杆随机)
-			if( Math.random() < 0.5 ) {
-				if( toward > 0 ) inp.right = true else inp.left = true;
-				if( Math.random() < 0.3 ) inp.pressedA = true;
+		if( t.actionId == Aids.HELD_FRONT || t.actionId == Aids.HELD_SIDE || t.actionId == Aids.GETUP || t.actionId == Aids.HELD_BEHIND || t.actionId == Aids.HELD_SIDE2 ) {
+			// 压制走位: 目标倒地/起身时仅在近身贴身范围 (|dx| <= 24 且 |dy| <= 12) 贴身压制
+			// 远距离时绝不空挥 A, 返回 false 继续走正常接近寻路
+			var dy = t.y - fighter.y;
+			if( Math.abs(dx) <= 24 && Math.abs(dy) <= 12 ) {
+				fighter.facing = toward;
+				if( fighter.hasSkill(5) ) {
+					// 柴田特技 5 站立快速踩踏: 靠近倒地敌人按 B 触发 Action 148
+					inp.pressedB = true;
+					return true;
+				}
+				if( Math.random() < 0.6 ) {
+					// 走动靠近踩上倒地者上骑
+					if( toward > 0 ) inp.right = true else inp.left = true;
+					if( Math.random() < 0.25 ) inp.pressedA = true;
+				}
+				return true;
 			}
-			return true;
+			return false;
 		}
 		if( t.holding != null && t.holding.team != fighter.team ) {
 			// 目标抓着别人 → A+B 冲刺跳攻 (18775-18791)
@@ -199,13 +228,24 @@ class CpuBrain {
 		if( target == null ) return;
 		var dx = target.x - f.x;
 		var dist = Math.abs(dx);
-		var hasJumpSkill = f.hasSkill(0x1C) || f.hasSkill(0x18) || f.hasSkill(8) || f.hasSkill(9);
+		var hasJumpSkill = f.hasSkill(6) || f.hasSkill(7) || f.hasSkill(8) || f.hasSkill(43);
 		mode = dist > 100 && hasJumpSkill && Math.random() < 0.15 ? 6 : 2;
 	}
 
 	/** 逐 tick 导航/攻击执行 (原版摇杆逐 tick 重写的等价) */
 	function navigate(inp:PlayerInput) {
 		var f = fighter;
+		// 骑乘状态下 AI 决策 (KD.exe.c L11630-11640): 有特技 0x2A (42) 按 B 发动 Action 100 骑乘连打, 否则按 A/B 踩人或跳踩
+		if( f.actionId == Aids.STOMP_STAND ) {
+			if( f.hasSkill(0x2A) || f.hasSkill(42) ) {
+				inp.pressedB = true;
+			} else {
+				if( Math.random() < 0.5 ) inp.pressedA = true;
+				else inp.pressedB = true;
+			}
+			return;
+		}
+
 		// 出招/受击/抓握中不发指令 (分派树在非常规态本就不消费)
 		switch( f.actionId ) {
 			case Aids.IDLE, Aids.IDLE_WINK, Aids.IDLE_LOOK, Aids.WALK, Aids.RUN, Aids.GUARD, Aids.GETUP:
@@ -250,10 +290,23 @@ class CpuBrain {
 			if( dy > 0 ) inp.down = true else inp.up = true;
 		}
 
+		// 目标在高台上（wz 高度差 >= 3px / 300 刻度）：主动起跳登台
+		var isTargetHigher = t.wz < f.wz - 300;
+
 		if( f.actionId == Aids.RUN ) {
 			// 奔跑中: 维持分支不吃方向 (11421-11437) — 冲过目标/贴身时急停或出冲刺技
 			var runDir = f.velX > 0 ? 1 : -1;
 			var passed = (runDir > 0 && t.x < f.x) || (runDir < 0 && t.x > f.x);
+			// 冲向高处目标时接近高台直接起跳
+			if( isTargetHigher && dist < 90 && holdABLeft == 0 && dashCooldown == 0 ) {
+				holdABLeft = 8;
+				dashCooldown = 60;
+				fighter.facing = toward;
+				inp.pressedA = inp.pressedB = true;
+				inp.aDown = inp.bDown = true;
+				setJoystickToward(inp, toward);
+				return;
+			}
 			if( dist < 30 && Math.random() < 0.30 + aggression / 200 ) {
 				if( Math.random() * 100 < punchPref ) inp.pressedA = true;
 				else inp.pressedB = true;
@@ -270,10 +323,23 @@ class CpuBrain {
 			return;
 		}
 
+		// 常规行走中接近高台目标起跳登台
+		if( isTargetHigher && dist < 120 ) {
+			if( holdABLeft == 0 && dashCooldown == 0 ) {
+				holdABLeft = 8; // 满跳跃上高台
+				dashCooldown = 60;
+				fighter.facing = toward;
+				inp.pressedA = inp.pressedB = true;
+				inp.aDown = inp.bDown = true;
+				setJoystickToward(inp, toward);
+				return;
+			}
+		}
+
 		// 攻击执行 (§7.4-4); 距离阈值 ~20px = 拳框前伸 26.9px − 受击框半宽 8px (无角色推挤, 贴脸会穿框)
 		if( dist > 128 || Math.abs(dy) > 44 ) {
 			// 远距: 仅当有跳跃特技或模式6且低频触发冲刺攻击 (原版需特技+94或模式6 L19139-19142)
-			var canDistantJump = f.hasSkill(0x1C) || f.hasSkill(0x18) || f.hasSkill(8) || f.hasSkill(9);
+			var canDistantJump = f.hasSkill(6) || f.hasSkill(7) || f.hasSkill(8) || f.hasSkill(43);
 			if( holdABLeft == 0 && dashCooldown == 0 && (mode == 6 || canDistantJump) && Math.random() < 0.02 ) {
 				holdABLeft = Math.random() < 0.5 ? 3 : 8; // 相位 1 短跳 / 2 满跳
 				dashCooldown = 90; // 充分节流

@@ -96,12 +96,12 @@ class WeaponFlowTest {
 			// 实机手位 ≈15px ≈ 瞄点高度 → vz≈0 平飞。
 			// 净速 = 160×max(|cosθ|,|sinθ|) 保号交换 (L72273-94, 2026-09 核准) — 近水平瞄准 ≈159 ≠ 旧近似 160
 			ok = ok && w.vy == 0 && w.vz < 0 && w.vx >= 113 && w.vx <= 160;
-			// 跳跃出手: 手位远高于瞄点 → vz 钳制 ≤0 (L72302-72303 只清正向) = 平飞, 不得下扎/上飘
+			// 跳跃出手: 空中投掷为向下斜线 vz=+|vx|/2, az=0 (L72150-72157) 俯冲砸地
 			w.state = WeaponEnt.HELD; w.holder = f1;
 			f1.heldWeapon = w; f1.holdWeapon = true;
 			f1.airborne = true; f1.wz = -3000; // 跳至 30px 高
 			w.throwFrom(f1, Aids.WEAPON_THROW);
-			ok = ok && w.vz == 0;
+			ok = ok && w.vz > 0 && Math.abs(w.vz - Std.int(Math.abs(w.vx) / 2)) <= 2;
 			f1.airborne = false; f1.wz = 0;
 			return report('反弹/打飞链收敛 + 球定向投 vz 基准', ok);
 		}
@@ -251,9 +251,9 @@ class WeaponFlowTest {
 			b.tickBattle();
 			if( w.state != WeaponEnt.FLY || w.roll == 1 ) { landed = true; usedTicks = i; break; }
 		}
-		if( !(landed && w.state == WeaponEnt.FLY && w.roll == 1 && !w.thrown && w.frame >= 27 && w.frame <= 30) )
+		if( !(landed && (w.state == WeaponEnt.FLY || w.state == WeaponEnt.ROLL) && w.roll == 1 && !w.thrown && w.frame >= 27 && w.frame <= 30) )
 			trace('[WEAPONFLOW] land 调试: landed=$landed state=${w.state} roll=${w.roll} frame=${w.frame} thrown=${w.thrown} z=${Std.int(w.z / 100)} x=${Std.int(w.x / 100)} vx=${w.vx} vz=${w.vz} bounces=${w.bounces} ticks=$usedTicks');
-		var ok = landed && w.state == WeaponEnt.FLY && w.roll == 1 && !w.thrown && w.frame >= 27 && w.frame <= 30;
+		var ok = landed && (w.state == WeaponEnt.FLY || w.state == WeaponEnt.ROLL) && w.roll == 1 && !w.thrown && w.frame >= 27 && w.frame <= 30;
 		return report('type3 投掷落地 → state2 贴地滚 (+76=1, 帧 27..30)', ok);
 	}
 

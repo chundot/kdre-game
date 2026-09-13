@@ -12,9 +12,9 @@ class Palette {
 		var pal : ColorPalette = [];
 		var count = Std.int(Math.min(256, Math.floor(b.length / 3)));
 		for( i in 0...count ) {
-			var r = b.get(i * 3);
+			var bl = b.get(i * 3);
 			var g = b.get(i * 3 + 1);
-			var bl = b.get(i * 3 + 2);
+			var r = b.get(i * 3 + 2);
 			pal.push({ r: r, g: g, b: bl, a: i == 0 ? 0 : 255 });
 		}
 		while( pal.length < 256 ) pal.push({ r: 0, g: 0, b: 0, a: 255 });

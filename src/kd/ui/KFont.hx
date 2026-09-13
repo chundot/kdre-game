@@ -105,8 +105,20 @@ class KFont {
 		one.set("?", 132);
 		one.set("-", 129);
 		one.set(".", 193);
+		one.set("◀", 183);
+		one.set("▶", 184);
+		one.set("◆", 185);
+		one.set("♥", 195);
+		one.set("♡", 195);
+		one.set("▸", 54);
+		one.set("▲", 199);
+		one.set("▼", 200);
+		one.set(">", 54);
+		one.set("＞", 54);
 
-		for( p in GLYPH_PAIRS ) two.set(p.s, p.g);		i = 0;
+		for( p in GLYPH_PAIRS ) two.set(p.s, p.g);
+		two.set("◀▶", 53);
+		i = 0;
 		while( i < DAKUTEN.length ) {
 			dak.set(DAKUTEN.charAt(i), DAKUTEN.charAt(i + 1));
 			i += 2;

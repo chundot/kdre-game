@@ -53,6 +53,7 @@ class FighterSprite extends h2d.Object {
 	public var flipped:Bool = false; // 面朝右(false 朝右) — 语义: flipHorizontal 镜像
 	public var faceId:Int = 0;
 	public var headId:Int = 0;
+	public var drawOmit:Int = 0;     // 水面浸入截断像素 (底部削去 drawOmit 像素)
 
 	// 调试开关
 	public var showBoxes:Bool = false;
@@ -202,8 +203,14 @@ class FighterSprite extends h2d.Object {
 					var srcRow = Std.int(tileId / 16);
 					var destCol = effFlipX ? pw - 1 - col : col;
 					var destRow = effFlipY ? ph - 1 - row : row;
+					var tileTop = baseY + destRow * 8;
+					var tileBottom = tileTop + 8;
+					// 水面浸入截断 (sub_48FB00 L70441-70497: 从底部削去 drawOmit 像素)
+					var cutFromBottom = (drawOmit > 0) ? Std.int(tileBottom - (-drawOmit)) : 0;
+					if( cutFromBottom >= 8 ) continue; // 瓦片完全没入水中
+					var drawH = (cutFromBottom > 0) ? (8 - cutFromBottom) : 8;
 					var bmp = getPartBitmap(pi++);
-					var t = bodyTile.sub(srcCol * 8, srcRow * 8, 8, 8);
+					var t = bodyTile.sub(srcCol * 8, srcRow * 8, 8, drawH);
 					if( effFlipX ) {
 						t.flipX();
 						t.dx += t.width; // Tile.flipX 同时改 dx；格子位置已在 destCol 中镜像
@@ -214,7 +221,7 @@ class FighterSprite extends h2d.Object {
 					}
 					bmp.tile = t;
 					bmp.x = baseX + destCol * 8;
-					bmp.y = baseY + destRow * 8;
+					bmp.y = tileTop;
 					bmp.visible = true;
 					addChild(bmp);
 				}

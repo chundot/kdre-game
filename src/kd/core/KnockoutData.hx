@@ -105,6 +105,15 @@ class KnockoutData {
 		var preset = PRESET_TEAMS[pIdx];
 		var team = teams[t];
 		team.name = preset.name;
+		team.palette = t;
+		team.cheer = switch( preset.cheer ) {
+			case "ももぞの": 0;
+			case "まみ": 1;
+			case "あいはら": 2;
+			case "きりしま": 3;
+			case "はせべ": 4;
+			default: -1;
+		};
 		team.members = [];
 		for( mName in preset.members ) {
 			var cId = findCharIdByName(mName);
@@ -130,7 +139,7 @@ class KnockoutData {
 			var team = new KnockoutTeam();
 			team.name = "TEAM " + (t + 1);
 			team.palette = t;
-			team.cheer = 0;
+			team.cheer = -1;
 			team.controller = t < playerCount ? t : -1;
 			teams.push(team);
 		}

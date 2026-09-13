@@ -401,6 +401,11 @@ class Game {
 			return;
 		}
 		if( winTeam != 0 ) {
+			// 原版 sub_45DC7E L48268-48273: 若输给普通美铃 (finalSetup==3 且 BossType==1)，强制 pitCount=7 并退回第 17 回合
+			if( S.round == 18 && S.finalSetup == 3 && S.finalBossTypes.length > 0 && S.finalBossTypes[0] == 1 ) {
+				S.pitCount = 7;
+				S.round = 17;
+			}
 			if( S.calculateExperience() ) gotoStoryLevelUp(); else gotoAnteroom(winTeam);
 			return;
 		}

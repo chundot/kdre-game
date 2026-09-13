@@ -99,6 +99,8 @@ class MenuState extends h2d.Object {
 	var otherRoot:h2d.Object;
 	var otherDyn:h2d.Object;
 	var otherCursor:h2d.Bitmap;
+	var otherUpArrow:h2d.Bitmap;
+	var otherDownArrow:h2d.Bitmap;
 	var otherTexts:Array<h2d.Object> = [];
 
 	// 相位 7/8: ストーリー分支 (窗 tile(20,8) / tile(26,8))
@@ -113,6 +115,8 @@ class MenuState extends h2d.Object {
 	var knockoutRoot:h2d.Object;
 	var knockoutDyn:h2d.Object;
 	var knockoutCursor:h2d.Bitmap;
+	var knockoutUpArrow:h2d.Bitmap;
+	var knockoutDownArrow:h2d.Bitmap;
 	var knockoutSel = 0;
 	var knockoutScroll = 0;
 	var knockoutAdvancedSel = 0;
@@ -338,6 +342,12 @@ class MenuState extends h2d.Object {
 		otherRoot = new h2d.Object(this);
 		UiKit.menuWindowTiles(otherRoot, 8, 9, 23, 10, true);
 		otherDyn = new h2d.Object(otherRoot);
+		otherUpArrow = new h2d.Bitmap(KFont.glyphTile(199), otherRoot);
+		otherUpArrow.x = 156;
+		otherUpArrow.y = 72;
+		otherDownArrow = new h2d.Bitmap(KFont.glyphTile(200), otherRoot);
+		otherDownArrow.x = 156;
+		otherDownArrow.y = 141;
 		otherScroll = 0;
 		otherCursor = new h2d.Bitmap(cursorTile(), otherRoot);
 		refreshOtherWindow();
@@ -369,11 +379,6 @@ class MenuState extends h2d.Object {
 			otherCursor.x = 76;
 			otherCursor.y = 84 + (otherSel - otherScroll) * 16;
 			otherCursor.visible = otherSel >= otherScroll && otherSel <= otherScroll + 3;
-		}
-		if( KFont.sheet != null ) {
-			var blink = (Std.int(tickCount / 5) % 2) == 1;
-			if( otherScroll > 0 ) KFont.drawText(otherDyn, 156, 72, "↑");
-			if( otherScroll < OTHER_ITEMS.length - 4 && blink ) KFont.drawText(otherDyn, 156, 141, "↓");
 		}
 	}
 
@@ -427,6 +432,12 @@ class MenuState extends h2d.Object {
 		// 下方规则窗 (tile(10,8,19,14))
 		UiKit.menuWindowTiles(knockoutRoot, 10, 8, 19, 14, true);
 		knockoutDyn = new h2d.Object(knockoutRoot);
+		knockoutUpArrow = new h2d.Bitmap(KFont.glyphTile(199), knockoutRoot);
+		knockoutUpArrow.x = 156;
+		knockoutUpArrow.y = 64;
+		knockoutDownArrow = new h2d.Bitmap(KFont.glyphTile(200), knockoutRoot);
+		knockoutDownArrow.x = 156;
+		knockoutDownArrow.y = 165;
 		knockoutCursor = new h2d.Bitmap(cursorTile(), knockoutRoot);
 		knockoutScroll = 0;
 		refreshKnockoutBasic();
@@ -445,8 +456,6 @@ class MenuState extends h2d.Object {
 			knockoutCursor.y = 76 + (knockoutSel - knockoutScroll) * 16;
 			knockoutCursor.visible = knockoutSel >= knockoutScroll && knockoutSel <= knockoutScroll + 5;
 		}
-		if( knockoutScroll > 0 ) KFont.drawText(knockoutDyn, 156, 64, "▲");
-		if( knockoutScroll + 6 < KNOCKOUT_ITEMS.length ) KFont.drawText(knockoutDyn, 156, 165, "▼");
 		updateDesc();
 	}
 
@@ -554,6 +563,17 @@ class MenuState extends h2d.Object {
 	public function tick() {
 		tickCount++;
 		if( KFont.sheet == null || itemRoot == null || game.inTransition() ) return;
+
+		if( phase == 6 && otherUpArrow != null && otherDownArrow != null ) {
+			var blink = (Std.int(tickCount / 5) % 2) == 0;
+			otherUpArrow.visible = (otherScroll > 0) && blink;
+			otherDownArrow.visible = (otherScroll < OTHER_ITEMS.length - 4) && blink;
+		}
+		if( phase == 10 && knockoutUpArrow != null && knockoutDownArrow != null ) {
+			var blink = (Std.int(tickCount / 5) % 2) == 0;
+			knockoutUpArrow.visible = (knockoutScroll > 0) && blink;
+			knockoutDownArrow.visible = (knockoutScroll + 6 < KNOCKOUT_ITEMS.length) && blink;
+		}
 
 		var up = kd.core.UiInput.up();
 		var down = kd.core.UiInput.down();

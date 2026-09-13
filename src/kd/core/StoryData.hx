@@ -179,6 +179,13 @@ class StoryData {
 		return cBossType == 1 || cBossType == 2 ? 1 : (cBossType >= 3 ? 2 : 0);
 	}
 
+	/** TigerDemo01 的脚本分支初值：当前玩家队伍的胜率百分比。 */
+	public static function seedTigerDemo01Vars() {
+		while( demoVars.length < 8 ) demoVars.push(0);
+		var point = points.length > 0 ? points[0] : 0;
+		demoVars[0] = Std.int(100 * point / Math.max(1, 4 * round));
+	}
+
 	/** TigerDemo03 的脚本分支初值；即使玩家跳过演示，也保持与脚本最终结果一致。 */
 	public static function seedTigerDemoVars() {
 		while( demoVars.length < 8 ) demoVars.push(0);

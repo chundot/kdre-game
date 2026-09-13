@@ -49,10 +49,11 @@ class StatePhysicsTest {
 		var slopeSlideCycleOk = testSlopeSlideAndConveyorCycle();
 		var saveAnteroomCpuOk = testSaveAnteroomAndCpuItem();
 		var battleTeamsKnockoutOk = testBattleTeamsAndKnockoutSetup();
+		var judoOk = testJudoBehindThrowAndRunKick();
 		var ok = seqOk && inputOk && damageOk && claimOk && guardOk && guardBreakOk && evadeOk && knockdownOk && crossingOk && wallOk && shadowOk
 			&& teleportOk && throwOk && dashOk && guardCorpseOk && bodyProjOk && fireballHitOk && tripleOk && tripleLandOk && boxerThrowOk
 			&& deathRouteOk && weaponRunOk && hitBendHoldOk && jumpSpecialsOk && highSpinKickOk && tornadoAttackOk
-			&& landingCancelOk && headbuttOk && torpedoPassiveOk && deadFallLandItemOk && slopeSlideCycleOk && saveAnteroomCpuOk && battleTeamsKnockoutOk;
+			&& landingCancelOk && headbuttOk && torpedoPassiveOk && deadFallLandItemOk && slopeSlideCycleOk && saveAnteroomCpuOk && battleTeamsKnockoutOk && judoOk;
 
 		trace('[STATEPHYS] ==== ${ok ? "PASS ✓" : "FAIL ✗"} '
 			+ '(seq=$seqOk input=$inputOk dmg=$damageOk claim=$claimOk '
@@ -472,6 +473,88 @@ class StatePhysicsTest {
 		return report('拳击手背后投技 58 TY1 与受害 60: tick10解Z约束下落/tick24砸地/触地转44', t1Ok && t10Ok && t24Ok && t35Ok && land44Ok);
 	}
 
+	static function testJudoBehindThrowAndRunKick():Bool {
+		var atk = new Fighter();
+		var vic = new Fighter();
+		atk.type = 3; // 柔道家 TY3
+		atk.facing = 1;
+		atk.hp = 200;
+		atk.thw = 100;
+		vic.type = 0;
+		vic.facing = 1;
+		vic.hp = 200;
+
+		atk.holding = vic;
+		vic.heldBy = atk;
+		vic.stateArg1 = 3; // 攻方流派 TY3
+
+		atk.setStateHard(Aids.THROW_HOLDON);
+		vic.setStateHard(Aids.HELD_GROUND);
+
+		// tick 1: 前方 16
+		atk.animTick = 1;
+		atk.tickState();
+		var t1Ok = vic.conMask == 3 && vic.conX == -16;
+
+		// tick 12: 举头顶
+		atk.animTick = 12;
+		atk.tickState();
+		var t12Ok = vic.conMask == 7 && vic.conZ == -16;
+
+		// tick 16: 攻方抛出受害者进动作 61 (Aids.HIT_GUARD), 赋予水平冲量与微小腾空
+		atk.animTick = 16;
+		atk.tickState();
+		vic.commitState();
+		var throw61Ok = vic.actionId == Aids.HIT_GUARD && vic.airborne && vic.velX == 600 && vic.velZ == -50 && atk.holding == null;
+
+		// 受害者落地: landDispatch 置 stateArg0 = 1, 清空垂直速度与重力
+		vic.landDispatch();
+		var landOk = vic.stateArg0 == 1 && !vic.airborne && vic.velZ == 0;
+
+		// 触地反弹与伤害交付: tickState 结算 throwDmg, 速度反转, 帧切 28
+		var hpBefore = vic.hp;
+		var expectedDmg = vic.throwDmg;
+		vic.tickState();
+		var dmgOk = expectedDmg == 36 && vic.hp == hpBefore - expectedDmg && vic.stateArg0 == 2 && vic.frameOverride == 28;
+
+		// 超时退出到动作 45 俯卧 (HELD_SIDE)
+		vic.animTick = 11;
+		vic.tickState();
+		vic.commitState();
+		var prone45Ok = vic.actionId == Aids.HELD_SIDE;
+
+		// 测试冲刺 B (动作 125, Aids.RUN_KICK) 物理与命中
+		var judo = new Fighter();
+		judo.type = 3;
+		judo.facing = 1;
+		judo.velX = 300;
+		judo.setStateHard(Aids.RUN_KICK);
+		judo.onEnterState();
+		var entryOk = judo.airborne && judo.velZ == -240 && judo.gravity == 30;
+
+		// 命中敌人: 速度反转, 垂直弹起, 切空翻帧 34/35 且保持 specialOverlay
+		judo.animTick = 5;
+		judo.stateArg0 = judo.animTick;
+		judo.velX = Std.int(judo.velX / -2);
+		judo.velZ = -200;
+		judo.animTick = 6;
+		judo.tickState();
+		judo.resolveFrame();
+		var hitBounceOk = judo.velX == -150 && judo.velZ == -200 && judo.frameOverride == 34 && judo.specialOverlay;
+
+		// 落地分派: 进入 Aids.HIT2 (动作 13, 着地硬直), 清空速度并解除腾空
+		judo.landDispatch();
+		judo.commitState();
+		var landRecoveryOk = judo.actionId == Aids.HIT2 && !judo.airborne && judo.velX == 0 && judo.velZ == 0;
+
+		var allOk = t1Ok && t12Ok && throw61Ok && landOk && dmgOk && prone45Ok && entryOk && hitBounceOk && landRecoveryOk;
+		if( !allOk ) {
+			trace('[JUDO_TEST] t1=$t1Ok t12=$t12Ok throw61=$throw61Ok land=$landOk dmg=$dmgOk prone45=$prone45Ok entry=$entryOk hitBounce=$hitBounceOk landRec=$landRecoveryOk');
+		}
+
+		return report('柔道家背后投技 (58 TY3 释放受害进 61 弹跳摔伤转 45) 与 冲刺B (125 低跳/命中反转反弹/着地13硬直)', allOk);
+	}
+
 	static function testGroundCrossing(map:kd.stage.StageMap):Bool {
 		var p = findSolidGround(map);
 		if( p == null ) return report('StageMap 穿面测试找到实体地面', false);
@@ -692,7 +775,35 @@ class StatePhysicsTest {
 		b.resolveHolds();
 		ok = ok && f1.actionId == Aids.HOLD_FRONT && f2.actionId == Aids.HELD_FRONT2
 			&& f1.holding == f2 && f2.heldBy == f1;
-		return report('弯腰态受轻击维持 15 喘气 + resolveHolds 搂抱结算', ok);
+
+		// 4. 行走接触抱住喘气者 (sub_402C05 / sub_444DE2):
+		// f1 释放, f2 再次进入 HIT_BEND (wx = 11000)
+		f1.dropHeld();
+		f1.setStateHard(Aids.IDLE);
+		f1.wx = 10000; f1.facing = 1;
+		f2.setStateHard(Aids.HIT_BEND);
+		f2.wx = 11000; f2.facing = -1; // 面对面
+		f1.input.right = true; // 向右行走靠近 f2 (距离 1000 < 1600)
+		f1.tick();
+		var okWalk = f1.holdPending == f2;
+		b.resolveHolds();
+		okWalk = okWalk && f1.actionId == Aids.HOLD_FRONT && f2.actionId == Aids.HELD_FRONT2
+			&& f1.holding == f2 && f2.heldBy == f1;
+
+		// 5. 背后行走接触抱住喘气者
+		f1.dropHeld();
+		f1.setStateHard(Aids.IDLE);
+		f1.wx = 10000; f1.facing = 1;
+		f2.setStateHard(Aids.HIT_BEND);
+		f2.wx = 11000; f2.facing = 1; // 同向 (背后)
+		f1.input.right = true;
+		f1.tick();
+		var okBackWalk = f1.holdPending == f2;
+		b.resolveHolds();
+		okBackWalk = okBackWalk && f1.actionId == Aids.HOLD_BACK && f2.actionId == Aids.HELD_BACK2
+			&& f1.holding == f2 && f2.heldBy == f1;
+
+		return report('弯腰态受轻击维持 15 喘气 + 行走接触/背后接触搂抱', ok && okWalk && okBackWalk);
 	}
 
 	static function testJumpSpecialMoves():Bool {
@@ -1248,9 +1359,10 @@ class StatePhysicsTest {
 		var koData = new KnockoutData();
 		var occMap = new Map<Int, Bool>();
 		koData.loadPresetTeam(0, 0, occMap);
-		var team0Ok = koData.teams[0].members.length == 6 && koData.teams[0].members[0].charId == 0;
+		var team0Ok = koData.teams[0].members.length == 6 && koData.teams[0].members[0].charId == 0 && koData.teams[0].cheer == 0;
 		koData.loadPresetTeam(1, 1, occMap);
-		var team1Ok = koData.teams[1].members.length == 6 && koData.teams[1].members[0].charId == 1;
+		var team1Ok = koData.teams[1].members.length == 6 && koData.teams[1].members[0].charId == 4 && koData.teams[1].cheer == 1;
+		var cheerGirlsOk = kd.ui.KnockoutTeamSelectState.CHEER_GIRLS.length == 5 && kd.ui.KnockoutTeamSelectState.CHEER_GIRLS[0].name == "ももぞの";
 		var noOverlapOk = true;
 		for( m0 in koData.teams[0].members ) {
 			for( m1 in koData.teams[1].members ) {
@@ -1289,8 +1401,8 @@ class StatePhysicsTest {
 		battle.tickBattle();
 		var respawnInvulnOk = (fSub.invuln == 120);
 
-		return report('模式四规则8项平滑滚动+预设四队读取与查重+对战队伍分配保留+生存首波开局无敌闪烁消除',
-			koLabelsOk && team0Ok && team1Ok && noOverlapOk && teamRetentionOk && teamCapOk && initialInvulnOk && respawnInvulnOk);
+		return report('模式四规则8项平滑滚动+预设四队读取与查重+对战队伍分配保留+生存首波开局无敌闪烁消除+啦啦队5人与图标',
+			koLabelsOk && team0Ok && team1Ok && cheerGirlsOk && noOverlapOk && teamRetentionOk && teamCapOk && initialInvulnOk && respawnInvulnOk);
 	}
 
 	static function report(name:String, ok:Bool):Bool {

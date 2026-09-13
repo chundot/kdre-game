@@ -35,7 +35,6 @@ class BattleScene {
 	var cpu2:Bool;
 
 	var koShown = false;
-	var finishTimer = 0;
 	public var onDone:(Int)->Void = null;
 	public var pauseLogic:Bool = false;
 	/** ?debugbox=1: 判定框调试覆盖 (攻击框红 / 受击框绿; 与 detectAttacks 同源) */
@@ -151,6 +150,7 @@ class BattleScene {
 			// 相机可视窗口 = 屏幕宽 320 (原版逻辑屏), 窄场景取场景宽
 			battle.viewW = stage.stageW < 320 ? stage.stageW : 320;
 			battle.map = stage.map;
+			battle.stage = stage;
 			battle.initWeapons(); // 布武器 (sub_4647F2/4654DA: UseWeaponNum 槽, 随机类型/威力/格子从天而降)
 			// 镜头初值居中 (sub_488CCB L67274: scroll = 场宽/2−160); 原版先定镜头再出生,
 			// 角色按屏幕锚点相对镜头落位 (sub_452E9A 锚点 → sub_48655E screen→world)
@@ -221,11 +221,12 @@ class BattleScene {
 		if( mode == 1 ) battle.onFall = f -> { if( f.team == 0 ) kd.core.StoryData.pitCount++; };
 		battle.onFinish = team -> {
 			trace('战斗结束: 队伍 $team 胜');
-			finishTimer = 90;
+			if( onDone != null ) onDone(team);
 		};
 
 		// 底部 4x2 战斗 HUD (复刻原版 media_1787820764740.png)
 		hud = new BattleHud(root);
+		if( mode == 3 ) hud.knockoutMode = true;
 		hud.setFighters(battle.fighters);
 	}
 
@@ -704,7 +705,8 @@ class BattleScene {
 			var wantFlip = f.facing > 0; // 帧0原生朝左: 朝右时才镜像 (viewer 同源)
 			var frame = f.currentFrame();
 			var pats = f.currentPatterns();
-			if( frame != null && (sp.frameId != f.frameId || sp.flipped != wantFlip || sp.patterns != pats) ) {
+			if( frame != null && (sp.frameId != f.frameId || sp.flipped != wantFlip || sp.patterns != pats || sp.drawOmit != f.drawOmit) ) {
+				sp.drawOmit = f.drawOmit;
 				sp.patterns = pats; // 切库必须连切片表一起换 (specTp/misuzuTp/ddTp)
 				sp.setFrame(frame, wantFlip);
 			}
@@ -734,6 +736,7 @@ class BattleScene {
 					if( gy == kd.stage.StageMap.PIT || gy == kd.stage.StageMap.WALL ) gy = f.groundRefPx;
 					var worldX = Math.floor(f.wx / 100);
 					var worldY = Math.floor(battle.map.anchorY() + f.wy / 100.0 - gy);
+					if( f.drawOmit > 0 ) worldY -= f.drawOmit; // 站在水中时阴影上移贴在水表面 (sub_40230C L10138-10139)
 					sp.shadowGfx.x = worldX - sp.x - 8; // Shadow.bmp 宽 16px，以脚点居中
 					sp.shadowGfx.y = worldY - sp.y;
 				}
@@ -742,10 +745,37 @@ class BattleScene {
 		// 拾取文字条 (特效池绘制 sub_441DB3 文字支 37709-37745): Effect01 28 格, 消息→文字格组合表;
 		// 属主跟随 (0,-24) 每 3tick 上浮 1px, 60tick (L37390-37400); C 绘序 = 角色 → 弹字 → 特效文字条
 		// (L41041-41049), 本块先挂 charRoot, 最终置顶在末尾角色/弹字重排之后统一补 addChild
-		if( battle.fx.length > 0 && Assets.effect01 != null && stage != null && stage.charRoot != null ) {
+		var hasChargeFx = false;
+		for( f in battle.fighters ) {
+			if( f.actionId == Aids.CHARGE_PUNCH_CHARGE || f.actionId == Aids.AURA_PUNCH_CHARGE
+				|| f.actionId == Aids.CHARGE_PUNCH_RELEASE || f.actionId == Aids.AURA_PUNCH_RELEASE
+				|| (f.storedChargeLevel > 0 && battle.tick % 8 < 4) ) {
+				hasChargeFx = true;
+				break;
+			}
+		}
+
+		if( (battle.fx.length > 0 || hasChargeFx) && Assets.effect01 != null && stage != null && stage.charRoot != null ) {
 			if( fxRoot == null ) fxRoot = new h2d.Object(stage.charRoot);
 			stage.charRoot.addChild(fxRoot); // 每帧重挂顶层 = C 特效画在斗士之上
 			fxRoot.removeChildren();
+
+			if( hasChargeFx ) {
+				for( f in battle.fighters ) {
+					if( f.actionId == Aids.CHARGE_PUNCH_CHARGE || f.actionId == Aids.AURA_PUNCH_CHARGE
+						|| f.actionId == Aids.CHARGE_PUNCH_RELEASE || f.actionId == Aids.AURA_PUNCH_RELEASE
+						|| (f.storedChargeLevel > 0 && battle.tick % 8 < 4) ) {
+						var cell = 8 + (Std.int(f.animTick / 3) % 2);
+						var rc = effectCellRect(cell);
+						var b = new h2d.Bitmap(Assets.effect01.sub(rc.x, rc.y, rc.w, rc.h), fxRoot);
+						var fxX = Math.floor(f.wx / 100) + (f.facing > 0 ? 4 : -20);
+						var fxY = Math.floor(footY(f)) - 22;
+						b.x = fxX;
+						b.y = fxY;
+					}
+				}
+			}
+
 			for( e in battle.fx ) {
 				var rows = e.type > 0 && e.type < PICKUP_FX_ROWS.length ? PICKUP_FX_ROWS[e.type] : null;
 				if( rows == null || rows.length == 0 || e.owner == null ) continue;
@@ -808,7 +838,7 @@ class BattleScene {
 				ws.y = Math.floor(py);
 				ws.visible = !w.blink || Std.int(logicTick / 4) % 2 == 0;
 				ws.setFlash(w.flashWhite);
-				// 绘制帧 = +20 + (s8)+22 (sub_490D23 L71200: v23 = +20, +22 变体加算 — 岩 +22 循环)
+				ws.drawOmit = w.drawOmit;
 				ws.setFrameById(w.frame + w.variant, w.dir == 1); // +164: 0=左 1=右; dat 为左向基准, 朝右镜像
 				// 武器影子 (sub_490D23 L71100-71117): 非被持状态统一判定 = 格影子模式 1/2 (隔帧仅全局偶帧)
 				// 且 (+172 空中且离地 或 格 bit3 强制); 屏幕位 = (武器屏幕x−8, 落点地面投影 y)
@@ -822,6 +852,7 @@ class BattleScene {
 					if( svis ) {
 						var sworldX = Math.floor(w.x / 100.0);
 						var sworldY = Math.floor(battle.map.anchorY() + w.y / 100.0 - gy);
+						if( w.drawOmit > 0 ) sworldY -= w.drawOmit;
 						ws.shadowGfx.x = sworldX - ws.x - 8; // Shadow.bmp 宽 16px, 落点居中
 						ws.shadowGfx.y = sworldY - ws.y;
 					}
@@ -834,8 +865,12 @@ class BattleScene {
 		if( stage != null && stage.charRoot != null ) {
 			var depthList:Array<{ y:Float, obj:h2d.Object }> = [];
 			for( f in sorted ) {
-				if( f.sprite != null && f.sprite.parent == stage.charRoot )
-					depthList.push({ y: f.wy, obj: f.sprite });
+				if( f.sprite != null && f.sprite.parent == stage.charRoot ) {
+					var sortY:Float = f.wy;
+					if( f.steppedBy != null ) sortY -= 50; // 被踩者在下层 (防遮挡)
+					else if( f.mountTarget != null || f.actionId == Aids.STOMP_STAND || f.actionId == Aids.ACTION_STOMP_RAPID || f.actionId == Aids.STOMP_HIT || f.actionId == Aids.MOUNT_JUMP ) sortY += 50; // 骑乘者在上层
+					depthList.push({ y: sortY, obj: f.sprite });
+				}
 			}
 			for( i in 0...battle.weapons.length ) {
 				if( i < weaponSprites.length ) {
@@ -884,14 +919,6 @@ class BattleScene {
 		}
 		hud.survivalCur = battle.survivalStreak; // 生存统计块 (C mode==3, HUD L38610-38619)
 		hud.refresh(battle.fighters, null);
-
-		// 结束处理
-		if( finishTimer > 0 ) {
-			finishTimer--;
-			if( finishTimer <= 0 ) {
-				if( onDone != null ) onDone(battle.winnerTeam);
-			}
-		}
 	}
 
 	public function dispose() {

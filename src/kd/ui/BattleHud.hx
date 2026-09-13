@@ -81,6 +81,11 @@ class BattleHud extends h2d.Object {
 	var survNumTexts:Array<h2d.Object> = [];
 	var survNumShown:Array<Int> = [];
 
+	/** 第四模式 (かちぬきかくとう): 底部绘制各槽积分 (L38434-38446) */
+	public var knockoutMode:Bool = false;
+	var scoreTexts:Array<h2d.Object> = [];
+	var scoreShown:Array<Int> = [];
+
 	public function new(?parent:h2d.Object) {
 		super(parent);
 
@@ -131,6 +136,8 @@ class BattleHud extends h2d.Object {
 		tauntIds = [];
 		survNumTexts = [];
 		survNumShown = [];
+		scoreTexts = [];
+		scoreShown = [];
 
 		var sys2 = Assets.system02;
 
@@ -410,6 +417,25 @@ class BattleHud extends h2d.Object {
 					tb.visible = false;
 					tauntIds[slotIdx] = 0;
 				}
+			}
+
+			// 第四模式得分显示 (KD.exe.c sub_443E80 L38434-38440)
+			while( scoreTexts.length <= slotIdx ) { scoreTexts.push(null); scoreShown.push(-9999); }
+			if( knockoutMode && fighters.length <= 4 ) {
+				var sc = f.score;
+				if( scoreTexts[slotIdx] == null || scoreShown[slotIdx] != sc ) {
+					if( scoreTexts[slotIdx] != null ) scoreTexts[slotIdx].remove();
+					var xLeft = 79 * (i % 4) + 8;
+					var v28 = 28 * Std.int(i / 4) + 182;
+					var sobj = new h2d.Object(hudRoot);
+					var scStr = Std.string(sc) + "点";
+					KFont.drawText(sobj, xLeft + 14, v28 + 34, scStr);
+					scoreTexts[slotIdx] = sobj;
+					scoreShown[slotIdx] = sc;
+				}
+				scoreTexts[slotIdx].visible = true;
+			} else if( scoreTexts[slotIdx] != null ) {
+				scoreTexts[slotIdx].visible = false;
 			}
 
 			slotIdx++;

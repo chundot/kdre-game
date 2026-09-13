@@ -32,6 +32,7 @@ class StoryCharSelectState extends h2d.Object {
 	var confirmSel:Int = 0;             // 相位 0/3-confirm: いいです/いやです 光标
 	var anteroomSlot:Int = 0;           // 相位 2 (准备室ステータス): 0=1P, 1=2P (原版 +2564)
 	var phase3Confirm = false;          // 相位 3 子状态: 原版 +2566 (1=已按 A 出确认)
+	var phase1Confirm = false;          // 相位 1 (选同伴) 子状态: 原版 +2566 (1=已按 A 出确认)
 	var promptRoot:h2d.Object;          // 底部文案层
 	var mainRoot:h2d.Object;
 	var previewRoot:h2d.Object;
@@ -46,8 +47,9 @@ class StoryCharSelectState extends h2d.Object {
 		confirmSel = 0;
 		anteroomSlot = 0;
 		KFont.ensure(() -> {
-			if( kd.core.StoryDebug.forceCharSelectConfirm && game.storySelectPhase == 3 ) {
-				phase3Confirm = true;
+			if( kd.core.StoryDebug.forceCharSelectConfirm ) {
+				if( game.storySelectPhase == 3 ) phase3Confirm = true;
+				if( game.storySelectPhase == 1 ) phase1Confirm = true;
 				confirmSel = 0;
 			}
 			normalizeBrowse();
@@ -198,7 +200,14 @@ class StoryCharSelectState extends h2d.Object {
 				KFont.drawText(descRoot, 16, 208, "しようする　キャラを　えらんでください");
 			}
 		} else if( phase == 1 ) {
-			KFont.drawText(descRoot, 16, 208, "パートナーを　えらんでください");
+			if( phase1Confirm ) {
+				// 原版 +2566==1 (L46797-46809): 「この　ひとで　よろしいですか？」/「いいです　　だめです」
+				KFont.drawText(descRoot, 16, 208, "この　ひとで　よろしいですか？");
+				KFont.drawText(descRoot, 80, 224, "いいです　　だめです");
+				drawCursor(descRoot, 56 * confirmSel + 68, 224);
+			} else {
+				KFont.drawText(descRoot, 16, 208, "パートナーを　えらんでください");
+			}
 		} else {
 			KFont.drawText(descRoot, 16, 208, (currentSelectingPlayer == 0) ? "しようする　キャラを　えらんでください" : "パートナーを　えらんでください");
 		}
@@ -269,6 +278,7 @@ class StoryCharSelectState extends h2d.Object {
 			game.storySelectPhase = 1;
 			browseId = 0;
 			confirmSel = 0;
+			phase1Confirm = false;
 			normalizeBrowse();
 			refresh();
 		} else {
@@ -358,6 +368,35 @@ class StoryCharSelectState extends h2d.Object {
 			}
 		}
 
+		if( phase == 1 ) {
+			if( phase1Confirm ) {
+				// 确认子状态 (原版 +2566==1, L46900-46924/46964-46968):
+				//   いいです (0) → 写入 profile 1 进状态 15; だめです (1) / Cancel → 回退到浏览 (+2566=0)
+				if( kd.core.UiInput.left() || kd.core.UiInput.right() ) {
+					confirmSel = (confirmSel + 1) % 2;
+					se.playSe("Cursour");
+					refresh();
+				}
+				if( kd.core.UiInput.ok() ) {
+					se.playSe("Click");
+					if( confirmSel == 0 ) {
+						kd.core.StoryData.fromBase(kd.core.StoryData.profiles[1], browseId);
+						game.gotoMatchup();
+					} else {
+						phase1Confirm = false;
+						confirmSel = 0;
+						refresh();
+					}
+				}
+				if( kd.core.UiInput.cancel() ) {
+					phase1Confirm = false;
+					confirmSel = 0;
+					refresh();
+				}
+				return;
+			}
+		}
+
 		if( phase == 1 || phase == 3 ) {
 			// roster 浏览
 			if( kd.core.UiInput.left() ) {
@@ -373,9 +412,10 @@ class StoryCharSelectState extends h2d.Object {
 			if( kd.core.UiInput.ok() ) {
 				se.playSe("Click");
 				if( phase == 1 ) {
-					// パートナー → profile1 (sub_475730 记 id+1) → 状态 15
-					kd.core.StoryData.fromBase(kd.core.StoryData.profiles[1], browseId);
-					game.gotoMatchup();
+					// 选同伴按 A: 原版 +2566=1, 弹出「この　ひとで　よろしいですか？」确认框
+					phase1Confirm = true;
+					confirmSel = 0;
+					refresh();
 				} else {
 					// しようするキャラ: 先出确认 (原版 +2566=1), 确认后写入 profile
 					phase3Confirm = true;

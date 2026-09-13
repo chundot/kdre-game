@@ -62,7 +62,7 @@ class Main extends hxd.App {
 						@:privateAccess s.promptSel[0] = 1;
 						var occ = @:privateAccess s.buildOccupiedMap();
 						game.knockout.loadPresetTeam(0, 0, occ);
-						@:privateAccess s.teamState[0] = 2;
+						@:privateAccess s.teamState[0] = 3;
 						@:privateAccess s.activeTeam = 1;
 						@:privateAccess s.teamState[1] = 1;
 						@:privateAccess s.memberSlot[1] = 0;
@@ -71,6 +71,105 @@ class Main extends hxd.App {
 						@:privateAccess s.refresh();
 					});
 				}
+				if( q.indexOf("test_cheer=1") >= 0 ) {
+					kd.ui.KFont.ensure(() -> {
+						@:privateAccess s.promptSel[0] = 1;
+						var occ = @:privateAccess s.buildOccupiedMap();
+						game.knockout.loadPresetTeam(0, 0, occ);
+						@:privateAccess s.teamState[0] = 3;
+						@:privateAccess s.activeTeam = 1;
+						@:privateAccess s.teamState[1] = 1;
+						@:privateAccess s.memberSlot[1] = 6;
+						@:privateAccess s.editCheerId[1] = 0;
+						@:privateAccess s.refresh();
+					});
+				}
+				if( q.indexOf("test_preset_browse=1") >= 0 ) {
+					kd.ui.KFont.ensure(() -> {
+						@:privateAccess s.teamState[0] = 4;
+						@:privateAccess s.memberSlot[0] = 7;
+						@:privateAccess s.presetIdx[0] = 0;
+						@:privateAccess s.applyPresetToTeam(0, 0);
+						@:privateAccess s.refresh();
+					});
+				}
+				if( q.indexOf("test_uniform=1") >= 0 ) {
+					kd.ui.KFont.ensure(() -> {
+						@:privateAccess s.promptSel[0] = 1;
+						var occ = @:privateAccess s.buildOccupiedMap();
+						game.knockout.loadPresetTeam(0, 0, occ);
+						@:privateAccess s.teamState[0] = 3;
+						@:privateAccess s.activeTeam = 1;
+						game.knockout.loadPresetTeam(1, 1, occ);
+						@:privateAccess s.teamState[1] = 2;
+						@:privateAccess s.editPalette[1] = 1;
+						@:privateAccess s.uniformSlot[1] = 0;
+						@:privateAccess s.refresh();
+					});
+				}
+				return;
+			}
+			if( q.indexOf("knockout_plan=1") >= 0 ) {
+				game.mode = 3;
+				game.knockout.resetDefaults();
+				var s = new kd.ui.KnockoutStagePlanState(game);
+				game.switchTo(s, () -> s.tick());
+				return;
+			}
+			if( q.indexOf("knockout_lineup=1") >= 0 ) {
+				game.mode = 3;
+				game.knockout.resetDefaults();
+				for( t in 0...4 ) game.knockout.loadPresetTeam(t, t, null);
+				game.knockout.stagePlan = [1, 2, 3];
+				var s = new kd.ui.KnockoutLineupState(game);
+				game.switchTo(s, () -> s.tick());
+				return;
+			}
+			if( q.indexOf("knockout_battle=1") >= 0 ) {
+				game.mode = 3;
+				game.knockout.resetDefaults();
+				for( t in 0...4 ) game.knockout.loadPresetTeam(t, t, null);
+				game.knockout.stagePlan = [1, 2, 3];
+				for( t in 0...4 ) game.knockout.teams[t].active = [0];
+				var r = game.knockout.buildBattleRoster();
+				game.battleChars = r.chars;
+				game.battlePals = r.pals;
+				game.battleTypes = r.types;
+				game.battleTeams = r.teamIds;
+				game.battleControllers = r.controllers;
+				game.battleHps = r.hps;
+				game.participants = r.chars.length;
+				game.stageId = 1;
+				game.gotoBattle();
+				return;
+			}
+			if( q.indexOf("test_victory=1") >= 0 ) {
+				game.mode = 3;
+				game.knockout.resetDefaults();
+				for( t in 0...4 ) game.knockout.loadPresetTeam(t, t, null);
+				for( t in 0...4 ) game.knockout.teams[t].active = [0];
+				var r = game.knockout.buildBattleRoster();
+				game.battleChars = r.chars;
+				game.battlePals = r.pals;
+				game.battleTypes = r.types;
+				game.battleTeams = r.teamIds;
+				game.battleControllers = r.controllers;
+				game.battleHps = r.hps;
+				game.participants = r.chars.length;
+				game.stageId = 1;
+				game.gotoBattle();
+				haxe.Timer.delay(() -> {
+					var bs = Std.downcast(@:privateAccess game.stateObj, kd.ui.BattleState);
+					if( bs != null ) {
+						var bScene = @:privateAccess bs.battle;
+						if( bScene != null && bScene.battle != null ) {
+							for( f in bScene.battle.fighters ) {
+								if( f.team != 0 ) f.setState(kd.fighter.Aids.DEAD_GONE);
+							}
+							bScene.battle.checkFinish();
+						}
+					}
+				}, 1200);
 				return;
 			}
 			if( q.indexOf("knockout_settings=1") >= 0 ) {
@@ -79,8 +178,8 @@ class Main extends hxd.App {
 				kd.ui.KFont.ensure(() -> {
 					@:privateAccess ms.gotoPhase(10);
 					if( q.indexOf("scrolled=1") >= 0 ) {
-						@:privateAccess ms.knockoutSel = 7;
-						@:privateAccess ms.knockoutScroll = 2;
+						@:privateAccess ms.knockoutSel = 3;
+						@:privateAccess ms.knockoutScroll = 1;
 						@:privateAccess ms.refreshKnockoutBasic();
 					}
 				});
@@ -125,6 +224,15 @@ class Main extends hxd.App {
 					return;
 				}
 				game.gotoAnteroom(0, false, false);
+				return;
+			}
+			if( q.indexOf("story_partner=1") >= 0 ) {
+				kd.core.StoryDebug.setupAnteroom();
+				game.mode = 1;
+				game.storySelectPhase = 1;
+				game.storyEditIdx = 0;
+				if( q.indexOf("confirm=1") >= 0 ) kd.core.StoryDebug.forceCharSelectConfirm = true;
+				game.gotoStoryCharSelect();
 				return;
 			}
 			if( q.indexOf("savesel=1") >= 0 ) {

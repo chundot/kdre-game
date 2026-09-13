@@ -53,8 +53,8 @@ class AnteroomState extends h2d.Object {
 	var loaded = 0;
 	var total = 2;
 	var banner:h2d.Object;
-	// +2566 (ステータス可选) / +2568 (ランキング可选) — 故事章节控制, 复刻默认 1
-	var statusAvail = 1;
+	// +2566 (つぎのしあい可选) / +2568 (ランキング可选) — 故事章节控制, 默认 1
+	var nextAvail = 1;
 	var rankAvail = 1;
 	// +13100 动作状态 (1/2/3=日常, 4=持械, 100..103=败者/终章)
 	var actState = 1;
@@ -74,7 +74,11 @@ class AnteroomState extends h2d.Object {
 			var S = kd.core.StoryData;
 			rankAvail = S.round < 17 ? 1 : 0;
 			standing = leagueStanding();
-			if( S.round == 17 && standing > 1 ) statusAvail = 0;
+			// 原版 sub_45DC7E L48214-48218: 第 17 回合非第 1 名时, 禁用次战选项 (+2566=0), 初始光标强制移到状态 (sel=1)
+			if( S.round == 17 && standing > 1 ) {
+				nextAvail = 0;
+				sel = 1;
+			}
 		}
 
 		// +13100 分派 (sub_45DC7E L48244-48255): 持武器→4 (复刻无武器素材未接);
@@ -99,8 +103,11 @@ class AnteroomState extends h2d.Object {
 		// 回合 >17: 上一场是美铃 (BossType 1) → 4, 否则 → 3。提示集非 0 时页号从第 1 页开始。
 		if( messages && game.mode == 1 ) {
 			var S = kd.core.StoryData;
-			if( S.round == 17 ) msgSet = standing == 1 ? 1 : 2;
-			else if( S.round > 17 ) msgSet = (S.finalSetup == 3) ? 4 : 3;
+			if( S.round == 17 ) {
+				// 原版 sub_45DC7E L48268-48273: 若刚从普通美铃战败回退 (finalSetup==3), 播放提示集 4
+				if( S.finalSetup == 3 ) msgSet = 4;
+				else msgSet = standing == 1 ? 1 : 2;
+			} else if( S.round > 17 ) msgSet = (S.finalSetup == 3) ? 4 : 3;
 		}
 		msgPage = msgSet != 0 ? 1 : 0;
 		// 帧基址随 tick 摆动在渲染时计算 (dword_4B93B0 = 全局 tick)
@@ -141,8 +148,9 @@ class AnteroomState extends h2d.Object {
 		menuRoot = new h2d.Object(this);
 		KFont.ensure(() -> {
 			for( i in 0...4 ) {
-				// (i==0 恒显) && (i!=2 || rankAvail) && i==1 需 statusAvail
-				var show = i == 0 || i == 3 || (i == 1 ? statusAvail != 0 : rankAvail != 0);
+				// 原版 sub_45E15F L48451-48455:
+				// i==0 (次战) 由 nextAvail 控制; i==2 (排行) 由 rankAvail 控制; i==1 (状态) 与 i==3 (记录) 恒显
+				var show = (i == 0 ? nextAvail != 0 : (i == 2 ? rankAvail != 0 : true));
 				if( !show ) continue;
 				KFont.drawText(menuRoot, 72 * (i % 2) + 96, 16 * Std.int(i / 2) + 152, MENU[i]);
 			}
@@ -285,9 +293,9 @@ class AnteroomState extends h2d.Object {
 		if( menuRoot != null ) menuRoot.visible = msgPage == 0;
 	}
 
-	/** 菜单可用性 (sub_45E15F L48453): sel==1 需 statusAvail, sel==2 需 rankAvail */
+	/** 菜单可用性 (sub_45E15F L48453): sel==0 需 nextAvail, sel==2 需 rankAvail, 1 与 3 恒可用 */
 	function selectable(i:Int):Bool {
-		return i == 0 || i == 3 || (i == 1 ? statusAvail != 0 : rankAvail != 0);
+		return (i == 0 ? nextAvail != 0 : (i == 2 ? rankAvail != 0 : true));
 	}
 
 	/**
@@ -358,7 +366,7 @@ class AnteroomState extends h2d.Object {
 			refreshBanner();
 		}
 		if( sel == 2 && rankAvail == 0 ) sel = 0;
-		if( sel == 0 && statusAvail == 0 ) sel = 1;
+		if( sel == 0 && nextAvail == 0 ) sel = 1;
 		refreshBanner();
 
 		if( kd.core.UiInput.ok() ) {
@@ -367,6 +375,7 @@ class AnteroomState extends h2d.Object {
 			// 确认分派 (sub_45E773 L48569-587): 0 次战 / 1 ステータス / 2 ランキング / 3 きろく
 				switch( sel ) {
 				case 0:
+					if( nextAvail == 0 ) return;
 					if( game.mode == 1 ) {
 						var S = kd.core.StoryData;
 						if( S.round < 17 ) {

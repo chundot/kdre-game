@@ -109,42 +109,62 @@ class BattleState extends h2d.Object {
 	function showWinText(team:Int) {
 		if( winText != null ) return;
 		var teamCnt = team >= 0 ? battle.battle.teamSize(team) : 0; // 原版 v23
-		// 该胜队的代表槽位号 (原版 v22 = 胜者 fighter +184, 由 sub_475030 在开战时写入槽位号;
-		// 复刻侧等价字段 = playerIdx: -1=CPU, 0..N = 玩家槽)
 		var slot = 0;
-		for( f in battle.battle.fighters ) if( f.team == team ) { slot = f.playerIdx < 0 ? 0 : f.playerIdx; break; }
+		var firstFighter:Fighter = null;
+		for( f in battle.battle.fighters ) {
+			if( f.team == team ) {
+				if( firstFighter == null ) firstFighter = f;
+				if( f.playerIdx >= 0 ) { slot = f.playerIdx; break; }
+			}
+		}
 		var cpuSide = false;
 		if( team >= 0 ) {
-			cpuSide = game.mode == 0
-				? game.p2Cpu && team != 0
-				: (game.battleTeams.length > 0 && !game.battleTeamHasPlayer(team));
+			cpuSide = game.mode == 1
+				? (team != 0)
+				: (game.battleTeams.length > 0 ? !game.battleTeamHasPlayer(team) : (firstFighter == null || firstFighter.playerIdx < 0));
 		}
 		var msg:String;
 		if( team < 0 ) msg = "DRAW GAME";
-		else if( game.mode == 0 ) {
-			msg = (game.battleTeams.length == 0 ? team != 0 : cpuSide) ? "YOUR TEAM LOSE" : "YOUR TEAM WIN!!";
-		} else if( game.mode == 3 ) {
-			msg = "TEAM " + (team + 1) + " WIN!!";
-		} else if( cpuSide ) {
-			msg = teamCnt <= 1 ? "CPU WIN!!" : "CPU TEAM WIN!!";
+		else if( firstFighter != null && firstFighter.bossType == 1 ) {
+			msg = "MISUZU WIN";
+		} else if( game.mode == 1 ) {
+			// 故事模式 (mode 1)
+			msg = cpuSide ? "YOUR TEAM LOSE" : "YOUR TEAM WIN";
 		} else {
-			// 故事 (mode 1) / 七面楚歌 (mode 4): "%dP WIN!!" / "%dP TEAM WIN!!"
-			msg = (slot + 1) + "P " + (teamCnt <= 1 ? "WIN!!" : "TEAM WIN!!");
+			// 对战模式 (mode 0) / 胜抜き (mode 3) / 七面楚歌 (mode 4)
+			// KD.exe.c sub_44B63F L41355-41369:
+			// 胜队参战人数 == 1 → %dP WIN!! / CPU WIN!!
+			// 胜队参战人数 > 1  → %dP TEAM WIN!! / CPU TEAM WIN!!
+			if( cpuSide ) {
+				msg = teamCnt <= 1 ? "CPU WIN!!" : "CPU TEAM WIN!!";
+			} else {
+				msg = (slot + 1) + "P " + (teamCnt <= 1 ? "WIN!!" : "TEAM WIN!!");
+			}
 		}
-		winText = new h2d.Object(battle.root);
-		KFont.drawText(winText, 160, 168, msg, 4);
-		// 结算压暗 (sub_44B5EF L41322-41325): +2520<240 且 mode!=3 → (0,168,320,176) alpha 0x20 恒显
+
+		// 结算压暗 (sub_44B5EF L41322-41325): (0,168,320,10) 黑条在文字下方
 		if( game.mode != 2 ) {
 			winVeil = new h2d.Graphics(battle.root);
-			winVeil.beginFill(0x000000, 0x20 / 255.0);
-			winVeil.drawRect(0, 168, 320, 72);
+			winVeil.beginFill(0x000000, 1.0);
+			winVeil.drawRect(0, 168, 320, 10);
 			winVeil.endFill();
+		}
+		winText = new h2d.Object(battle.root);
+		KFont.drawHalf(winText, 160, 169, msg, 2);
+
+		// 胜利 / 失败 BGM (KD.exe.c L41202-41219)
+		if( firstFighter != null && firstFighter.bossType == 1 ) {
+			kd.res.SoundBank.playBgm("Lose_misuzu", false);
+		} else if( cpuSide ) {
+			kd.res.SoundBank.playBgm("Lose", false);
+		} else {
+			kd.res.SoundBank.playBgm("Win", false);
 		}
 	}
 
 	public function tick() {
-		// 原版状态 10: 全量模拟但**不轮询输入设备** (人类输入封锁, 角色待机姿态); 120 tick 后开战
-		kd.core.Battle.inputLock = (phase == 0);
+		// 原版状态 10 / 状态 12: 准备期与结算期封锁人类与CPU输入设备
+		kd.core.Battle.inputLock = (phase == 0 || phase >= 2 || battle.battle.victoryPending || battle.battle.finished);
 		if( phase == 0 ) {
 			readyTick++;
 			if( holdReady ) readyTick = 20; // 定在 READY? 亮相位 (20/10=2 偶数亮)

@@ -192,9 +192,10 @@ class StoryResultState extends h2d.Object {
 		if( kd.core.UiInput.ok() ) {
 			kd.res.SoundBank.playSe("Click");
 			kd.core.StoryData.commitRoundPoints();
-			if( kd.core.StoryData.round <= 15 && kd.core.StoryData.round % 5 == 0 )
+			if( kd.core.StoryData.round <= 15 && kd.core.StoryData.round % 5 == 0 ) {
+				kd.core.StoryData.seedTigerDemo01Vars();
 				game.playStoryDemo("TigerDemo01", () -> game.gotoStoryRanking(false));
-			else
+			} else
 				game.gotoStoryRanking(false);
 		}
 	}

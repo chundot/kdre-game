@@ -15,6 +15,8 @@ class WeaponSprite extends h2d.Object {
 	var patterns:Array<TilePattern>;
 	var curFrameId:Int = -1;
 	var curFlip:Bool = false;
+	var curOmit:Int = -1;
+	public var drawOmit:Int = 0; // 水面浸入截断像素 (底部削去 drawOmit 像素)
 
 	/** 影子切片 (Shadow.bmp 16×4, sub_490D23 L71100-71117 与角色同源; 需在首次 setFrame 前挂载以保持垫底) */
 	public var shadowGfx:Null<h2d.Bitmap> = null;
@@ -34,9 +36,10 @@ class WeaponSprite extends h2d.Object {
 	}
 
 	public function setFrameById(id:Int, flipH:Bool) {
-		if( id == curFrameId && flipH == curFlip && visible ) return;
+		if( id == curFrameId && flipH == curFlip && curOmit == drawOmit && visible ) return;
 		curFrameId = id;
 		curFlip = flipH;
+		curOmit = drawOmit;
 		if( id < 0 || id >= Assets.weaponCg.length ) { clear(); return; }
 		setFrame(Assets.weaponCg[id], flipH);
 	}
@@ -84,9 +87,14 @@ class WeaponSprite extends h2d.Object {
 					var srcRow = Std.int(tileId / 16);
 					var destCol = effFlipX ? pw - 1 - col : col;
 					var destRow = effFlipY ? ph - 1 - row : row;
+					var tileTop = baseY + destRow * 8;
+					var tileBottom = tileTop + 8;
+					var cutFromBottom = (drawOmit > 0) ? Std.int(tileBottom - (-drawOmit)) : 0;
+					if( cutFromBottom >= 8 ) continue;
+					var drawH = (cutFromBottom > 0) ? (8 - cutFromBottom) : 8;
 					while( pi >= partPool.length ) partPool.push(new h2d.Bitmap(null, this));
 					var bmp = partPool[pi++];
-					var t = weaponTile.sub(srcCol * 8, srcRow * 8, 8, 8);
+					var t = weaponTile.sub(srcCol * 8, srcRow * 8, 8, drawH);
 					if( effFlipX ) {
 						t.flipX();
 						t.dx += t.width;

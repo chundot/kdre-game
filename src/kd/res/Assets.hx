@@ -60,6 +60,8 @@ class Assets {
 	public static var anteroomBodyBmp:Map<Int, Null<BMPImage>> = new Map(); // key=皮肤组+1 (1..4)
 	public static var charSelBody:Null<BMPImage> = null;        // 120x24 候补身体 (5职业x24宽)
 	public static var cheerGirlSelect:Null<h2d.Tile> = null;    // 80x48 队伍选人红叉与啦啦队贴图 (CheerGirl_Select.bmp)
+	public static var cheerGirlFace:Null<h2d.Tile> = null;      // 224x96 啦啦队头像贴图 (CheerGirl_Face.bmp)
+	public static var stageSelectTile:Null<h2d.Tile> = null;    // 64x32 地图选择与问号贴图 (StageSelect.bmp)
 
 	public static var onLoaded:Void->Void = null;
 	/** 加载失败/超时回调 (参数=失败文件列表); 注册后失败时不再无限轮询白屏 */
@@ -140,6 +142,8 @@ class Assets {
 		Kd.load("Data/AnteroomTilePat.dat", b -> TilePat.parse(b), tp -> { anteroomTp = tp; log('AnteroomTilePat.dat ${tp.length} 模式'); });
 		Kd.load("Graphic/CharSelBody.bmp", b -> Bmp.parse(b), bmp -> { charSelBody = bmp; log('CharSelBody.bmp ${bmp.width}x${bmp.height}'); });
 		Kd.load("Graphic/CheerGirl_Select.bmp", b -> Bmp.parse(b), bmp -> { cheerGirlSelect = kd.gfx.Bmp2Tile.get("cheergirl_sel", bmp, bmp.palette, 0); log('CheerGirl_Select.bmp'); });
+		Kd.load("Graphic/CheerGirl_Face.bmp", b -> Bmp.parse(b), bmp -> { cheerGirlFace = kd.gfx.Bmp2Tile.get("cheergirl_face", bmp, bmp.palette, 0); log('CheerGirl_Face.bmp'); });
+		Kd.load("Graphic/StageSelect.bmp", b -> Bmp.parse(b), bmp -> { stageSelectTile = kd.gfx.Bmp2Tile.get("stageselect", bmp, bmp.palette, 0); log('StageSelect.bmp'); });
 
 		Kd.load("Graphic/Weapon.bmp", b -> Bmp.parse(b), bmp -> { weaponBmp = bmp; log('Weapon.bmp'); });
 		Kd.load("Graphic/Item.bmp", b -> Bmp.parse(b), bmp -> { itemBmp = bmp; log('Item.bmp'); });

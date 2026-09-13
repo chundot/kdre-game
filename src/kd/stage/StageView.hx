@@ -199,6 +199,10 @@ class StageView {
 			if( activePat < 0 || activePat >= objPatterns.length ) continue;
 			var pat = objPatterns[activePat];
 			var sp = objSprites[i];
+			if( stageId == 12 && (inst.animName == "*BALL" || inst.animName == "*DUMMY" || (inst.x == 0 && inst.y == 0)) ) {
+				sp.visible = false;
+				continue;
+			}
 			sp.tile = objTile.sub(pat.srcX, pat.srcY, pat.width, pat.height);
 			// 世界系坐标 (sub_48977D ScreenX=X-ScrollX): 滚动由 objRoot 统一施加 (updateScroll),
 			// 此处再减 scrollX 即双重滚动, 物件以 2 倍滚速漂移
