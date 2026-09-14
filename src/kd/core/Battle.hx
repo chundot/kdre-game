@@ -100,8 +100,16 @@ class Battle {
 		placeFighterRow(f, xPx, 0);
 	}
 
-	/** 出生纵深行像素 (sub_486189 L66040-66043 默认值): row0=4×H(深度中点), row1=9×(8H/10)≈0.87 深, row2=3×(8H/10)≈0.3 深 */
+	/** 出生纵深行像素 (sub_486189 L66040-66043 默认值): row0=4×H(深度中点), row1=9×(8H/10)≈0.87 深, row2=3×(8H/10)≈0.3 深。StartLine 覆写 +316/+320/+324。 */
 	public function rowYPx(row:Int):Int {
+		if( stage != null && stage.objData != null && stage.objData.startLine != null ) {
+			var sl = stage.objData.startLine;
+			return switch( row ) {
+				case 1: sl.maxY;
+				case 2: sl.boundZ;
+				default: sl.minY;
+			};
+		}
 		var dpx = fieldDepth();
 		return switch( row ) {
 			case 1: 9 * Std.int(dpx / 10);
@@ -169,6 +177,26 @@ class Battle {
 	 * 其余排除门 (16266-16296): 未开武器数剔 16/17; 无 ≥2 人队伍剔 21。
 	 */
 	public function onFighterGone(f:Fighter) {
+		// 特技 0x82 (130 ねっけつこうは) 队友阵亡属性永久增幅 (sub_467E7D L52342-52353 & sub_42511B L24436-24481)
+		for( t in fighters ) {
+			if( t != f && !t.dead && t.actionId != Aids.DEAD_GONE && t.team == f.team ) {
+				if( t.hasSkill(0x82) || t.hasSkill(130) ) {
+					// 基础攻击属性: punch, kick, thw, weapon, wt: + (10 + 25 * stat / 100)
+					t.punch += Std.int(10 + 25 * t.punch / 100);
+					t.kick += Std.int(10 + 25 * t.kick / 100);
+					t.thw += Std.int(10 + 25 * t.thw / 100);
+					t.weapon += Std.int(10 + 25 * t.weapon / 100);
+					t.wt += Std.int(10 + 25 * t.wt / 100);
+					// 防御与机动属性: defense, agl, jmp: + (10 + 25 * stat / 100) / 4
+					t.defense += Std.int((10 + 25 * t.defense / 100) / 4);
+					t.agl += Std.int((10 + 25 * t.agl / 100) / 4);
+					t.jmp += Std.int((10 + 25 * t.jmp / 100) / 4);
+					fx.push({ owner: t, type: 15, age: 0 }); // ALL Up!! (Effect01 消息条 15)
+					kd.res.SoundBank.playSe("LvUp!!"); // dword_4B9AD4
+				}
+			}
+		}
+
 		if( mode != 0 && mode != 1 && mode != 3 ) return;
 		if( !kd.core.Config.itemSpawn || f.airborne ) return;
 		var noHeavy = false; // C mode4=勝抜き 半数剔 8..14 — 勝抜き未实现
@@ -251,10 +279,10 @@ class Battle {
 			case 18: { f.punch += 10 * v5; f.kick += 10 * v5; f.thw += 10 * v5; f.weapon += 10 * v5; } msg = 13; // ALL ATTACK Up!!
 			case 19: // 3(或开武器数 4)选一 +15 → 对应文字 6/5/7/11 (L21133-21147)
 				var k = Std.random(kd.core.Config.weaponCount > 0 ? 4 : 3);
-				if( k == 0 ) { f.punch += 15; msg = 6; }
-				else if( k == 1 ) { f.kick += 15; msg = 5; }
-				else if( k == 2 ) { f.thw += 15; msg = 7; }
-				else { f.weapon += 15; msg = 11; }
+				if( k == 0 ) { f.punch += 15 * v5; msg = 6; }
+				else if( k == 1 ) { f.kick += 15 * v5; msg = 5; }
+				else if( k == 2 ) { f.thw += 15 * v5; msg = 7; }
+				else { f.weapon += 15 * v5; msg = 11; }
 			case 20: f.jmp += 10 * v5; msg = 14; // JUMP Up!!
 			case 21: { // 复活同队 AID==80 死体 (sub_4659A5 51183-51222 满状态重置)
 				var deads = fighters.filter(t -> t != f && t.dead && t.actionId == Aids.DEAD_GONE && t.team == f.team);
@@ -614,13 +642,25 @@ class Battle {
 		// 只停交互与胜负再判定 (C 结算前胜者仍可行动)
 		if( finished ) return;
 
-		// 4. 伤害地面结算 (sub_42455B 站立/倒卧路径: 触发掩码 bit0, 每 tick; 击飞弧线自然分隔; READY期豁免)
+		// 4. 伤害地面结算 (sub_42455B 站立/倒卧/空中触地路径: 触发掩码 bit0, 每 tick; 击飞弧线自然分隔; READY期豁免)
 		if( map != null && map.data != null && !inputLock ) {
 			for( f in fighters ) {
-				if( f.gone() || f.airborne || f.damageCooldown > 0 || f.actionId == Aids.READY ) continue;
+				if( f.gone() || f.damageCooldown > 0 || f.actionId == Aids.READY ) continue;
+				var groundH = map.groundPx(Std.int(f.wx / 100), Std.int(f.wy / 100));
+				if( groundH != kd.stage.StageMap.WALL && groundH != kd.stage.StageMap.PIT && -f.wz > groundH * 100 + 400 ) continue;
 				var def = map.damageFloorAt(Std.int(f.wx / 100), Std.int(f.wy / 100));
 				if( def != null && (def.flags & 1) != 0 ) f.applyDamageFloor(def);
 			}
+		}
+
+		// 4.5 关卡机关大炮与弹射陷阱 (sub_41D580:20689 #ETCDATA)
+		if( map != null && map.etcData != null && !inputLock ) {
+			tickStageEtcData();
+		}
+
+		// 4.6 关卡机关攻击判定盒检测 (IDA sub_448929 / sub_474234 / Opcode 42)
+		if( stage != null && stage.vm != null && !inputLock ) {
+			tickStageAttackBoxes();
 		}
 
 		// 5. 攻击判定 (抓持释放已内置于 Fighter.tickState) + 抱持待命结算
@@ -633,9 +673,6 @@ class Battle {
 		// 5b. 武器/投射物 (C: 命中判定 LABEL_203 40671-40761 → 状态机 sub_4914CC 每tick)
 		weaponHits();
 		updateWeapons();
-
-		// 场景 12 躲避球工厂刷球机制 (Stage12_Obj.txt)
-		if( stage != null && stage.stageId == 12 && !finished ) tickStage12Balls();
 
 		// 6. 队伍全灭顺序 (先灭先记) + 生存模式 CPU 延迟换人
 		trackElim();
@@ -669,6 +706,7 @@ class Battle {
 			if( ab == null ) continue;
 			for( tgt in fighters ) {
 				if( tgt == atk || tgt.gone() ) continue;
+				if( atk.heldBy == tgt || atk.holding == tgt ) continue; // 118/120 +453[攻槽]=-1 (33500/33859)
 				// 人体弹/人体鱼雷豁免投掷者及其队友 (KD.exe.c L31277-31280)
 				if( atk.actionId == Aids.BODY_PROJECTILE || atk.actionId == Aids.HUMAN_TORPEDO ) {
 					if( tgt == atk.throwFrom ) continue;
@@ -829,9 +867,11 @@ class Battle {
 	 *   dmg = 4×攻方攻击力(+240) / 守方防御值(sub_417924), 背袭(同朝向)防御×85/100, 下限 1。
 	 */
 	function computeDamage(atk:Fighter, tgt:Fighter, atkP:Int):Int {
-		var d = defenseStat(tgt);
+		var d = defenseStat(tgt, atk.actionId);
 		if( atk.facing == tgt.facing ) d = Std.int(d * 85 / 100); // 背袭
+		if( atk.dmgMode == 1 ) d = Std.int(d / 2); // +254==1: 防御先/2 (L40605-40606)
 		if( d <= 0 ) d = 1;
+		if( atk.dmgMode == 2 ) return atkP <= 0 ? 1 : atkP; // +254==2: dmg=atk 不除防
 		var dmg = Std.int(4 * atkP / d);
 		return dmg <= 0 ? 1 : dmg;
 	}
@@ -901,12 +941,16 @@ class Battle {
 			case Aids.JUMP_ELBOW: Std.int(f.punchVal() * 6 / 5) + Std.int(f.punchVal() * f.jmpVal() / 100);
 			// 其余特技招: 无 +240 记录, 拳系按拳/踢系按踢 (近似)
 			case 97, 160, 187, 200: f.punchVal();
+			case Aids.COMBINE_ATTACK: Std.int((f.punchVal() + f.kickVal()) * 1.5) + Std.int(f.jmpVal() * 2);
 			case Aids.RYUBI_KICK: f.kickVal() + Std.int(f.kickVal() * f.jmpVal() / 200);
 			case Aids.ACTION_STOMP_RAPID: Std.int(f.kickVal() * 12 / 10) + Std.int(f.kickVal() * f.jmpVal() / 200);
 			case Aids.CHARGE_PUNCH_RELEASE: Std.int(((6 * f.chargeLevel + 10) * f.punchVal()) / 10) + 2 * f.chargeLevel;
 			case Aids.AURA_PUNCH_RELEASE: Std.int(f.punchVal() * (12 + f.chargeLevel * 4) / 10);
-			case 157, 177: f.kickVal();
-			case 167: f.thwVal();
+			case 157: Std.int(f.kickVal() / 2) + Std.int(f.kickVal() * f.jmpVal() / 200); // 30030-30033
+			case 177: f.kickVal();
+			case 167: Std.int(Math.max(1, f.level + Std.int(f.aglVal() / 3) + 6 * (f.aglVal() - 80))); // L30970-30974
+			case Aids.CANNON_FLIGHT, Aids.CANNON_FLIGHT2: 16; // +240=16 且 +254=2
+			case 88: f.projAtk > 0 ? f.projAtk : (f.throwDmg > 0 ? f.throwDmg : f.punchVal());
 			case Aids.AIR_DASH_KICK: Std.int(f.punchVal() * 1.5);
 			case 132, 139: Std.int(f.kickVal() * 12 / 10) + Std.int(f.kickVal() * f.jmpVal() / 200);
 			case 133: Std.int(f.punchVal() * 12 / 10) + Std.int(f.punchVal() * f.jmpVal() / 200);
@@ -920,7 +964,9 @@ class Battle {
 			case 135: 10;
 			case 89: 0;
 			// 专用投本体 90/93/101 无 +240 (伤害走 sub_41261C 直扣/受害侧), 不经命中管线
-			case 90, 93, 101, 110, 111, 115: 0;
+			case 90, 93, 101, 103, 105, 107, 110, 111, 115, 117, 119, 121: 0;
+			case 104, 106: 0;
+			case 118, 120: f.projAtk > 0 ? f.projAtk : f.throwDmg;
 			// 169 人体弹: 对第三方威力 = +240 (tick1=+242, 每 tick +1, 31263/31305; 落地自伤另用 +242)
 			case 169: f.projAtk > 0 ? f.projAtk : f.punchVal();
 			// 142 武器拳 (27438-27468): 基数 = type1?拳:+508 (+空中×跳/250), ×威力词/100+50, type1 ÷2
@@ -938,13 +984,17 @@ class Battle {
 	 * 守方防御值 (sub_417924 L18286-18362): 基础 +512, 按受击状态加成:
 	 *   44..47 (被抓/抱持) ×175%; 31..43 (受击硬直) ×150%; 135/89 ×75%。
 	 */
-	function defenseStat(t:Fighter):Int {
-		var d = t.defense;
+	function defenseStat(t:Fighter, atkAid:Int = 0):Int {
+		var d = t.defVal(); // sub_417924: 0x83 低血 / 0x8C 水中
 		var a = t.actionId;
-		if( a >= 44 && a <= 47 ) d = Std.int(d * 175 / 100);
+		if( a >= 44 && a <= 47 ) {
+			if( atkAid == 148 ) d = Std.int(d * 125 / 100);
+			else if( atkAid == 177 ) d = d * 2;
+			else d = Std.int(d * 175 / 100);
+		}
 		else if( a >= 31 && a <= 43 ) d = Std.int(d * 150 / 100);
 		else if( a == 135 || a == 89 ) d = Std.int(d * 75 / 100);
-		return d;
+		return d <= 0 ? 1 : d;
 	}
 
 	/**
@@ -1059,18 +1109,25 @@ class Battle {
 		var aid = atk.actionId;
 		// tick1 memset 组 (各攻击 case 入口 25797/26169/26901/26959/27997 区 + 受击撞人 17-25/61
 		// 15040/15051/15074/14914 + 特技支 13342): 全部近战招 123..205 与下列 <123 攻击者
-		if( t == 1 && ((aid >= 123 && aid <= 205)
+		if( t == 1 && ((aid >= 123 && aid <= 206)
 			|| (aid >= 17 && aid <= 25) || aid == 61 || aid == 85 || aid == 86 || aid == 88 || aid == 91 || aid == 97
 			|| (aid == Aids.DASH && (atk.hasSkill(0x2B) || atk.hasSkill(43)))) )
 			return true;
 		// 连打系周期 memset
 		return switch( aid ) {
 			case Aids.DASH: (atk.hasSkill(0x2B) || atk.hasSkill(43)) && t % 6 == 0;
-			case 144, 145: t % 4 == 0;
+			case 144: t % 4 == 0;
+			case 145: atk.type == 1 ? (t == 4 || t == 11 || t == 18) : t % 4 == 0; // TY1 29090-29094
+			case 148: t % 8 == 0; // 0x94 29586-29590
+			case 157: (t - 1) % 3 == 0; // 0x9D 30070-30074
+			case 160: (t - 1) % 4 == 0; // 0xA0 30329-30338
+			case 168: (t - 1) % 4 == 0; // 0xA8 31057-31061
 			case Aids.TORNADO_ATTACK: (t - 1) % 12 == 0; // sub_426990:29618
 			case 147: (t - 1) % 12 == 0;
 			case 150: t == 12 || (t < 12 && t % 4 == 0);
 			case 166: t == 2 || t == 8 || t == 16 || t == 22;
+			case 126: atk.type == 1 && t == 10; // TY1 二段 memset L27268
+			case 177: (t - 1) % 6 == 0; // 0xB1 31574-31578
 			case 178, 179: (t - 1) % 8 == 0;
 			case 181: atk.type == 2 ? (t == 4 || t == 11 || t == 18) : t % 4 == 0;
 			// 182 memset 实测 (34779/34864/34952/35039): TY0 {4,12,22}, TY1 {4,11,18}, TY2/3 {4,12,23}
@@ -1113,7 +1170,7 @@ class Battle {
 			case 131, 134, 140, 141, 146, 147, 149, 150, 151, 84, 167, 169: 1;
 			case 163: atk.chargeLevel >= 5 ? 3 : 1;
 			case 154: (atk.bossType == 2 || atk.bossType == 3) ? 12 : 1;
-			case 129, 130, 135, 61, 89, 161, 187: 2;
+			case 129, 130, 135, 61, 89, 161, 187, 118, 120: 2;
 			case 159: (atk.actionId == Aids.DASH || atk.subActionId == Aids.DASH || atk.type == 3) ? 3 : 2;
 			case 97: atk.airborne ? 2 : 3;
 			case 164: (atk.actionId == Aids.RUN || atk.subActionId == Aids.RUN || Math.abs(atk.velX) > 200) ? 3 : 2;
@@ -1127,6 +1184,8 @@ class Battle {
 			case 152: 17;
 			case 156: 5;
 			case 201: 7;
+			case 204: atk.stateArg0 == 2 ? 3 : 2;
+			case 206: 0;
 			case 144, 145, 148, 160, 168, 170, 177, 188: -1;
 			// 武器投掷变体前段 +248=1 近似 (C 写点未逐项核; 142/174/175/198 已在上方 0 组, 弹伤害走 +195=5)
 			case 143, 171, 172, 173, 180, 183, 184, 185, 186, 189, 190, 191, 192, 193, 194, 195, 196, 197: 1;
@@ -1183,11 +1242,13 @@ class Battle {
 		else cameraX = stage.stageW - viewW;
 	}
 
-	/** 开打初值: 居中 (sub_488CCB L67274 scroll = 场宽/2 − 160), 角色出生按屏幕锚点相对镜头反解 */
+	/** 开打初值: 居中 (sub_488CCB L67274 scroll = +312 − 160); StartPos 覆写 +312 */
 	public function initCamera() {
 		if( stage == null || stage.stageW <= 0 ) return;
 		cameraX = 0;
-		setScroll(Std.int(stage.stageW / 2)); // 写入器收屏幕中心坐标, 自减 half → W/2 − 160
+		var center = Std.int(stage.stageW / 2);
+		if( stage.objData != null && stage.objData.startPos != 0 ) center = stage.objData.startPos;
+		setScroll(center);
 		stage.scrollX = cameraX;
 	}
 
@@ -1216,6 +1277,64 @@ class Battle {
 			return t;
 		}
 		return null;
+	}
+
+	/** 167 冲刺抓索敌 (sub_457731 L45580-45634): 排除自身/同队/无敌/死亡 78-80, |Δwy|≤500, 面前最近。无 AID/wz 过滤。 */
+	public function findDashGrabTarget(f:Fighter):Fighter {
+		var fdir = f.facing > 0 ? 1 : -1;
+		var best:Fighter = null;
+		var bestD = 0x7fffffff;
+		for( t in fighters ) {
+			if( t == f || t.gone() || t.team == f.team || t.invuln > 0 ) continue;
+			var dx = t.wx - f.wx;
+			if( dx * fdir <= 0 ) continue;
+			if( Math.abs(t.wy - f.wy) > 500 ) continue;
+			var adx = dx < 0 ? -dx : dx;
+			if( adx < bestD ) { bestD = adx; best = t; }
+		}
+		return best;
+	}
+
+	/** 站桩拦冲刺 (sub_446D6F L39471-39595 / 拳树 L11292): 攻方 AID∈{3,4,5,6} 且地面, 目标∈{10,125,126,135,89,188}, 对向, wz 相等, |Δwy|≤500, |Δwx'|≤流派射程。无队伍过滤。槽序首个。 */
+	public function findDashIntercept(f:Fighter):Fighter {
+		if( f.airborne || f.holdPartner != null || f.carriedBy != null || f.holding != null ) return null;
+		var fdir = f.facing > 0 ? 1 : -1;
+		var range = switch( f.type ) { case 1: 1600; case 2: 1200; case 3: 3200; case 4: 3600; default: 2400; };
+		for( t in fighters ) {
+			if( t == f || t.gone() || t.invuln > 0 ) continue;
+			if( t.holding != null || t.heldBy != null || t.holdPartner != null || t.carriedBy != null ) continue;
+			if( (f.facing > 0) == (t.facing > 0) ) continue; // L39516 对向
+			var aid = t.actionId;
+			if( aid != Aids.RUN && aid != Aids.RUN_PUNCH && aid != Aids.RUN_KICK
+				&& aid != Aids.CONVULSE && aid != Aids.CONVULSE2 && aid != 188 ) continue;
+			if( t.wy - f.wy > 500 || f.wy - t.wy > 500 ) continue;
+			if( t.wz != f.wz ) continue; // L39574 必须相等, 不是容差
+			var tx = interceptAdjWx(t);
+			var dx = tx - f.wx;
+			if( dx * fdir <= 0 ) continue; // 面前, 等 x 不算
+			if( dx < 0 ) dx = -dx;
+			if( dx > range ) continue;
+			return t;
+		}
+		return null;
+	}
+
+	/** 目标当前帧攻/受框朝向侧前伸加到 wx (L39522-39568); 无帧则不伸。 */
+	function interceptAdjWx(t:Fighter):Int {
+		var ext = 0.0;
+		function consider(box:Null<{ l:Float, t:Float, r:Float, b:Float }>) {
+			if( box == null ) return;
+			if( t.facing > 0 ) {
+				var r = box.r - t.x;
+				if( r > ext ) ext = r;
+			} else {
+				var l = box.l - t.x;
+				if( l < ext ) ext = l;
+			}
+		}
+		consider(t.hurtBox());
+		consider(t.attackBox());
+		return t.wx + Std.int(ext * 100);
 	}
 
 	/** 134 近身重击索敌 (sub_474032 56905-56951): 目标须 AID==15 弯腰态且不同队, |Δwx|<3200, |Δwz|≤1699, |Δwy|≤599 (原版按 /100 除法量化) */
@@ -1287,6 +1406,59 @@ class Battle {
 			if( dx >= 1600 ) continue;
 			if( dx < bd ) {
 				bd = Std.int(dx);
+				best = t;
+			}
+		}
+		return best;
+	}
+
+	/**
+	 * 同队合体技索敌 (sub_465E7E L51316-51403):
+	 * 同队, 存活, 非自身, 均无武器 (!holdWeapon), 均非浮空/倒地 (!airborne, !dead, hp > 0),
+	 * 未被举/持/踩 (heldBy==null, holding==null, holdPartner==null, carriedBy==null),
+	 * 同伴在地面待机/行走 (3 IDLE, 4 WALK, 6 IDLE_WINK),
+	 * 朝向相反 (f.facing != t.facing),
+	 * 面向同伴移动 (dx > 0 && f.facing > 0 || dx < 0 && f.facing < 0),
+	 * 距离: 800 <= |dx| <= 1600 (8px..16px), |dy| <= 500 (5px), |dz| <= 800 (8px).
+	 */
+	public function findCombinePartner(f:Fighter):Null<Fighter> {
+		if( !kd.core.Config.comboMove ) return null; // がったいわざのしよう 规则门控 (原版 manager+76)
+		var best:Fighter = null, bd = 0x7fffffff;
+		for( t in fighters ) {
+			if( t == f || t.team != f.team || t.gone() || t.dead || t.hp <= 0 ) continue;
+			if( t.holdWeapon || t.airborne || t.heldBy != null || t.holding != null || t.holdPartner != null || t.carriedBy != null ) continue;
+			var st = t.subActionId != t.actionId ? t.subActionId : t.actionId;
+			if( st != Aids.IDLE && st != Aids.WALK && st != Aids.IDLE_WINK && st != Aids.COMBINE_WAIT ) continue;
+			if( f.facing == t.facing ) continue;
+			var dx = t.wx - f.wx;
+			if( (dx > 0 && f.facing <= 0) || (dx < 0 && f.facing >= 0) ) continue;
+			var adx = Math.abs(dx);
+			if( adx < 800 || adx > 1600 ) continue;
+			var ady = Math.abs(t.wy - f.wy);
+			if( ady > 500 ) continue;
+			var adz = Math.abs(t.wz - f.wz);
+			if( adz > 800 ) continue;
+			var totalDist = Std.int(adx + ady);
+			if( totalDist < bd ) {
+				bd = totalDist;
+				best = t;
+			}
+		}
+		return best;
+	}
+
+	/** 查找最近的存活敌方斗士 */
+	public function findNearestEnemy(f:Fighter):Null<Fighter> {
+		var best:Fighter = null;
+		var bd = 1e9;
+		for( t in fighters ) {
+			if( t == f || t.gone() || t.dead || t.hp <= 0 ) continue;
+			if( t.team == f.team ) continue;
+			var dx = t.wx - f.wx;
+			var dy = t.wy - f.wy;
+			var d = dx * dx + dy * dy;
+			if( d < bd ) {
+				bd = d;
 				best = t;
 			}
 		}
@@ -1462,25 +1634,30 @@ class Battle {
 				w.dmg = 50;
 				w.piercing = true;
 				kd.res.SoundBank.playSe("Dash");
-			case 2: // SHOOT3: 坚果球 (高跳抛物线)
+			case 2: // SHOOT3: 坚果球 (高空重力下砸)
 				w.y = (24 + Std.int(Math.random() * 56)) * 100;
-				w.z = -8000;
+				w.z = -9200;
 				w.vx = 750 * dirS;
 				w.vy = Std.int(Math.random() * 100) - 50;
 				w.vz = -(Std.int(Math.random() * 10) + 1) * 30;
 				w.az = 30;
 				w.dmg = 75;
 				kd.res.SoundBank.playSe("Jump01");
-			case 3: // SHOOT4: 圆环波浪球
+			case 3: // SHOOT4: 圆环波浪球 (地面 X-Y 水平二维正弦回旋)
 				w.y = 5600;
+				w.z = -1200;
 				w.vx = 150 * dirS;
-				w.vy = 0; w.vz = 0; w.az = 0;
+				w.ax = 30 * dirS;
+				var up = (Std.random(2) == 0);
+				w.vy = (up ? 300 : -300);
+				w.ay = (up ? -20 : 20);
+				w.vz = 0; w.az = 0;
 				w.dmg = 50;
 				w.piercing = true;
 				kd.res.SoundBank.playSe("Dash");
-			default: // SHOOT5: 压缩球 (重击压杀)
+			default: // SHOOT5: 压缩球 (高空超高速重击压杀)
 				w.y = (24 + Std.int(Math.random() * 56)) * 100;
-				w.z = -8000;
+				w.z = -9200;
 				w.vx = 500 * dirS;
 				w.vy = Std.int(Math.random() * 100) - 50;
 				w.vz = -(Std.int(Math.random() * 10) + 1) * 30;
@@ -1490,6 +1667,56 @@ class Battle {
 				kd.res.SoundBank.playSe("Jump01");
 		}
 		weapons.push(w);
+	}
+
+	/** 关卡机关大炮与弹射陷阱 (sub_41D580:20689 #ETCDATA) */
+	function tickStageEtcData() {
+		if( map == null || map.etcData == null || map.etcData.triggers == null || map.etcData.triggers.length == 0 ) return;
+		for( f in fighters ) {
+			if( f.gone() || f.airborne || f.actionId == Aids.DEAD_GONE || f.actionId == Aids.READY || f.actionId == Aids.VICTORY ) continue;
+			var tx = Std.int(Math.floor(f.wx / 800.0));
+			var ty = Std.int(Math.floor(f.wy / 800.0));
+			for( trig in map.etcData.triggers ) {
+				var v5 = trig.tx - tx;
+				if( (v5 == 0 || v5 == -1) && ty == trig.ty ) {
+					var targets = map.etcData.targets;
+					if( targets == null || targets.length == 0 ) break;
+					var slot = trig.targetSlot;
+					if( slot == 0 ) {
+						slot = Std.random(targets.length) + 1;
+					}
+					var tgt = null;
+					if( slot > 0 && slot <= targets.length ) {
+						tgt = targets[slot - 1];
+					} else {
+						tgt = targets[0];
+					}
+					if( tgt != null ) {
+						f.wx = tgt.dx * 100;
+						f.wy = tgt.dy * 100;
+						f.wz = tgt.dz * 100;
+						f.facing = (tgt.dir == 1) ? 1 : -1;
+						f.airborne = true;
+						var action = (tgt.flightAction == 2 || tgt.flightAction == 141) ? Aids.CANNON_FLIGHT2 : Aids.CANNON_FLIGHT;
+						f.setStateHard(action);
+						if( action == Aids.CANNON_FLIGHT ) {
+							f.velX = f.facing * 850;
+							f.velY = 0;
+							f.velZ = -100;
+							f.gravity = 25;
+						} else {
+							f.velX = f.facing * 600;
+							f.velY = 0;
+							f.velZ = -200;
+							f.gravity = 30;
+						}
+						f.invuln = 30;
+						kd.res.SoundBank.playSe("Taihou");
+					}
+					break;
+				}
+			}
+		}
 	}
 
 	static inline function intersect(a:{ l:Float, t:Float, r:Float, b:Float }, b:{ l:Float, t:Float, r:Float, b:Float }):Bool {
@@ -1514,5 +1741,86 @@ class Battle {
 		var n = 0;
 		for( f in fighters ) if( f.team == team ) n++;
 		return n;
+	}
+
+	/** Opcode 42 伤害: a4(+344)==0 直读 +284；否则 4*atk/(def*a4/100)，背袭防御×85% (L40434-40453) */
+	function stageBoxDamage(f:Fighter, box:kd.parsers.Types.StageAttackBox, dir:Int):Int {
+		if( box.defScale == 0 ) return box.damage;
+		var d = defenseStat(f);
+		if( dir == f.facing ) d = Std.int(d * 85 / 100);
+		if( d <= 0 ) d = 1;
+		var scaled = Std.int(d * box.defScale / 100);
+		if( scaled <= 0 ) scaled = 1;
+		var dmg = Std.int(4 * box.damage / scaled);
+		return dmg <= 0 ? 1 : dmg;
+	}
+
+	/** 关卡机关攻击判定盒检测 (IDA sub_448929 / sub_474234 / Opcode 42) */
+	public function tickStageAttackBoxes() {
+		if( stage == null || stage.vm == null ) return;
+		var vm = stage.vm;
+		for( obj in vm.objects ) {
+			var box = obj.attackBox;
+			if( box == null || !box.active ) continue;
+
+			var ox = obj.x * 100;
+			var oy = obj.y * 100;
+			var oz = obj.z * 100;
+
+			var minX = ox + box.x1 * 100;
+			var maxX = ox + box.x2 * 100;
+			if( minX > maxX ) { var t = minX; minX = maxX; maxX = t; }
+
+			for( fi in 0...fighters.length ) {
+				var f = fighters[fi];
+				if( f.gone() || f.dead || f.actionId == Aids.DEAD_GONE || f.actionId == Aids.READY || f.actionId == Aids.VICTORY ) continue;
+				if( f.invuln > 0 ) continue;
+				if( fi < obj.cooldowns.length && obj.cooldowns[fi] > 0 ) continue;
+
+				// 1. 物理纵深检查 (z1, z2 代表地面物理 Y 轴容差)
+				var depthOk = (f.wy >= oy + box.z1 * 100 && f.wy <= oy + box.z2 * 100);
+				if( !depthOk ) continue;
+
+				// 2. 2D 投影面 AABB 相交检查
+				// 2. 2D 投影面 AABB 相交检查
+				var fMinX = f.wx - 1600;
+				var fMaxX = f.wx + 1600;
+
+				// 机关高度盒: 以 obj.z 为基准叠加 (y1, y2) 垂直高度偏移
+				var bMinY = -(obj.z * 100) + box.y1 * 100;
+				var bMaxY = -(obj.z * 100) + box.y2 * 100;
+				if( bMinY > bMaxY ) { var t = bMinY; bMinY = bMaxY; bMaxY = t; }
+
+				// 斗士受击高度: 脚底 wz (向上为负), 头顶 wz - 4800
+				var fMinY = f.wz - 4800;
+				var fMaxY = f.wz;
+				if( fMinY > fMaxY ) { var t = fMinY; fMinY = fMaxY; fMaxY = t; }
+
+				var overlapX = !(fMaxX < minX || fMinX > maxX);
+				var overlapY = !(fMaxY < bMinY || fMinY > bMaxY);
+
+				if( overlapX && overlapY ) {
+					var dir = (f.wx < ox) ? -1 : 1;
+					var dmg = stageBoxDamage(f, box, dir);
+					if( !kd.core.Config.terrainDamage ) dmg = 0;
+					if( f.battle == null ) f.battle = this;
+					if( box.guardable && f.actionId == Aids.GUARD ) {
+						// 可格挡 (SHOOT1 a3=1): 走 407756 防御块 — 成功无弹字
+						f.hurt(dmg, f, box.hitType);
+					} else {
+						// 机关命中: sub_448929 L40480 → 407756, 倒地须 forceState 击飞
+						f.hurtFromStage(dmg, box.hitType, dir);
+					}
+					if( fi < obj.cooldowns.length ) {
+						obj.cooldowns[fi] = (box.cooldown > 0) ? box.cooldown : 120;
+					}
+					if( f.hp <= 0 && onKo != null ) onKo(f);
+					// Opcode 4 槽 3 = 攻击盒命中跳表 (sub_48DC76)；dest<0 为贯通不跳
+					if( obj.collisionSlots != null && obj.collisionSlots.length > 2 && obj.collisionSlots[2] >= 0 ) {
+						vm.fireCollision(obj, 2);
+					}
+				}
+			}
+		}
 	}
 }

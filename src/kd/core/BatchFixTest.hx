@@ -298,8 +298,8 @@ class BatchFixTest {
 			f.input.left = false;
 			@:privateAccess f.tickState();
 			f.commitState();
-			check("未按住方向键捡武器安全回 IDLE", f.actionId == Aids.IDLE);
-			check("捡武器回 IDLE 时清空 dashFlag", !f.dashFlag);
+			check("捡武器 +237 仍立则续跑 (C 27/28 → +237?10:3)", f.actionId == Aids.RUN);
+			check("捡武器出口不清 dashFlag", f.dashFlag);
 		}
 
 		// 14. 测试带特殊投掷技能角色(真一, 0x1E/0x1F)投掷分派与退出
@@ -711,7 +711,7 @@ class BatchFixTest {
 			f.airborne = true;
 			@:privateAccess f.landDispatch();
 			f.commitState();
-			check("跳跃落地后 dashFlag 清零", !f.dashFlag);
+			check("跳跃落地后 dashFlag 按 C 保留 (+237 落地不清)", f.dashFlag);
 
 			// 举起倒地敌人
 			var victim = new Fighter();
@@ -746,7 +746,10 @@ class BatchFixTest {
 			hime.commitState();
 			check("姬山触地进入 Aids.HIT2 (13)", hime.actionId == Aids.HIT2 && !hime.airborne);
 
-			// 落地第 1 帧检测输入缓冲触发取消
+			// 落地取消窗 +444≥2: 先推进到 tick 2 再消费缓冲
+			@:privateAccess hime.tick();
+			hime.commitState();
+			hime.input.recentB = true;
 			@:privateAccess hime.tick();
 			hime.commitState();
 			check("轻按B落地后输入缓冲成功触发 BAKURETSU_KICK (146)", hime.actionId == Aids.BAKURETSU_KICK);
@@ -806,6 +809,7 @@ class BatchFixTest {
 			@:privateAccess b.pinVictory();
 			winner.commitState();
 			check("地面稳定后胜者顺利进入 VICTORY (81) 播放重击大叫定格", winner.actionId == Aids.VICTORY);
+			Battle.inputLock = false;
 		}
 
 		// 34. 测试阿力 (charId=4, type=1) 在空中下落时不持有特技 9，按拳不出 Action 152
@@ -967,6 +971,7 @@ class BatchFixTest {
 			// 后续 tick 再次执行 checkFinish
 			b.checkFinish();
 			check("后续 checkFinish 不会将胜者强制打回 IDLE，维持 VICTORY", winner.actionId == Aids.VICTORY);
+			Battle.inputLock = false;
 		}
 
 		// 40. 测试场景 12 特殊球模式与落地停转闪烁消亡 (BALLLOST)
@@ -1039,6 +1044,1169 @@ class BatchFixTest {
 			cpu.actionId = Aids.STOMP_STAND;
 			@:privateAccess brain.navigate(cpu.input);
 			check("CPU在 STOMP_STAND 状态下会主动输入攻击键", cpu.input.pressedA || cpu.input.pressedB);
+		}
+
+		// 41. 测试必杀技专属音效映射与 Karaburi 音效豁免
+		{
+			check("BAKURETSU_KICK (146) 注册专属音效", Fighter.hasCustomAttackSe(Aids.BAKURETSU_KICK));
+			check("SPIN_ATTACK (147) 注册专属音效", Fighter.hasCustomAttackSe(Aids.SPIN_ATTACK));
+			check("TORNADO_ATTACK (149) 注册专属音效", Fighter.hasCustomAttackSe(Aids.TORNADO_ATTACK));
+			check("HIGH_SPIN_KICK (150) 注册专属音效", Fighter.hasCustomAttackSe(Aids.HIGH_SPIN_KICK));
+			check("RYUBI_KICK (154) 注册专属音效", Fighter.hasCustomAttackSe(Aids.RYUBI_KICK));
+			check("BAKUMA_KICK (155) 注册专属音效", Fighter.hasCustomAttackSe(Aids.BAKUMA_KICK));
+			check("TENSATSU_PUNCH (156) 注册专属音效", Fighter.hasCustomAttackSe(Aids.TENSATSU_PUNCH));
+			check("BOMB_PUNCH (158) 注册专属音效", Fighter.hasCustomAttackSe(Aids.BOMB_PUNCH));
+			check("HEADBUTT (164) 注册专属音效", Fighter.hasCustomAttackSe(Aids.HEADBUTT));
+			check("TELEPORT (200) 注册专属音效", Fighter.hasCustomAttackSe(Aids.TELEPORT));
+			check("COMBINE_ATTACK (85) 注册专属音效", Fighter.hasCustomAttackSe(Aids.COMBINE_ATTACK));
+
+			var f = new Fighter();
+			f.actionId = Aids.IDLE;
+			f.type = 0;
+			@:privateAccess f.applyStrikeEntry(Aids.TENSATSU_PUNCH);
+			check("TENSATSU_PUNCH 入场设置正确初速 (velX = 50*facing, velZ = -280, g = 30)",
+				f.velX == 50 * f.facing && f.velZ == -280 && f.gravity == 30);
+		}
+
+		// 42. 测试同队合体技索敌 (sub_465E7E) 与 Action 82 待机进入
+		{
+			var b = new Battle();
+			b.map = map;
+			var f1 = new Fighter();
+			f1.battle = b;
+			f1.team = 0;
+			f1.wx = 10000; f1.wy = 5000; f1.wz = 0;
+			f1.facing = 1; // 朝右
+			f1.actionId = Aids.WALK;
+			f1.input = new PlayerInput(0);
+
+			var f2 = new Fighter();
+			f2.battle = b;
+			f2.team = 0;
+			f2.wx = 11200; f2.wy = 5000; f2.wz = 0; // 距离 1200 (12px, 在 800..1600 内)
+			f2.facing = -1; // 朝左 (朝向相反)
+			f2.actionId = Aids.IDLE;
+			f2.input = new PlayerInput(1);
+
+			b.fighters = [f1, f2];
+
+			var partner = b.findCombinePartner(f1);
+			check("findCombinePartner 正确匹配相向面对面的同伴", partner == f2);
+
+			// f1 向右走近 f2
+			f1.input.right = true;
+			@:privateAccess f1.handleGroundInput(true);
+			f1.commitState();
+			f2.commitState();
+
+			check("相互靠近后双方进入 Aids.COMBINE_WAIT (82)",
+				f1.actionId == Aids.COMBINE_WAIT && f2.actionId == Aids.COMBINE_WAIT);
+			check("双方互为 partnerTarget", f1.partnerTarget == f2 && f2.partnerTarget == f1);
+			check("领队标志正确设置 (f1 领队, f2 跟随)", f1.isCombineLeader == true && f2.isCombineLeader == false);
+		}
+
+		// 43. 测试 Action 82 按 A 触发 Action 85，瞬移换位与冲天起飞
+		{
+			var b = new Battle();
+			b.map = map;
+			var f1 = new Fighter();
+			f1.battle = b;
+			f1.team = 0;
+			f1.wx = 10000; f1.wy = 5000; f1.wz = 0;
+			f1.facing = 1;
+			f1.actionId = Aids.COMBINE_WAIT;
+			f1.isCombineLeader = true;
+
+			var f2 = new Fighter();
+			f2.battle = b;
+			f2.team = 0;
+			f2.wx = 11200; f2.wy = 5000; f2.wz = 0;
+			f2.facing = -1;
+			f2.actionId = Aids.COMBINE_WAIT;
+			f2.isCombineLeader = false;
+
+			f1.partnerTarget = f2;
+			f2.partnerTarget = f1;
+			b.fighters = [f1, f2];
+
+			// f1 按 A 键触发出招
+			f1.punchAttack();
+			f1.commitState();
+			f2.commitState();
+
+			check("按 A 键双方进入 Aids.COMBINE_ATTACK (85)",
+				f1.actionId == Aids.COMBINE_ATTACK && f2.actionId == Aids.COMBINE_ATTACK);
+
+			// tick 1..60: 瞬移换位
+			f1.animTick = 1;
+			@:privateAccess f1.tickState();
+			check("Action 85 前段 animTick <= 60 在地面瞬移", f1.airborne == false);
+
+			// tick 61: 冲天起飞
+			f1.animTick = 61;
+			@:privateAccess f1.tickState();
+			check("Action 85 animTick 61 冲天起飞 (velZ = -1200, g = 30, airborne = true)",
+				f1.velZ == -1200 && f1.gravity == 30 && f1.airborne == true);
+
+			var ab = f1.attackBox();
+			check("Action 85 升空后具有 32x32 全身攻击判定包", ab != null);
+		}
+
+		// 44. 测试 Action 82 按 B 键取消脱离
+		{
+			var b = new Battle();
+			b.map = map;
+			var f1 = new Fighter();
+			f1.battle = b;
+			f1.team = 0;
+			f1.actionId = Aids.COMBINE_WAIT;
+			f1.facing = 1;
+
+			var f2 = new Fighter();
+			f2.battle = b;
+			f2.team = 0;
+			f2.actionId = Aids.COMBINE_WAIT;
+			f2.facing = -1;
+
+			f1.partnerTarget = f2;
+			f2.partnerTarget = f1;
+			b.fighters = [f1, f2];
+
+			f1.kickAttack();
+			f1.commitState();
+			f2.commitState();
+
+			check("按 B 键退出 COMBINE_WAIT，脱离合体并起跳",
+				f1.actionId != Aids.COMBINE_WAIT && f2.actionId != Aids.COMBINE_WAIT);
+			check("按 B 键取消后解除 partnerTarget 引用",
+				f1.partnerTarget == null && f2.partnerTarget == null);
+		}
+
+		// 45. 测试 CpuBrain 在 Action 82 中主动按 A 触发合体
+		{
+			var b = new Battle();
+			b.map = map;
+			var cpu = new Fighter();
+			cpu.battle = b;
+			cpu.team = 0;
+			cpu.actionId = Aids.COMBINE_WAIT;
+			cpu.animTick = 10;
+			cpu.input = new PlayerInput(0);
+
+			var teammate = new Fighter();
+			teammate.battle = b;
+			teammate.team = 0;
+			teammate.actionId = Aids.COMBINE_WAIT;
+			cpu.partnerTarget = teammate;
+			teammate.partnerTarget = cpu;
+			b.fighters = [cpu, teammate];
+
+			var brain = new kd.fighter.CpuBrain(cpu, 2);
+			brain.tick();
+			check("CPU在 COMBINE_WAIT 待机 animTick >= 10 时主动按下 A 键", cpu.input.pressedA == true);
+		}
+
+		// 46. 测试特技 0x82 (130 ねっけつこうは) 队友阵亡属性永久增幅与 ALL Up!! 气泡
+		{
+			var b = new Battle();
+			b.map = map;
+			var f1 = new Fighter();
+			f1.battle = b;
+			f1.team = 0;
+			f1.specials = [130]; // 0x82 ねっけつこうは
+			f1.punch = 40;
+			f1.defense = 40;
+
+			var f2 = new Fighter();
+			f2.battle = b;
+			f2.team = 0;
+			f2.dead = true;
+			f2.actionId = Aids.DEAD_GONE;
+
+			b.fighters = [f1, f2];
+			b.onFighterGone(f2);
+
+			// sub_42511B: punch 增幅 10 + 25 * 40 / 100 = 20 -> punch 变成 60
+			// defense 增幅 (10 + 25 * 40 / 100) / 4 = 20 / 4 = 5 -> defense 变成 45
+			check("0x82 特技持有者在队友阵亡时攻击属性获得永久增幅 (40 -> 60)", f1.punch == 60);
+			check("0x82 特技持有者在队友阵亡时防御属性获得永久增幅 (40 -> 45)", f1.defense == 45);
+			var hasAllUpFx = false;
+			for( e in b.fx ) {
+				if( e.owner == f1 && e.type == 15 ) hasAllUpFx = true;
+			}
+			check("0x82 属性增幅时生成 ALL Up!! 特效气泡 (type 15)", hasAllUpFx);
+		}
+
+		// 47. 测试特技 0x88 (136 こうかが２ばい) 道具大师双倍拾取效果
+		{
+			var b = new Battle();
+			b.map = map;
+			var f = new Fighter();
+			f.battle = b;
+			f.specials = [136]; // 0x88 こうかが２ばい
+			f.punch = 20;
+			f.defense = 20;
+			b.fighters = [f];
+
+			// 吃道具 1 (DEF Up!! 基础 15 * 2 = 30)
+			var it1 = { x: 100.0, y: 100.0, z: 0, type: 1, age: 0 };
+			b.items = [it1];
+			b.consumeItem(f, it1);
+			check("0x88 特技使吃道具防御增量翻倍 (20 -> 50)", f.defense == 50);
+
+			// 吃道具 19 (单项属性 +15 * 2 = 30)
+			var prevTotal = f.punch + f.kick + f.thw + f.weapon;
+			var it19 = { x: 100.0, y: 100.0, z: 0, type: 19, age: 0 };
+			b.items = [it19];
+			b.consumeItem(f, it19);
+			var newTotal = f.punch + f.kick + f.thw + f.weapon;
+			check("0x88 特技使道具 19 增量翻倍 (+30)", newTotal - prevTotal == 30);
+		}
+
+		// 48. 测试系统 SE 60 槽全表映射与蓄力技音效规范
+		{
+			check("seNameFor(14) == Explosion01", Fighter.seNameFor(14) == "Explosion01");
+			check("seNameFor(19) == Down02 (电网轻机关)", Fighter.seNameFor(19) == "Down02");
+			check("seNameFor(54) == LvUp!!", Fighter.seNameFor(54) == "LvUp!!");
+			check("seNameFor(59) == Teleport", Fighter.seNameFor(59) == "Teleport");
+			check("CHARGE_PUNCH_CHARGE 注册为专属音效", Fighter.hasCustomAttackSe(Aids.CHARGE_PUNCH_CHARGE));
+			check("AURA_PUNCH_CHARGE 注册为专属音效", Fighter.hasCustomAttackSe(Aids.AURA_PUNCH_CHARGE));
+		}
+
+		// 49. 测试规则配置项 (comboMove / terrainDamage / deathTerrain) 战斗门控
+		{
+			Battle.inputLock = false;
+			var b = new Battle();
+			b.map = map;
+			var f1 = new Fighter();
+			f1.battle = b;
+			f1.team = 0;
+			f1.facing = 1;
+			f1.wx = 1000;
+			f1.actionId = Aids.WALK;
+
+			var f2 = new Fighter();
+			f2.battle = b;
+			f2.team = 0;
+			f2.facing = -1;
+			f2.wx = 2000; // 间距 1000
+			f2.actionId = Aids.WALK;
+			b.fighters = [f1, f2];
+
+			// comboMove 为 false 时屏蔽合体索敌
+			kd.core.Config.comboMove = false;
+			check("Config.comboMove 为 false 时禁止触发合体索敌", b.findCombinePartner(f1) == null);
+
+			// comboMove 恢复为 true
+			kd.core.Config.comboMove = true;
+			check("Config.comboMove 为 true 时允许触发合体索敌", b.findCombinePartner(f1) == f2);
+
+			// terrainDamage 为 false 时伤害地面不扣血
+			kd.core.Config.terrainDamage = false;
+			f1.hp = 100;
+			var def:kd.parsers.Types.DamageFloorEntry = {
+				id: 1, damageType: 1, seType: 0, seNo: 19, damageBase: 30, damageLvFactor: 0, damageLvDivisor: 1,
+				flags: 3, modes: [21, 0, 11, 0, 0, 11], maxVx: 300, maxVy: 0,
+				vx: 200, vy: 0, vh: -200, gx: 0, gy: 0, gh: 30
+			};
+			f1.applyDamageFloor(def);
+			check("Config.terrainDamage 为 false 时伤害地板不扣 HP", f1.hp == 100);
+			check("Config.terrainDamage 为 false 时仍产生击飞物理位移", f1.airborne == true && f1.velX != 0);
+
+			kd.core.Config.terrainDamage = true;
+
+			// deathTerrain 为 false 时坠落坑底不致死出局
+			kd.core.Config.deathTerrain = false;
+			f1.actionId = Aids.FALL;
+			f1.airborne = true;
+			f1.wz = 4000; // 超过 PIT_KO_DEPTH (3200)
+			f1.koDone = false;
+			f1.dead = false;
+			f1.wx = 1600;
+			f1.wy = 0;
+			// 触发下落检测 (在地图 (16,0) 格临时置为 PIT cell)
+			var pitCell = map.cellOf(16, 0);
+			var oldTerrain = pitCell.terrainType;
+			var oldHeight = pitCell.height;
+			pitCell.terrainType = 7;
+			pitCell.height = 255;
+			f1.physics(map, null);
+			pitCell.terrainType = oldTerrain;
+			pitCell.height = oldHeight;
+			check("Config.deathTerrain 为 false 时坠落深坑不判定死亡出局", f1.dead == false);
+			check("Config.deathTerrain 为 false 时重生重置空中状态", f1.wz == -17600);
+
+			kd.core.Config.comboMove = true;
+			kd.core.Config.terrainDamage = true;
+			kd.core.Config.deathTerrain = true;
+			Battle.inputLock = false;
+		}
+
+		// 50. 测试传送带与地面推力对静止/滚动武器的作用
+		{
+			var b = new Battle();
+			b.map = map;
+			var w = new WeaponEnt(b);
+			w.state = kd.core.WeaponEnt.LIE;
+			w.x = 1000;
+			w.y = 1000;
+
+			var oldX = w.x;
+			w.update();
+			// 武器不受传送带 vx (仅坡度); 无坡时坐标不变
+			check("静止武器在无坡地面不因传送带位移", w.x == oldX || map.pushVx(Std.int(w.x / 100), Std.int(w.y / 100)) == 0);
+		}
+
+		// 51. 测试 StageData.parseInfo 保留 $1 特殊字模图标 (修复过度清洗)
+		{
+			var sample = "// 注释\n#NAME ﾃｽﾄｽﾃｰｼﾞ\n#HELP これは $1 ﾃｽﾄです\\n2行目";
+			var info = StageData.parseInfo(1, sample);
+			check("parseInfo 应保留 $1 图标代码", info.help.indexOf("$1") >= 0);
+			check("parseInfo 换行符 \\n 应正确转义为换行", info.help.indexOf("\n") >= 0);
+		}
+
+		// 52. 测试 StageData.parseObj 解析 BgmFileName 与 StartLine
+		{
+			var s10Txt = "#INIT\nBgmFileName, Stage03.wav\nStartPos, 304\nLoadBmp, Stage\\Stage10_Obj.bmp\n#INITEND\n";
+			var o10 = StageData.parseObj(s10Txt);
+			check("parseObj 应成功解析 BgmFileName", o10.bgmFileName == "Stage03.wav");
+			check("parseObj 应成功解析 StartPos", o10.startPos == 304);
+
+			var s07Txt = "#INIT\nStartLine, 48, 48, 16\nLoadBmp, Stage\\Stage07_Obj.bmp\n#INITEND\n";
+			var o07 = StageData.parseObj(s07Txt);
+			check("parseObj 应成功解析 StartLine", o07.startLine != null && o07.startLine.minY == 48 && o07.startLine.boundZ == 16);
+		}
+
+		// 53. 测试 StageData.parseObj 解析 #ETCDATA 大炮与弹射坑
+		{
+			var s03Txt = "#ETCDATA\n0, 59, 1, 1\n1, 415, 15, -64, 1, -1\n#ETCDATAEND\n";
+			var o03 = StageData.parseObj(s03Txt);
+			check("parseObj 应解析 ETCDATA triggers", o03.etcData != null && o03.etcData.triggers.length == 1);
+			check("parseObj trigger 坐标校验 (59, 1)", o03.etcData.triggers[0].tx == 59 && o03.etcData.triggers[0].ty == 1);
+			check("parseObj 应解析 ETCDATA targets", o03.etcData.targets.length == 1);
+			check("parseObj target 坐标校验 (415, 15, -64)", o03.etcData.targets[0].dx == 415 && o03.etcData.targets[0].dz == -64);
+			check("parseObj target flightAction 与 dir 校验 (flightAction=1, dir=-1)", o03.etcData.targets[0].flightAction == 1 && o03.etcData.targets[0].dir == -1);
+		}
+
+		// 54. 测试 StageData.parseObj 解析 #SOUND 关卡独占音效
+		{
+			var s13Txt = "#SOUND\n0, Sound\\Fire.wav\n1, Sound\\Explosion01.wav\n#SOUNDEND\n";
+			var o13 = StageData.parseObj(s13Txt);
+			check("parseObj 应解析 soundPath", o13.soundPath == "Sound\\Explosion01.wav");
+			check("parseObj #SOUND 槽表应含 2 条", o13.sounds != null && o13.sounds.length == 2 && o13.sounds[0].id == 0 && o13.sounds[1].path == "Sound\\Explosion01.wav");
+		}
+
+		// 55. 测试 Battle tickStageEtcData 大炮装填与发射模拟 (朝向左, Action 140)
+		{
+			var b = new Battle();
+			b.map = map;
+			map.etcData = {
+				triggers: [{ tx: 10, ty: 5, targetSlot: 1 }],
+				targets: [{ slot: 1, dx: 200, dy: 30, dz: -64, dir: -1, flightAction: 1 }]
+			};
+			var f = new Fighter();
+			f.battle = b;
+			f.actionId = Aids.IDLE;
+			f.airborne = false;
+			f.wx = 10 * 800 + 400; // 在格 (10, 5) 内
+			f.wy = 5 * 800 + 400;
+			b.fighters = [f];
+			@:privateAccess b.tickStageEtcData();
+			check("大炮触发后角色应被移动到目标 X (dx * 100)", f.wx == 200 * 100);
+			check("大炮触发后角色高度应为目标 Z (dz * 100)", f.wz == -64 * 100);
+			check("大炮触发后角色朝向应为朝左 (facing = -1)", f.facing == -1);
+			check("大炮触发后角色应转为 Action 140 大炮飞行动作", f.airborne && f.actionId == Aids.CANNON_FLIGHT);
+			check("大炮发射应赋予朝左水平高速 velX < 0", f.velX < 0);
+
+			// 55b. 测试大炮右半格 (tx == trig.tx + 1) 触发 (IDA sub_488EAC: (!v5 || v5 == -1))
+			var fRight = new Fighter();
+			fRight.battle = b;
+			fRight.actionId = Aids.IDLE;
+			fRight.airborne = false;
+			fRight.wx = 11 * 800 + 400; // 在右半格 (11, 5) 内
+			fRight.wy = 5 * 800 + 400;
+			b.fighters = [fRight];
+			@:privateAccess b.tickStageEtcData();
+			check("大炮右半格 (tx == trig.tx + 1) 掉入即刻触发发射，无需往左走", fRight.airborne && fRight.actionId == Aids.CANNON_FLIGHT && fRight.wx == 200 * 100);
+		}
+
+		// 56. 测试 Stage03 #PUT ANA extra[1] = -40 像素修正
+		{
+			var s03ObjTxt = "#INIT\nEntryPat, 336, 0, 40, 40, -1, 1,\n#INITEND\n#PUT\n2, 456, 16, 40, *ANA, 0, -40,\n#PUTEND\n";
+			var o03 = StageData.parseObj(s03ObjTxt);
+			check("Stage03 ANA 实例应包含 extra 偏移", o03.instances.length == 1 && o03.instances[0].extra.length >= 2);
+			var inst = o03.instances[0];
+			var anchorY = 128;
+			var computedY = anchorY + inst.y - inst.z + inst.extra[1];
+			check("Stage03 ANA 叠加 dy=-40 后 ScreenY 应精确等于 64px 覆盖黑洞", computedY == 64);
+		}
+
+		// 57. 测试 Stage13 #MOVE GOSUB (Opcode 11) 别名解析与熔岩/电网/地火动画帧
+		{
+			var s13Sample = "#INIT\n"
+				+ "LoadBmp, Stage\\Stage13_Obj.bmp\n"
+				+ "EntryPat, 0,0, 8,84, -1, 3\n"
+				+ "EntryPat, 48,0, 40,88, -1, 3\n"
+				+ "EntryPat, 0,88, 16,32, 0, 6\n"
+				+ "#INITEND\n"
+				+ "#PUT\n"
+				+ "0, 0, 92, 0, *LAVA_L,\n"
+				+ "0, 408, 92, 0, *LAVA_R,\n"
+				+ "0, 40, 92, 0, *LEFT1,\n"
+				+ "0, 400, 92, 0, *RIGHT1,\n"
+				+ "2, 168, 8, 16, *FIRE, 0,0, 1,\n"
+				+ "#PUTEND\n"
+				+ "#MOVE\n"
+				+ "*LAVA_ANIME, 1, 15, 27\n"
+				+ "1, 16, 27,\n"
+				+ "1, 17, 26,\n"
+				+ "255,\n"
+				+ "*LAVA_L,\n"
+				+ "11, *LAVA_ANIME, 255, 2320,\n"
+				+ "255,\n"
+				+ "*LAVA_R, 12, 0,0,3,\n"
+				+ "11, *LAVA_ANIME, 255, 2320,\n"
+				+ "255,\n"
+				+ "*UD_ANIME, 1, 0, 27,\n"
+				+ "1, 1, 27,\n"
+				+ "1, 2, 26,\n"
+				+ "255,\n"
+				+ "*LEFT1,\n"
+				+ "24, 0, 1, 80,\n"
+				+ "11, *UD_ANIME, 255, 100,\n"
+				+ "255,\n"
+				+ "*RIGHT1, 12, 0,0,3,\n"
+				+ "11, *UD_ANIME, 255, 100,\n"
+				+ "255,\n"
+				+ "*FIRE_A,\n"
+				+ "1, 18, 3,\n"
+				+ "1, 19, 3,\n"
+				+ "1, 20, 4,\n"
+				+ "255,\n"
+				+ "#MOVEEND\n";
+			var o13 = StageData.parseObj(s13Sample);
+			check("Stage13 animAliases 应成功解析 LAVA_L -> LAVA_ANIME", o13.animAliases != null && o13.animAliases.get("LAVA_L") == "LAVA_ANIME");
+			check("Stage13 animAliases 应成功解析 LEFT1 -> UD_ANIME", o13.animAliases != null && o13.animAliases.get("LEFT1") == "UD_ANIME");
+			check("Stage13 animFlips 应正确记录 LAVA_R 水平翻转", o13.animFlips != null && o13.animFlips.get("LAVA_R") == true);
+			check("Stage13 animFlips 应正确记录 RIGHT1 水平翻转", o13.animFlips != null && o13.animFlips.get("RIGHT1") == true);
+			var lavaAnim = o13.anims.get("LAVA_ANIME");
+			check("Stage13 LAVA_ANIME 应有 3 帧 (15, 16, 17)", lavaAnim != null && lavaAnim.length == 3 && lavaAnim[0].patIndex == 15 && lavaAnim[2].patIndex == 17);
+			var fireAnim = o13.anims.get("FIRE_A");
+			check("Stage13 FIRE_A 应有火焰动画帧 (18..20)", fireAnim != null && fireAnim.length == 3 && fireAnim[0].patIndex == 18);
+		}
+
+		// 58. 测试 Stage12 躲避球实体与 StageView 动画联动
+		{
+			var sv12 = new kd.stage.StageView(12);
+			var s12Txt = "#INIT\nEntryPat, 0,0, 24,24, 0, -1\n#INITEND\n#PUT\n2, 0,0,1, *BALL, -12,-20, 2\n2, 0,0,1, *DUMMY, -12,-20, 1\n#PUTEND\n#MOVE\n*BALL, 1, 2, 120\n255\n*DUMMY, 1, -1, -1\n#MOVEEND\n";
+			var p12 = StageData.parseObj(s12Txt);
+			@:privateAccess sv12.objData = p12;
+			sv12.vm = new kd.stage.StageVm(p12);
+			@:privateAccess sv12.objTile = h2d.Tile.fromColor(0, 24, 24);
+			@:privateAccess sv12.objRoot = new h2d.Object();
+			@:privateAccess sv12.objSprites = [new h2d.Bitmap(null), new h2d.Bitmap(null)];
+			@:privateAccess sv12.objPatterns = [for( i in 0...20 ) { srcX: 0, srcY: 0, width: 24, height: 24, transp: 0 }];
+
+			@:privateAccess sv12.tickObjs();
+			check("Stage12 *BALL 开局 pat 2", sv12.vm != null && sv12.vm.objects[0].currentPat == 2);
+			check("Stage12 *BALL PUT extra dx=-12 拉出左缘", sv12.objSprites[0].visible && sv12.objSprites[0].x == -12);
+			check("Stage12 *DUMMY 开局 currentPat<0 保持隐藏", sv12.objSprites.length >= 2 && !sv12.objSprites[1].visible);
+		}
+
+		// 59. 测试 StageVm 指令集 (Opcode 11 超时子程序、Opcode 24 变量运算、Opcode 25/26 控制物件、Opcode 40/41 地形修改)
+		{
+			var vmScript = "#INIT\n"
+				+ "EntryPat, 0,0, 16,16, -1, 4\n"
+				+ "#INITEND\n"
+				+ "#PUT\n"
+				+ "0, 10, 20, 0, *CTRL, 0,0, 1\n"
+				+ "0, 0, 0, 0, *WORKER, 0,0, 2\n"
+				+ "#PUTEND\n"
+				+ "#MOVE\n"
+				+ "*SUB1,\n"
+				+ "1, 1, 10,\n"
+				+ "255,\n"
+				+ "*WORKER_ACT,\n"
+				+ "1, 3, 20,\n"
+				+ "255,\n"
+				+ "*CTRL,\n"
+				+ "24, 0, 0, 100,\n"     // v0 = 100
+				+ "24, 0, 1, 50,\n"      // v0 += 50 -> 150
+				+ "11, *SUB1, 255, 5,\n" // 子程序超时 5 ticks
+				+ "26, 2,\n"             // 同步 extra[2]==2 的物件坐标
+				+ "25, -1, 2, *WORKER_ACT,\n" // 重定向 extra[2]==2 的物件执行 *WORKER_ACT
+				+ "41, 2, 3, 4, 5,\n"    // 选区
+				+ "40, -1, -1, 11, 0, 12,\n" // 将选区设为溶岩
+				+ "1, -1, 60,\n"
+				+ "255,\n"
+				+ "*WORKER,\n"
+				+ "1, 0, 100,\n"
+				+ "255,\n"
+				+ "#MOVEEND\n";
+			var pVm = StageData.parseObj(vmScript);
+			check("StageData instructions 解析数量大于 0", pVm.instructions != null && pVm.instructions.length > 0);
+			check("StageData labelPCs 应包含 CTRL、WORKER、SUB1", pVm.labelPCs.exists("CTRL") && pVm.labelPCs.exists("SUB1"));
+
+			var mapData:StageMapData = {
+				version: 2, headerByte13: 0, widthInTiles: 10, heightInTiles: 10,
+				cells: [for( cy in 0...10 ) for( cx in 0...10 ) {
+					x: cx, y: cy, height: 0, terrainType: 1, drawOmit: 0, vx: 0, vy: 0, slope: 0, flags: 0, frictionA: 0, frictionB: 0, damageFloorId: 0, hazardType: 0
+				}],
+				damageFloors: []
+			};
+			var stageMap = new kd.stage.StageMap(mapData, 80);
+			var vm = new kd.stage.StageVm(pVm, stageMap);
+			check("StageVm 初始化后包含 2 个运行时物件", vm.objects.length == 2);
+
+			// tick 1: 执行 CTRL: v0=100 -> v0=150 -> 进入 SUB1(挂起 10 帧, 但 loopTimer=5)
+			vm.update();
+			check("StageVm v0 计算结果为 150", vm.vars[0] == 150);
+			check("StageVm 进入 SUB1 循环，当前图案为 1", vm.objects[0].currentPat == 1);
+			check("StageVm 子程序限时倒计时置为 5", vm.objects[0].loopTimer == 5);
+
+			// 推进 5 ticks，loopTimer 归零，强制跳出 SUB1
+			for( t in 0...5 ) vm.update();
+			// 此时执行 26 同步坐标、25 切换 WORKER、41 选区、40 修改瓦片
+			check("StageVm Opcode 26 同步坐标: WORKER 坐标同步为 CTRL 坐标 (10, 20)", vm.objects[1].x == 10 && vm.objects[1].y == 20);
+			check("StageVm Opcode 25 重定向 WORKER 到 WORKER_ACT，当前图案为 3", vm.objects[1].currentPat == 3);
+			var c = stageMap.cellAt(3, 4);
+			check("StageVm Opcode 40/41 动态将选区内的地块修改为溶岩 (terrainType=12)", c != null && c.terrainType == 12);
+		}
+
+		// 60. 测试 StageAttackBox 与战斗伤害结算 (IDA sub_448929 / sub_474234 / Opcode 42)
+		{
+			var b = new Battle();
+			var sv = new kd.stage.StageView(13);
+			b.stage = sv;
+
+			var atkScript = "#INIT\nEntryPat, 0,0, 16,16, -1, 1\n#INITEND\n#PUT\n0, 100, 20, 0, *FIRE_TRAP, 0,0, 1\n#PUTEND\n#MOVE\n*FIRE_TRAP,\n"
+				+ "42, 1, 0, 15, 0, 0, 120,\n" // hitType=15, cd=120
+				+ "42, 3, 14, 1, 1,\n"          // dmg=14
+				+ "42, 0, 2, -8, -16, 8, 16, -4, 4,\n" // 开启判定盒
+				+ "1, 0, 60,\n"
+				+ "255,\n#MOVEEND\n";
+			var pAtk = StageData.parseObj(atkScript);
+			sv.vm = new kd.stage.StageVm(pAtk);
+			sv.vm.update(); // 运行第一帧，开启攻击盒
+			check("StageVm Opcode 42 成功创建活跃攻击盒，伤害=14，cd=120", sv.vm.objects[0].attackBox != null && sv.vm.objects[0].attackBox.damage == 14);
+
+			var f = new Fighter();
+			f.hp = 100;
+			f.wx = 100 * 100; // X 与机关重合
+			f.wy = 20 * 100;  // Y 与机关重合 (并在纵深 -4..+4 之内)
+			f.wz = 0;
+			f.actionId = Aids.IDLE;
+			b.fighters = [f];
+			var pops = 0;
+			b.onHurt = function(_) pops++;
+
+			b.tickStageAttackBoxes();
+			check("斗士在火柱攻击盒内受到 14 点伤害 (HP: 100 -> 86)", f.hp == 86);
+			check("斗士受到攻击盒命中后切入 Aids.ROLL1 翻滚吹飞", f.actionId == Aids.ROLL1);
+			check("火柱命中写入 lastDamage 并触发 onHurt (伤害数字)", f.lastDamage == 14 && pops == 1);
+			check("机关对该斗士记录 120 帧命中冷却", sv.vm.objects[0].cooldowns[0] == 120);
+
+			// 下一 tick: 冷却中，不再二次扣血
+			b.tickStageAttackBoxes();
+			check("处于冷却期内不发生二次扣血", f.hp == 86);
+		}
+
+		// 61. 测试精灵可见性消除索引空洞 Bug (审查意见 1)
+		{
+			var sv13 = new kd.stage.StageView(13);
+			var sHoleTxt = "#INIT\nEntryPat, 0,0, 16,16, -1, 2\n#INITEND\n#PUT\n"
+				+ "0, 0, 0, 0, *CTRL_HIDE,\n"  // 实例 0: 隐藏控制物件
+				+ "0, 50, 50, 0, *VISIBLE_OBJ,\n" // 实例 1: 正常显示物件
+				+ "#PUTEND\n#MOVE\n*CTRL_HIDE, 1, -1, 100, 255,\n*VISIBLE_OBJ, 1, 0, 100, 255,\n#MOVEEND\n";
+			var pHole = StageData.parseObj(sHoleTxt);
+			@:privateAccess sv13.objData = pHole;
+			@:privateAccess sv13.objTile = h2d.Tile.fromColor(0, 16, 16);
+			@:privateAccess sv13.objRoot = new h2d.Object();
+			@:privateAccess sv13.objSprites = [new h2d.Bitmap(null), new h2d.Bitmap(null)];
+			@:privateAccess sv13.objPatterns = [{ srcX: 0, srcY: 0, width: 16, height: 16, transp: -1 }];
+			sv13.vm = new kd.stage.StageVm(pHole);
+
+			@:privateAccess sv13.tickObjs();
+			check("控制物件实例 0 保持隐藏", !sv13.objSprites[0].visible);
+			check("排在控制物件之后的实例 1 正常显示，未被误清除", sv13.objSprites[1].visible);
+		}
+
+		// 62. 测试 Stage 13 熔岩推进与回退时 damageFloorId / drawOmit 动态跟随 (Opcode 40 prop==10/6/11)
+		{
+			var mapData:StageMapData = {
+				version: 2, headerByte13: 0, widthInTiles: 10, heightInTiles: 10,
+				cells: [for( cy in 0...10 ) for( cx in 0...10 ) {
+					x: cx, y: cy, height: 0, terrainType: 1, drawOmit: 0, vx: 0, vy: 0, slope: 0, flags: 0, frictionA: 0, frictionB: 0, damageFloorId: 0, hazardType: 0
+				}],
+				damageFloors: [
+					{ id: 1, damageType: 6, seType: 0, seNo: 19, damageBase: 10, damageLvFactor: 0, damageLvDivisor: 1, flags: 1, modes: [], maxVx: 0, maxVy: 0, vx: 0, vy: 0, vh: 0, gx: 0, gy: 0, gh: 0 }
+				]
+			};
+			var stMap = new kd.stage.StageMap(mapData, 80);
+			var sLavaTxt = "#INIT\nEntryPat, 0,0, 16,16, -1, 1\n#INITEND\n#PUT\n0, 0, 0, 0, *LAVA_CTRL,\n#PUTEND\n#MOVE\n"
+				+ "*LAVA_CTRL,\n"
+				+ "41, 2, 2, 4, 4,\n"
+				+ "40, -1, -1, 10, 0, 1, 6, 0, 4, 11, 0, 12,\n" // 推进: prop 10->1, prop 6->4, prop 11->12
+				+ "1, 0, 5,\n"
+				+ "41, 2, 2, 4, 4,\n"
+				+ "40, -1, -1, 10, 0, 0, 6, 0, 0, 11, 0, 1,\n"  // 回退: prop 10->0, prop 6->0, prop 11->1
+				+ "1, 0, 5,\n"
+				+ "255,\n#MOVEEND\n";
+			var pLava = StageData.parseObj(sLavaTxt);
+			var vm = new kd.stage.StageVm(pLava, stMap);
+			vm.update(); // 执行推进
+			var c = stMap.cellAt(3, 3);
+			check("Stage 13 熔岩推进: cell.damageFloorId 动态置为 1", c != null && c.damageFloorId == 1);
+			check("Stage 13 熔岩推进: cell.drawOmit 动态置为 4", c != null && c.drawOmit == 4);
+			check("Stage 13 熔岩推进: cell.terrainType 动态置为 12", c != null && c.terrainType == 12);
+			var df = stMap.damageFloorAt(3 * 8 + 4, 3 * 8 + 4);
+			check("Stage 13 熔岩推进后 damageFloorAt 成功解析出 damageFloor 实体", df != null && df.id == 1 && df.damageBase == 10);
+
+			for( t in 0...5 ) vm.update(); // 步进 5 ticks，执行回退
+			check("Stage 13 熔岩回退: cell.damageFloorId 动态清空为 0", c != null && c.damageFloorId == 0);
+			check("Stage 13 熔岩回退: cell.drawOmit 动态清除为 0", c != null && c.drawOmit == 0);
+			check("Stage 13 熔岩回退: cell.terrainType 动态恢复为 1", c != null && c.terrainType == 1);
+		}
+
+		// 63. 测试 Stage 12 特殊球弹道与圆环波浪球 30 ticks S 型蛇行回旋
+		{
+			var b = new Battle();
+			var mapData:StageMapData = {
+				version: 2, headerByte13: 0, widthInTiles: 40, heightInTiles: 10,
+				cells: [for( cy in 0...10 ) for( cx in 0...40 ) {
+					x: cx, y: cy, height: 0, terrainType: 1, drawOmit: 0, vx: 0, vy: 0, slope: 0, flags: 0, frictionA: 0, frictionB: 0, damageFloorId: 0, hazardType: 0
+				}],
+				damageFloors: []
+			};
+			b.map = new kd.stage.StageMap(mapData, 320);
+			b.tick = 150; // 满足开局 120 门槛
+
+			// 触发发射 5 种特技球
+			@:privateAccess b.stage12Timer = 90;
+			@:privateAccess b.stage12Pattern = 2; // SHOOT3 (坚果球)
+			@:privateAccess b.tickStage12Balls();
+			var nutBall = b.weapons[b.weapons.length - 1];
+			check("SHOOT3 坚果球出生高度为高空 92px (z = -9200)", nutBall.z == -9200 && nutBall.specialShoot == 3);
+
+			@:privateAccess b.stage12Timer = 90;
+			@:privateAccess b.stage12Side = 0; // 从左侧发射
+			@:privateAccess b.stage12Pattern = 3; // SHOOT4 (圆环波浪球)
+			@:privateAccess b.tickStage12Balls();
+			var waveBall = b.weapons[b.weapons.length - 1];
+			check("SHOOT4 波浪球初始高度贴地 12px (z = -1200)", waveBall.z == -1200 && waveBall.specialShoot == 4);
+			check("SHOOT4 初始水平初速与初加速度正确 (vx=150, ax=30, |vy|=300, |ay|=20)", waveBall.vx == 150 && waveBall.ax == 30 && Math.abs(waveBall.vy) == 300 && Math.abs(waveBall.ay) == 20);
+
+			var initAx = waveBall.ax;
+			var initAy = waveBall.ay;
+			// 步进 15 ticks，ax 反转
+			for( t in 0...15 ) waveBall.update();
+			check("SHOOT4 步进 15 ticks 后 ax 反转", waveBall.ax == -initAx);
+			// 再步进 15 ticks，ay 反转
+			for( t in 0...15 ) waveBall.update();
+			check("SHOOT4 步进 30 ticks 后 ay 反转", waveBall.ay == -initAy);
+			check("SHOOT4 运行中全程贴地 (z = -1200)", waveBall.z == -1200);
+
+			b.weapons = []; // 清空前序测试球避免 activeFactoryBalls >= 2 门控限制
+			@:privateAccess b.stage12Timer = 90;
+			@:privateAccess b.stage12Pattern = 4; // SHOOT5 (压缩球)
+			@:privateAccess b.tickStage12Balls();
+			var crushBall = b.weapons[b.weapons.length - 1];
+			check("SHOOT5 压缩球出生高度为高空 92px 且 hitType 为 11 (强压重击)", crushBall != null && crushBall.z == -9200 && crushBall.hitType == 11 && crushBall.dmg == 150);
+		}
+
+		// 64. 测试 Stage 12 工厂球深度排序高于远端地面投掷物 (消除遮挡 Bug)
+		{
+			var b = new Battle();
+			var sv12 = new kd.stage.StageView(12);
+			b.stage = sv12;
+
+			var fb = new WeaponEnt(b);
+			fb.active = true;
+			fb.isFactoryBall = true;
+			fb.wtype = 12;
+			fb.y = 5600; // 近处物理 Y
+			b.weapons.push(fb);
+
+			var gw = new WeaponEnt(b);
+			gw.active = true;
+			gw.wtype = 12;
+			gw.state = WeaponEnt.LIE;
+			gw.y = 3000; // 远处地面武器
+			b.weapons.push(gw);
+
+			// 验证物理 Y 比较: 工厂球 5600 严格大于远处地面武器 3000，排序后工厂球位于上层
+			check("工厂球实时物理 Y 大于远处地面投掷物 (5600 > 3000)", fb.y > gw.y);
+		}
+
+		// 65. 测试 Stage 13 火柱判定盒 Action 20 受击与高度投影相交
+		{
+			var b = new Battle();
+			var sv = new kd.stage.StageView(13);
+			b.stage = sv;
+
+			var atkScript = "#INIT\nEntryPat, 0,0, 16,16, -1, 1\n#INITEND\n#PUT\n0, 100, 20, 16, *FIRE_TRAP, 0,0, 1\n#PUTEND\n#MOVE\n*FIRE_TRAP,\n"
+				+ "42, 1, 0, 15, 0, 0, 120,\n" // hitType=15, cd=120
+				+ "42, 3, 14, 1, 1,\n"          // dmg=14
+				+ "42, 0, 2, -8, -32, 8, 0, -4, 4,\n" // 真实火柱判定盒: x1=-8, y1=-32, x2=8, y2=0, z1=-4, z2=4
+				+ "1, 0, 60,\n"
+				+ "255,\n#MOVEEND\n";
+			var pAtk = StageData.parseObj(atkScript);
+			sv.vm = new kd.stage.StageVm(pAtk);
+			sv.vm.update();
+
+			var fGround = new Fighter();
+			fGround.hp = 100;
+			fGround.wx = 100 * 100;
+			fGround.wy = 20 * 100;
+			fGround.wz = 0; // 地面
+			b.fighters = [fGround];
+
+			b.tickStageAttackBoxes();
+			check("地面斗士在火柱判定盒内被击中并切入 Action 20 (Aids.ROLL1)", fGround.actionId == Aids.ROLL1);
+			check("地面斗士被火柱吹飞被赋予向上初速 (velZ = -550)", fGround.velZ == -550);
+
+			// 高空跳跃跃过火柱
+			var fAir = new Fighter();
+			fAir.hp = 100;
+			fAir.wx = 100 * 100;
+			fAir.wy = 20 * 100;
+			fAir.wz = -6000; // 60px 高空 (超过火柱顶部 48px)
+			b.fighters = [fAir];
+			b.tickStageAttackBoxes();
+			check("高空跳跃斗士跳过火柱顶部不被火柱判定盒击中", fAir.hp == 100 && fAir.actionId != Aids.ROLL1);
+		}
+
+		// 66. 测试 Stage 13 火柱 waitTicks == -1 永久休眠与 Opcode 25 正确唤醒/结束时序
+		{
+			var fireScript = "#INIT\nEntryPat, 0,0, 16,16, -1, 1\n#INITEND\n#PUT\n"
+				+ "0, 0, 0, 0, *MAIN,\n"
+				+ "2, 100, 20, 16, *FIRE, 0,0, 1\n"
+				+ "#PUTEND\n#MOVE\n"
+				+ "*MAIN,\n"
+				+ "1, -1, 10,\n" // 等待 10 ticks
+				+ "25, -1, 1, *FIRE_A,\n" // 唤醒子对象 1 喷火
+				+ "1, -1, 20,\n"
+				+ "255,\n"
+				+ "*FIRE,\n"
+				+ "12, -8, -32, 0,\n"
+				+ "1, -1, -1,\n" // 永久休眠 (waitTicks == -1)
+				+ "*FIRE_A,\n"
+				+ "1, 1, 5,\n"   // 喷火持续 5 ticks
+				+ "255,\n#MOVEEND\n";
+			var pFire = StageData.parseObj(fireScript);
+			var vm = new kd.stage.StageVm(pFire);
+			var fireObj = vm.objects[1];
+
+			// 开局步进 5 ticks: 火柱应保持在 1, -1, -1 永久休眠态，不乱跑进 *FIRE_A
+			for( t in 0...5 ) vm.update();
+			check("火柱开局处于 1, -1, -1 永久休眠，currentPat 为 -1 (保持隐藏)", fireObj.currentPat == -1);
+			check("火柱 waitTicks == -1 永久挂起不自增 pc", fireObj.waitTicks == -1);
+
+			// 继续步进 6 ticks (累计 11 ticks): *MAIN 执行 Opcode 25 唤醒火柱进入 *FIRE_A
+			for( t in 0...6 ) vm.update();
+			check("Opcode 25 唤醒后火柱进入 *FIRE_A 开始喷火 (currentPat == 1)", fireObj.currentPat == 1);
+
+			// 步进 6 ticks: 火柱播放完毕遇到 255，回到 *FIRE，再次设置 currentPat == -1 与 waitTicks == -1 永久休眠
+			for( t in 0...6 ) vm.update();
+			check("火柱动画播放完毕遇 255 返回 *FIRE 并再次休眠 (currentPat == -1, waitTicks == -1)", fireObj.currentPat == -1 && fireObj.waitTicks == -1);
+		}
+
+		// 67. 测试人物被扔出 (Action 37) 触地遇熔岩 (damageType >= 2) 立即结算伤害地面，不发生弹跳
+		{
+			var b = new Battle();
+			var mapData:StageMapData = {
+				version: 2, headerByte13: 0, widthInTiles: 40, heightInTiles: 10,
+				cells: [for( cy in 0...10 ) for( cx in 0...40 ) {
+					x: cx, y: cy, height: 0, terrainType: 12, drawOmit: 4, vx: 0, vy: 0, slope: 0, flags: 0, frictionA: 0, frictionB: 0, damageFloorId: 1, hazardType: 2
+				}],
+				damageFloors: [{
+					id: 1, damageType: 6, seType: 0, seNo: 19, damageBase: 10, damageLvFactor: 0, damageLvDivisor: 1, flags: 1,
+					maxVx: 0, maxVy: 0, modes: [21, 21, 11, 0, 0, 11],
+					vx: 300, vy: 0, vh: -600, gx: 0, gy: 0, gh: 30
+				}]
+			};
+			var stMap = new kd.stage.StageMap(mapData, 320);
+			b.map = stMap;
+
+			var f = new Fighter();
+			f.battle = b;
+			f.hp = 100;
+			f.wx = 100 * 100;
+			f.wy = 20 * 100;
+			f.wz = 50; // 即将触地 (地面 groundZ 为 0)
+			f.velZ = 100; // 下落
+			f.airborne = true;
+			f.setStateHard(Aids.LAUNCH_HEAVY); // Action 37 被扔出/重击飞态 (正常地面会首弹 vz=-400)
+			f.stateArg0 = 0; // 反弹计数器
+
+			// 执行物理触地检测
+			@:privateAccess f.integrateZ(stMap, null);
+			check("触地熔岩立即触发 applyDamageFloor，不走 tryLandBounce 弹跳", f.actionId != Aids.LAUNCH_HEAVY && f.actionId == Aids.ROLL5);
+			check("触地熔岩被赋予向上初速 (velZ == -600)", f.velZ == -600);
+			check("触地熔岩扣除 10 点伤害 (hp == 90)", f.hp == 90);
+		}
+
+		// 68. 测试躺着 (倒地状态 Action 44) 受击时正确播放受击/翻滚动画，不被压回 46/47
+		{
+			var b = new Battle();
+			var mapData:StageMapData = {
+				version: 2, headerByte13: 0, widthInTiles: 40, heightInTiles: 10,
+				cells: [for( cy in 0...10 ) for( cx in 0...40 ) {
+					x: cx, y: cy, height: 0, terrainType: 12, drawOmit: 4, vx: 0, vy: 0, slope: 0, flags: 0, frictionA: 0, frictionB: 0, damageFloorId: 1, hazardType: 2
+				}],
+				damageFloors: [{
+					id: 1, damageType: 6, seType: 0, seNo: 19, damageBase: 10, damageLvFactor: 0, damageLvDivisor: 1, flags: 1,
+					maxVx: 0, maxVy: 0, modes: [21, 21, 11, 0, 0, 11],
+					vx: 300, vy: 0, vh: -600, gx: 0, gy: 0, gh: 30
+				}]
+			};
+			b.map = new kd.stage.StageMap(mapData, 320);
+
+			var fLie = new Fighter();
+			fLie.battle = b;
+			fLie.hp = 100;
+			fLie.wx = 100 * 100;
+			fLie.wy = 20 * 100;
+			fLie.wz = 0;
+			fLie.airborne = false;
+			fLie.setStateHard(Aids.HELD_FRONT); // Action 44 仰卧躺地
+
+			// 受到熔岩伤害地面结算 (forceState == true)
+			var df = b.map.damageFloorAt(100, 20);
+			fLie.applyDamageFloor(df);
+			check("躺地斗士受熔岩伤害切入 Action 24 (Aids.ROLL5) 翻滚动画，绝不被压回 46/47 躺地", fLie.actionId == Aids.ROLL5);
+			check("躺地斗士受熔岩伤害被炸飞到空中 (airborne == true)", fLie.airborne);
+
+			// 测试火柱判定盒击中倒地斗士
+			var fLieFire = new Fighter();
+			fLieFire.hp = 100;
+			fLieFire.wx = 100 * 100;
+			fLieFire.wy = 20 * 100;
+			fLieFire.wz = 0;
+			fLieFire.airborne = false;
+			fLieFire.setStateHard(Aids.HELD_SIDE); // Action 45 俯卧躺地
+
+			var sv = new kd.stage.StageView(13);
+			b.stage = sv;
+			var atkScript = "#INIT\nEntryPat, 0,0, 16,16, -1, 1\n#INITEND\n#PUT\n0, 100, 20, 16, *FIRE_TRAP, 0,0, 1\n#PUTEND\n#MOVE\n*FIRE_TRAP,\n"
+				+ "42, 1, 0, 15, 0, 0, 120,\n"
+				+ "42, 3, 14, 1, 1,\n"
+				+ "42, 0, 2, -8, -32, 8, 0, -4, 4,\n"
+				+ "1, 0, 60,\n255,\n#MOVEEND\n";
+			sv.vm = new kd.stage.StageVm(StageData.parseObj(atkScript));
+			sv.vm.update();
+			b.fighters = [fLieFire];
+			b.tickStageAttackBoxes();
+			check("躺地斗士被火柱判定盒击中切入 Action 20 (Aids.ROLL1) 着火翻滚动画", fLieFire.actionId == Aids.ROLL1);
+			check("躺地斗士被火柱判定盒击中被掀起飞向空中 (velZ == -550)", fLieFire.velZ == -550);
+		}
+
+		// 69. 测试人物被熔岩打飞落地进入倒地态，正确装填 getupTimer (>=30 ticks)，绝不秒起
+		{
+			var b = new Battle();
+			var mapData:StageMapData = {
+				version: 2, headerByte13: 0, widthInTiles: 40, heightInTiles: 10,
+				cells: [for( cy in 0...10 ) for( cx in 0...40 ) {
+					x: cx, y: cy, height: 0, terrainType: 12, drawOmit: 4, vx: 0, vy: 0, slope: 0, flags: 1, frictionA: 0, frictionB: 0, damageFloorId: 1, hazardType: 2
+				}],
+				damageFloors: [{
+					id: 1, damageType: 6, seType: 0, seNo: 19, damageBase: 10, damageLvFactor: 0, damageLvDivisor: 1, flags: 1,
+					maxVx: 0, maxVy: 0, modes: [21, 21, 11, 0, 0, 11],
+					vx: 300, vy: 0, vh: -600, gx: 0, gy: 0, gh: 30
+				}]
+			};
+			var stMap = new kd.stage.StageMap(mapData, 320);
+			b.map = stMap;
+
+			var f = new Fighter();
+			f.battle = b;
+			f.hp = 100;
+			f.wx = 100 * 100;
+			f.wy = 20 * 100;
+			f.wz = 0;
+			f.actionId = Aids.IDLE;
+			var df = stMap.damageFloorAt(100, 20);
+			f.applyDamageFloor(df);
+			check("受到熔岩伤害后 getupArmed 保持为 1 (武装就绪)", f.getupArmed == 1);
+
+			// 模拟在空中飞行并触地落在平台上 (进入 Action 44 仰卧倒地)
+			f.airborne = false;
+			f.setStateHard(Aids.HELD_FRONT);
+			@:privateAccess f.loadGetupTimer();
+			check("落地进入倒地态后 getupTimer 成功装填且 >= 30 ticks (非 0 秒起)", f.getupTimer >= 30);
+			check("装填后 getupArmed 成功消费置 0", f.getupArmed == 0);
+
+			// 步进 10 ticks，确认依然处于倒地状态，没有立刻起身
+			for( t in 0...10 ) @:privateAccess f.tickState();
+			check("倒地挣扎期间 (10 ticks 后) 保持倒地态，不立即起立", f.actionId == Aids.HELD_FRONT);
+		}
+
+		// 70. 测试处于其他受击态 (如 Action 35 LAUNCH 或 136 人体弹) 触及熔岩时，强制切到火焰受击态与火焰帧 (176/177)
+		{
+			var b = new Battle();
+			var mapData:StageMapData = {
+				version: 2, headerByte13: 0, widthInTiles: 40, heightInTiles: 10,
+				cells: [for( cy in 0...10 ) for( cx in 0...40 ) {
+					x: cx, y: cy, height: 0, terrainType: 12, drawOmit: 4, vx: 0, vy: 0, slope: 0, flags: 1, frictionA: 0, frictionB: 0, damageFloorId: 1, hazardType: 2
+				}],
+				damageFloors: [{
+					id: 1, damageType: 6, seType: 0, seNo: 19, damageBase: 10, damageLvFactor: 0, damageLvDivisor: 1, flags: 1,
+					maxVx: 0, maxVy: 0, modes: [21, 21, 11, 0, 0, 11],
+					vx: 300, vy: 0, vh: -600, gx: 0, gy: 0, gh: 30
+				}]
+			};
+			var stMap = new kd.stage.StageMap(mapData, 320);
+			b.map = stMap;
+
+			// 处于普通击飞态 (Action 35 LAUNCH)
+			var fLaunch = new Fighter();
+			fLaunch.battle = b;
+			fLaunch.hp = 100;
+			fLaunch.wx = 100 * 100;
+			fLaunch.wy = 20 * 100;
+			fLaunch.wz = 0;
+			fLaunch.airborne = true;
+			fLaunch.setStateHard(Aids.LAUNCH);
+			fLaunch.applyDamageFloor(stMap.damageFloorAt(100, 20));
+			check("处于普通击飞态 (Action 35) 掉入熔岩被强制切入 Action 24 (Aids.ROLL5)", fLaunch.actionId == Aids.ROLL5);
+			check("火焰伤害强制换态后人物帧立即更新为火焰帧 176/177", fLaunch.frameId == 176 || fLaunch.frameId == 177);
+
+			// 处于人体投掷物飞行态 (Action 136 BODY_PROJECTILE)
+			var fThrown = new Fighter();
+			fThrown.battle = b;
+			fThrown.hp = 100;
+			fThrown.wx = 100 * 100;
+			fThrown.wy = 20 * 100;
+			fThrown.wz = 0;
+			fThrown.airborne = true;
+			fThrown.setStateHard(Aids.BODY_PROJECTILE);
+			fThrown.applyDamageFloor(stMap.damageFloorAt(100, 20));
+			check("处于投掷人体弹态 (Action 136) 掉入熔岩被强制切入 Action 24 (Aids.ROLL5)", fThrown.actionId == Aids.ROLL5);
+			check("人体弹接触熔岩后帧立即被覆写为火焰帧 176/177", fThrown.frameId == 176 || fThrown.frameId == 177);
+		}
+
+		// 71. 测试场景初始武器由 spawnInitial 生成处于高空天降 (state == FLY, z <= -24000, az == 30)
+		{
+			var b = new Battle();
+			var mapData:StageMapData = {
+				version: 2, headerByte13: 0, widthInTiles: 40, heightInTiles: 10,
+				cells: [for( cy in 0...10 ) for( cx in 0...40 ) {
+					x: cx, y: cy, height: 0, terrainType: 1, drawOmit: 0, vx: 0, vy: 0, slope: 0, flags: 0, frictionA: 0, frictionB: 0, damageFloorId: 0, hazardType: 0
+				}],
+				damageFloors: []
+			};
+			b.map = new kd.stage.StageMap(mapData, 320);
+
+			var wInit = WeaponEnt.spawnInitial(b);
+			check("开局武器初态为 FLY 掉落状态", wInit.state == WeaponEnt.FLY);
+			check("开局武器出生在高空 (z <= -24000)", wInit.z <= -24000);
+			check("开局武器带有向下的重力加速度 (az == 30)", wInit.az == 30);
+			check("开局武器掉落过程中 hitOk 为 false (不误伤斗士)", !wInit.hitOk);
+
+			// 步进 50 ticks，武器受重力自由落体下坠并触地反弹
+			for( t in 0...50 ) wInit.update();
+			check("步进 50 ticks 后武器已下坠接近或达到地面", wInit.z > -24000);
+		}
+
+		// 72. 测试武器被扔进落穴或伤害地块超时闪烁消失，并随机天降刷新新武器
+		{
+			var b = new Battle();
+			var mapData:StageMapData = {
+				version: 2, headerByte13: 0, widthInTiles: 40, heightInTiles: 10,
+				cells: [for( cy in 0...10 ) for( cx in 0...40 ) {
+					x: cx, y: cy, height: 0, terrainType: 12, drawOmit: 0, vx: 0, vy: 0, slope: 0, flags: 1, frictionA: 0, frictionB: 0, damageFloorId: 1, hazardType: 2
+				}],
+				damageFloors: [{
+					id: 1, damageType: 6, seType: 0, seNo: 19, damageBase: 10, damageLvFactor: 0, damageLvDivisor: 1, flags: 1,
+					maxVx: 0, maxVy: 0, modes: [], vx: 0, vy: 0, vh: 0, gx: 0, gy: 0, gh: 0
+				}]
+			};
+			b.map = new kd.stage.StageMap(mapData, 320);
+
+			var w = new WeaponEnt(b);
+			w.active = true;
+			w.wtype = 12;
+			w.state = WeaponEnt.LIE;
+			w.x = 100 * 100;
+			w.y = 20 * 100;
+			w.z = 0;
+			b.weapons.push(w);
+
+			// 步进 49 ticks: hazardTimer 累加，超过 40 ticks 开始闪烁
+			for( t in 0...49 ) w.update();
+			check("武器处于熔岩地块持续累加 hazardTimer (== 49)", w.hazardTimer == 49);
+			check("武器在熔岩中超时开始闪烁 (blink == true)", w.blink);
+
+			// 再步进 60 ticks (累计 109 ticks > 100 阈值): 触发 toRespawn
+			for( t in 0...60 ) w.update();
+			check("超时达到 100 ticks 后武器自动切入 RESPAWN 状态", w.state == WeaponEnt.RESPAWN);
+			check("RESPAWN 期间武器被移至场外避免误触", w.x == -32000 && w.y == -24000);
+
+			// 推进 RESPAWN 计时器归零，验证天降刷新
+			@:privateAccess w.timer = 1;
+			w.update();
+			check("RESPAWN 计时归零后重新转为 FLY 天降态", w.state == WeaponEnt.FLY);
+			check("新刷出的武器从天空高空掉落 (z <= -24000)", w.z <= -24000);
+			check("新刷出的武器带有重力加速度 az == 30", w.az == 30);
+		}
+
+		// 73. parseObj: *this±n 编译为 PC、行内 //、EntryPat transp
+		{
+			var txt = "#INIT\nEntryPat, 0,0, 8,8, -1, 2\nEntryPat, 16,0, 8,8, 0, 1\n#INITEND\n#MOVE\n"
+				+ "*L,\n"
+				+ "24, 7, 0, *this+2, // store return PC\n"
+				+ "17, *SKIP,\n"
+				+ "1, 1, 1,\n"
+				+ "*SKIP,\n"
+				+ "17, *this-4,\n"
+				+ "255,\n#MOVEEND\n";
+			var p = StageData.parseObj(txt);
+			check("EntryPat transp=-1 应保留", p.patterns.length >= 1 && p.patterns[0].transp == -1);
+			check("EntryPat transp=0 应保留", p.patterns.length >= 2 && p.patterns[1].transp == 0);
+			var ins0 = p.instructions[0];
+			check("*this+2 应编译为当前 PC+2", ins0.targetLabel == "this+2" && ins0.targetPC == 2);
+			check("*this+2 应写入 args 槽", ins0.args.length == 3 && ins0.args[2] == 2);
+			var insGoto = p.instructions[3];
+			check("*this-4 应编译为当前 PC-4", insGoto.targetLabel == "this-4" && insGoto.targetPC == insGoto.targetPC && insGoto.targetPC == (3 - 4));
+		}
+
+		// 74. Opcode 40 prop 4/5 相对加减传送带 + Opcode 17 GOTO
+		{
+			var mapData:StageMapData = {
+				version: 2, headerByte13: 0, widthInTiles: 64, heightInTiles: 8,
+				cells: [for( cy in 0...8 ) for( cx in 0...64 ) {
+					x: cx, y: cy, height: 0, terrainType: 1, drawOmit: 0, vx: 0, vy: 0, slope: 0, flags: 0, frictionA: 50, frictionB: 100, damageFloorId: 0, hazardType: 0
+				}],
+				damageFloors: []
+			};
+			var stMap = new kd.stage.StageMap(mapData, 512);
+			var script = "#PUT\n0, 0, 0, 0, *MAIN,\n#PUTEND\n#MOVE\n"
+				+ "*MAIN,\n"
+				+ "41, 3, 0, 30, 2,\n"
+				+ "40, -1, -1, 4, 1, -50,\n"
+				+ "41, 50, 5, 59, 6,\n"
+				+ "40, -1, -1, 4, 1, 50,\n"
+				+ "41, 60, 0, 61, 4,\n"
+				+ "40, -1, -1, 5, 1, 50,\n"
+				+ "17, *HOLD,\n"
+				+ "*HOLD, 1, -1, -1,\n"
+				+ "#MOVEEND\n";
+			var vm = new kd.stage.StageVm(StageData.parseObj(script), stMap);
+			vm.update();
+			var cL = stMap.cellAt(3, 0);
+			var cR = stMap.cellAt(50, 5);
+			var cY = stMap.cellAt(60, 1);
+			check("Opcode 40 prop4 isRel 左带 vx=-50", cL != null && cL.vx == -50);
+			check("Opcode 40 prop4 isRel 右带 vx=+50", cR != null && cR.vx == 50);
+			check("Opcode 40 prop5 isRel 纵带 vy=+50", cY != null && cY.vy == 50);
+			check("pushVx 读 cell.vx 不再走 stage10 硬编码", stMap.pushVx(3 * 8 + 4, 0) == -50);
+			check("Opcode 17 应跳到 *HOLD 并休眠", vm.objects[0].waitTicks == -1);
+		}
+
+		// 75. StartPos / StartLine 战斗装载接线
+		{
+			var b = new Battle();
+			var sv = new kd.stage.StageView(7);
+			sv.stageW = 496;
+			sv.objData = StageData.parseObj("#INIT\nStartPos, 304\nStartLine, 48, 48, 16\n#INITEND\n");
+			b.stage = sv;
+			b.viewW = 320;
+			b.initCamera();
+			check("StartPos=304 → scroll=304-160", b.cameraX == 144);
+			check("StartLine row0=48", b.rowYPx(0) == 48);
+			check("StartLine row1=48", b.rowYPx(1) == 48);
+			check("StartLine row2=16", b.rowYPx(2) == 16);
+		}
+
+		// 76. Opcode 3 面向相对 vx + Opcode 23 IF
+		{
+			var script = "#PUT\n0, 0, 0, 0, *L_INIT,\n#PUTEND\n#MOVE\n"
+				+ "*L_INIT, 31, 1, 2, 2,\n"
+				+ "3, 5, -500,\n"
+				+ "24, 0, 0, 1,\n"
+				+ "23, v0, 0, 1, *HIT,\n"
+				+ "17, *MISS,\n"
+				+ "*HIT, 1, 2, 4,\n"
+				+ "1, -1, -1,\n"
+				+ "*MISS, 1, 9, 4,\n"
+				+ "1, -1, -1,\n#MOVEEND\n";
+			var vm = new kd.stage.StageVm(StageData.parseObj(script));
+			vm.update();
+			check("Opcode 31 L_INIT 置 flipX", vm.objects[0].flipX == 1);
+			check("Opcode 3 op5 在 flipX 时 vx=+500", vm.objects[0].vx == 500);
+			check("Opcode 23 v0==1 跳 *HIT 置 pat=2", vm.objects[0].currentPat == 2);
+		}
+
+		// 77. Opcode 4 碰撞跳表：登记、落地、4,3,-1 卸槽 3
+		{
+			var mapData:StageMapData = {
+				version: 2, headerByte13: 0, widthInTiles: 40, heightInTiles: 8,
+				cells: [for( cy in 0...8 ) for( cx in 0...40 ) {
+					x: cx, y: cy, height: 0, terrainType: 1, drawOmit: 0, vx: 0, vy: 0, slope: 0, flags: 0, frictionA: 50, frictionB: 100, damageFloorId: 0, hazardType: 0
+				}],
+				damageFloors: []
+			};
+			var stMap = new kd.stage.StageMap(mapData, 320);
+			var script = "#PUT\n0, 40, 16, 5, *BALL,\n#PUTEND\n#MOVE\n"
+				+ "*BALL,\n"
+				+ "4, 1, *SCOUT, 2, *LAND, 3, *HIT, 4, *SCOUTY, 5, *HIT, 6, *SCOUTY, 7, *HIT,\n"
+				+ "3, 1,0, 1,0, 1,-500, 1,0, 1,0, 1,0,\n"
+				+ "1, 2, 60,\n"
+				+ "*LAND, 1, 9, 4,\n1, -1, -1,\n"
+				+ "*HIT, 1, 7, 4,\n1, -1, -1,\n"
+				+ "*SCOUT, 1, 3, 4,\n1, -1, -1,\n"
+				+ "*SCOUTY, 1, 4, 4,\n1, -1, -1,\n#MOVEEND\n";
+			var p = StageData.parseObj(script);
+			var arm = p.instructions[0];
+			check("Opcode 4 多目标应写入 14 个 arg (7 对)", arm.args.length == 14);
+			check("Opcode 4 槽 2 dest 为 *LAND PC", arm.args[2] == 2 && arm.args[3] == p.labelPCs.get("LAND"));
+			var vm = new kd.stage.StageVm(p, stMap);
+			vm.update();
+			check("INIT 后槽 2 (落地) 已武装", vm.objects[0].collisionSlots[1] >= 0);
+			vm.update();
+			check("vz<0 且 z<=地面 应跳 *LAND 并卸槽", vm.objects[0].currentPat == 9 && vm.objects[0].collisionSlots[1] == -1);
+
+			var p2 = StageData.parseObj("#PUT\n0, 0, 0, 0, *A,\n#PUTEND\n#MOVE\n*A,\n4, 3, -1,\n1, -1, -1,\n*H, 1, 1, 1,\n#MOVEEND\n");
+			var vm2 = new kd.stage.StageVm(p2);
+			vm2.objects[0].collisionSlots[2] = 99;
+			vm2.update();
+			check("4, 3, -1 应卸攻击盒命中槽", vm2.objects[0].collisionSlots[2] == -1);
+		}
+
+		// Stage12 球: Opcode 42 属性可早于判定盒; 命中走 407756 (弹字 + hitType2→AID34); live Y 混排
+		{
+			var b = new Battle();
+			var sv = new kd.stage.StageView(12);
+			b.stage = sv;
+			var ballScript = "#INIT\nEntryPat, 0,0, 16,16, -1, 1\n#INITEND\n#PUT\n2, 0, 0, 1, *BALL, -12, -20, 2\n#PUTEND\n#MOVE\n*BALL,\n"
+				+ "42, 1, 0, 2, 1, 100, 255, 0, 4,\n"
+				+ "42, 3, 50, 1, 1,\n"
+				+ "42, 0, 3, -10, -18, 10, 2, -4, 4,\n"
+				+ "13, 0, 56, 0, 0,\n"
+				+ "1, 0, 60,\n255,\n#MOVEEND\n";
+			sv.vm = new kd.stage.StageVm(StageData.parseObj(ballScript));
+			sv.vm.update();
+			var box = sv.vm.objects[0].attackBox;
+			check("42,1/3 先于 42,0 仍写入 hitType=2 dmg=50 defScale=100 cd=255",
+				box != null && box.hitType == 2 && box.damage == 50 && box.defScale == 100 && box.cooldown == 255 && box.guardable);
+			check("Stage12 球 live PosY 混排键=5600 (PUT y=0 不得参与)",
+				sv.vm.objects[0].y == 56 && sv.vm.objects[0].depthY() == 5600 && sv.vm.objects[0].inst.y == 0);
+
+			var f = new Fighter();
+			f.hp = 100;
+			f.defense = 25;
+			f.facing = -1;
+			f.wx = 0;
+			f.wy = 56 * 100;
+			f.wz = 0;
+			f.actionId = Aids.IDLE;
+			b.fighters = [f];
+			var pops = 0;
+			b.onHurt = function(_) pops++;
+			b.tickStageAttackBoxes();
+			check("躲避球 4*50/def25=8 点伤害并弹字", f.hp == 92 && f.lastDamage == 8 && pops == 1);
+			check("hitType 2 切入 Aids.LAUNCH_L (34) 而非 LAUNCH/ROLL1", f.actionId == Aids.LAUNCH_L);
+			check("LAUNCH_L 入口速度 vz=-500 (非火柱 -550)", f.velZ == -500);
 		}
 
 		Battle.inputLock = false;

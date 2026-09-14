@@ -23,11 +23,14 @@ class StageView {
 
 	var bgBitmap:h2d.Bitmap;
 	var objRoot:h2d.Object;
-	var objSprites:Array<h2d.Bitmap> = [];
-	var objData:Null<StageObjData>;
+	public var objSprites:Array<h2d.Bitmap> = [];
+	public var objData:Null<StageObjData>;
+	public var vm:Null<StageVm>;
 	var objTile:h2d.Tile;
-	var objPatterns:Array<{ srcX:Int, srcY:Int, width:Int, height:Int }> = [];
+	var objTileOpaque:h2d.Tile;
+	var objPatterns:Array<{ srcX:Int, srcY:Int, width:Int, height:Int, transp:Int }> = [];
 	var tick = 0;
+	public var battle:Null<kd.core.Battle> = null;
 	public var map:Null<StageMap>;
 	public var shadowTile:h2d.Tile;
 	public var charRoot:h2d.Object;
@@ -90,6 +93,7 @@ class StageView {
 		Kd.load('Stage/Stage$n.dat', b -> StageData.parseMap(b), d -> {
 			if( map == null ) map = new StageMap(d, stageW);
 			else map.data = d;
+			if( objData != null ) map.etcData = objData.etcData;
 			done();
 		});
 
@@ -108,6 +112,17 @@ class StageView {
 
 	function setupObjs(o:Null<StageObjData>) {
 		objData = o;
+		if( map != null && o != null ) map.etcData = o.etcData;
+		if( o != null && o.bgmFileName != null ) {
+			var b = o.bgmFileName;
+			if( StringTools.endsWith(b.toLowerCase(), ".wav") ) b = b.substr(0, b.length - 4);
+			kd.res.SoundBank.playBgm(b);
+		}
+		if( o != null ) {
+			vm = new StageVm(o, map, function(se) {
+				playObjSe(se);
+			});
+		}
 		if( o == null || o.patterns.length == 0 && o.instances.length == 0 ) return;
 		// 层序: 背景(0) < 物件 < 角色 (重挂 charRoot 置顶)
 		objRoot = new h2d.Object(root);
@@ -120,24 +135,33 @@ class StageView {
 		var p = StringTools.replace(o.bmpPath, "\\", "/");
 		Kd.load(p, b -> Bmp.parse(b), bmp -> {
 			objTile = Bmp2Tile.get('obj_$p', bmp, bmp.palette, 0);
+			objTileOpaque = Bmp2Tile.get('obj_${p}_op', bmp, bmp.palette, -1);
 			if( bmp != null ) {
 				for( pat in o.patterns ) {
-					var cols = Std.int(bmp.width / pat.width);
+					var pw = pat.width < 0 ? bmp.width : pat.width;
+					var ph = pat.height < 0 ? bmp.height : pat.height;
+					if( pw < 1 ) pw = 1;
+					if( ph < 1 ) ph = 1;
+					var cols = Std.int((bmp.width - pat.srcX) / pw);
 					if( cols < 1 ) cols = 1;
 					var count = pat.numPatterns > 0 ? pat.numPatterns
-						: cols * Std.int(bmp.height / pat.height); // num=−1: 行×列自动
+						: cols * Std.int((bmp.height - pat.srcY) / ph);
 					for( i in 0...count ) {
 						objPatterns.push({
-							srcX: pat.srcX + (i % cols) * pat.width,
-							srcY: pat.srcY + Std.int(i / cols) * pat.height,
-							width: pat.width,
-							height: pat.height
+							srcX: pat.srcX + (i % cols) * pw,
+							srcY: pat.srcY + Std.int(i / cols) * ph,
+							width: pw,
+							height: ph,
+							transp: pat.transp
 						});
 					}
 				}
 			}
 			for( i in 0...o.instances.length ) {
-				var b = new h2d.Bitmap(null, objRoot);
+				var inst = o.instances[i];
+				// 原版 2.5D: type == 2 为关卡前景机关, 挂入 charRoot 参与与角色的 Y 深度混排; 其余为背景物挂 objRoot
+				var parent = (inst.type == 2 && charRoot != null) ? charRoot : objRoot;
+				var b = new h2d.Bitmap(null, parent);
 				b.visible = false;
 				objSprites.push(b);
 			}
@@ -146,46 +170,82 @@ class StageView {
 	}
 }
 
-	/** Stage 10 传送带 1440 ticks 变速周期 (Stage10_Obj.txt *MAIN/*ADD/*DEC) */
-	public static function stage10Cycle(tTick:Int):{ tier:Int, bonus:Int, v0:Int } {
-		var t = tTick % 1440;
-		var tier = 0;
-		if( t < 180 ) tier = 0;
-		else if( t < 360 ) tier = 1;
-		else if( t < 540 ) tier = 2;
-		else if( t < 720 ) tier = 3;
-		else if( t < 900 ) tier = 2;
-		else if( t < 1080 ) tier = 1;
-		else tier = 0;
+	static function playObjSe(se:String) {
+		if( se == null || se == "" ) return;
+		var n = StringTools.replace(se, "\\", "/");
+		if( StringTools.endsWith(n.toLowerCase(), ".wav") ) n = n.substr(0, n.length - 4);
+		var slash = n.lastIndexOf("/");
+		if( slash >= 0 ) n = n.substr(slash + 1);
+		kd.res.SoundBank.playSe(n);
+	}
 
-		var bonus = tier * 50;
-		var v0 = 16 >> tier;
-		return { tier: tier, bonus: bonus, v0: v0 };
+	function patTile(pat:{ srcX:Int, srcY:Int, width:Int, height:Int, transp:Int }):h2d.Tile {
+		var src = (pat.transp < 0 && objTileOpaque != null) ? objTileOpaque : objTile;
+		return src.sub(pat.srcX, pat.srcY, pat.width, pat.height);
 	}
 
 	/** 场景 + 物件动画更新 (30fps: 由外部按半频调用) */
 	public function tickObjs() {
 		tick++;
-		if( stageId == 10 && map != null ) {
-			map.stage10Dynamic = true;
-			var cyc = stage10Cycle(tick);
-			map.stage10BonusVx = cyc.bonus;
-			map.stage10BonusVy = cyc.bonus;
+		if( vm != null ) {
+			vm.update();
 		}
 		if( objRoot == null || objTile == null ) return;
 		var total = objSprites.length;
-		var used = 0;
+
 		for( i in 0...objData.instances.length ) {
 			if( i >= total ) break;
 			var inst = objData.instances[i];
-			var anim = objData.anims.get(inst.animName);
-			if( anim == null || anim.length == 0 ) continue;
+			var sp = objSprites[i];
+			var animName = inst.animName;
+			if( animName != null && StringTools.startsWith(animName, "*") ) animName = animName.substr(1);
+
+			// ---- StageVm 位姿 (所有关卡; currentPat<0 为隐藏/未置帧) ----
+			if( vm != null && i < vm.objects.length ) {
+				var vmObj = vm.objects[i];
+				var activePat = vmObj.currentPat;
+				if( activePat < 0 || activePat >= objPatterns.length ) {
+					sp.visible = false;
+					continue;
+				}
+				var pat = objPatterns[activePat];
+				sp.tile = patTile(pat);
+				var dx = (vmObj.dx != 0) ? vmObj.dx : ((inst.extra != null && inst.extra.length > 0) ? inst.extra[0] : 0);
+				var dy = (vmObj.dy != 0) ? vmObj.dy : ((inst.extra != null && inst.extra.length > 1) ? inst.extra[1] : 0);
+
+				if( vmObj.flipX != 0 || vmObj.isFlipped ) {
+					sp.scaleX = -1;
+					sp.x = Math.floor(vmObj.x + dx + pat.width);
+				} else {
+					sp.scaleX = 1;
+					sp.x = Math.floor(vmObj.x + dx);
+				}
+				sp.scaleY = (vmObj.flipY != 0) ? -1 : 1;
+				if( sp.scaleY < 0 ) sp.y = Math.floor((inst.type == 2 && map != null)
+					? map.anchorY() + vmObj.y - vmObj.z + dy + pat.height
+					: vmObj.y - vmObj.z + dy + pat.height);
+				else if( inst.type == 2 && map != null ) {
+					sp.y = Math.floor(map.anchorY() + vmObj.y - vmObj.z + dy);
+				} else {
+					sp.y = Math.floor(vmObj.y - vmObj.z + dy);
+				}
+				sp.visible = true;
+				continue;
+			}
+
+			// ---- 通用动画解析 (支持 Opcode 11 别名回退) ----
+			var anim = objData.anims.get(animName);
+			if( (anim == null || anim.length == 0) && objData.animAliases != null ) {
+				var alias = objData.animAliases.get(animName);
+				if( alias != null ) anim = objData.anims.get(alias);
+			}
+			if( anim == null || anim.length == 0 ) {
+				sp.visible = false;
+				continue;
+			}
+
 			var activePat = anim[0].patIndex;
-			if( stageId == 10 && inst.animName != null && inst.animName.indexOf("BELTCOMBEYOR") >= 0 ) {
-				var cyc = stage10Cycle(tick);
-				var frameIdx = Std.int(tick / cyc.v0) % anim.length;
-				activePat = anim[frameIdx].patIndex;
-			} else {
+			{
 				var totalDur = 0;
 				for( f in anim ) totalDur += f.durationTicks;
 				if( totalDur <= 0 ) totalDur = 1;
@@ -196,22 +256,38 @@ class StageView {
 					if( cur < acc ) { activePat = f.patIndex; break; }
 				}
 			}
-			if( activePat < 0 || activePat >= objPatterns.length ) continue;
-			var pat = objPatterns[activePat];
-			var sp = objSprites[i];
-			if( stageId == 12 && (inst.animName == "*BALL" || inst.animName == "*DUMMY" || (inst.x == 0 && inst.y == 0)) ) {
+			if( activePat < 0 || activePat >= objPatterns.length ) {
 				sp.visible = false;
 				continue;
 			}
-			sp.tile = objTile.sub(pat.srcX, pat.srcY, pat.width, pat.height);
-			// 世界系坐标 (sub_48977D ScreenX=X-ScrollX): 滚动由 objRoot 统一施加 (updateScroll),
-			// 此处再减 scrollX 即双重滚动, 物件以 2 倍滚速漂移
-			sp.x = Math.floor(inst.x);
-			sp.y = inst.y + inst.z;
+			var pat = objPatterns[activePat];
+
+			// 镜像翻转 (Opcode 12 / 右侧物件)
+			var isFlipped = false;
+			if( objData.animFlips != null && objData.animFlips.get(animName) == true ) isFlipped = true;
+			if( animName.indexOf("RIGHT") >= 0 || animName == "LAVA_R" ) isFlipped = true;
+
+			sp.tile = patTile(pat);
+			var dx = (inst.extra != null && inst.extra.length > 0) ? inst.extra[0] : 0;
+			var dy = (inst.extra != null && inst.extra.length > 1) ? inst.extra[1] : 0;
+
+			if( isFlipped ) {
+				sp.scaleX = -1;
+				sp.x = Math.floor(inst.x + dx + pat.width);
+			} else {
+				sp.scaleX = 1;
+				sp.x = Math.floor(inst.x + dx);
+			}
+			sp.scaleY = 1;
+
+			if( inst.type == 2 && map != null ) {
+				sp.y = Math.floor(map.anchorY() + inst.y - inst.z + dy);
+			} else {
+				sp.y = Math.floor(inst.y - inst.z + dy);
+			}
 			sp.visible = true;
-			used++;
 		}
-		for( i in used...total ) objSprites[i].visible = false;
+		for( i in total...objSprites.length ) objSprites[i].visible = false;
 		objRoot.x = -Math.floor(scrollX);
 	}
 

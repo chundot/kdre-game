@@ -85,6 +85,8 @@ class BattleScene {
 
 		// 场景 (先建: makeFighter 需要挂载角色精灵)
 		stage = new kd.stage.StageView(stageId);
+		stage.battle = battle;
+		battle.stage = stage;
 
 		// 故事模式: 该场 = いちどにたたかうチームすう×2 人同屏 (原版 byte_4B9985 = 2×队伍数, sub_45C064 L47414)
 		var storyMulti = mode == 1 && kd.core.StoryData.battles.length > 0;
@@ -829,7 +831,8 @@ class BattleScene {
 				var ws = weaponSprites[i];
 				if( i >= battle.weapons.length ) { ws.visible = false; continue; }
 				var w = battle.weapons[i];
-				if( !w.active ) { ws.visible = false; continue; }
+				if( !w.active || w.state == kd.core.WeaponEnt.RESPAWN ) { ws.visible = false; continue; }
+				if( w.isFactoryBall && stage != null && stage.stageId == 12 ) { ws.visible = false; continue; }
 				if( w.state == kd.core.WeaponEnt.HELD ) { ws.visible = false; continue; } // 被持: 角色精灵内插层绘制 (sub_44325C 38147 排除)
 				if( ws.parent != stage.charRoot ) stage.charRoot.addChild(ws);
 				var px:Float = w.x / 100.0;
@@ -867,8 +870,8 @@ class BattleScene {
 			for( f in sorted ) {
 				if( f.sprite != null && f.sprite.parent == stage.charRoot ) {
 					var sortY:Float = f.wy;
-					if( f.steppedBy != null ) sortY -= 50; // 被踩者在下层 (防遮挡)
-					else if( f.mountTarget != null || f.actionId == Aids.STOMP_STAND || f.actionId == Aids.ACTION_STOMP_RAPID || f.actionId == Aids.STOMP_HIT || f.actionId == Aids.MOUNT_JUMP ) sortY += 50; // 骑乘者在上层
+					if( f.steppedBy != null ) sortY -= 10000; // 被踩者在下层 (防遮挡, wy 单位为 100/px)
+					else if( f.mountTarget != null || f.actionId == Aids.STOMP_STAND || f.actionId == Aids.ACTION_STOMP_RAPID || f.actionId == Aids.STOMP_HIT || f.actionId == Aids.MOUNT_JUMP ) sortY += 10000; // 骑乘者在上层
 					depthList.push({ y: sortY, obj: f.sprite });
 				}
 			}
@@ -878,6 +881,21 @@ class BattleScene {
 					var ws = weaponSprites[i];
 					if( w.active && w.state != kd.core.WeaponEnt.HELD && ws.visible && ws.parent == stage.charRoot ) {
 						depthList.push({ y: w.y, obj: ws });
+					}
+				}
+			}
+			// 原版 2.5D 深度遮挡 (sub_44325C L38189-38220): PUT type==2 前景机关按 live PosY 混排
+			if( stage.objData != null && stage.objSprites != null ) {
+				for( i in 0...stage.objData.instances.length ) {
+					if( i < stage.objSprites.length ) {
+						var inst = stage.objData.instances[i];
+						var sp = stage.objSprites[i];
+						if( inst.type == 2 && sp.visible && sp.parent == stage.charRoot ) {
+							var realY = inst.y * 100.0;
+							if( stage.vm != null && i < stage.vm.objects.length )
+								realY = stage.vm.objects[i].depthY();
+							depthList.push({ y: realY, obj: sp });
+						}
 					}
 				}
 			}

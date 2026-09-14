@@ -130,10 +130,36 @@ typedef StageObjPattern = {
 	id:Int,
 	srcX:Int, srcY:Int,
 	width:Int, height:Int,
-	numPatterns:Int
+	numPatterns:Int,
+	/** EntryPat token4: 透明键调色板索引; -1=不透明 (sub_49D318 L76192) */
+	transp:Int
 }
 
 typedef StageObjAnimFrame = { count:Int, patIndex:Int, durationTicks:Int }
+
+typedef StageMoveInstruction = {
+	opcode:Int,
+	args:Array<Int>,
+	isVar:Array<Bool>,
+	targetLabel:Null<String>,
+	/** `*LABEL` / `*this±n` 编译后的指令下标 (sub_485ED0) */
+	?targetPC:Null<Int>,
+	/** 与 args 等长：该槽来自 `*LABEL` 时记下表达式，二次扫描写回 PC */
+	?argLabels:Array<Null<String>>
+}
+
+typedef StageAttackBox = {
+	active:Bool,
+	mode:Int,
+	x1:Int, y1:Int, x2:Int, y2:Int, z1:Int, z2:Int,
+	hitType:Int,
+	damage:Int,
+	cooldown:Int,
+	/** Opcode 42 subCmd1 a3 → obj+304；非 0 时可被格挡 (pkt a3+20) */
+	guardable:Bool,
+	/** Opcode 42 subCmd1 a4 → obj+344；0=直读伤害，否则 4*atk/(def*a4/100) */
+	defScale:Int
+}
 
 typedef StageObjInstance = {
 	type:Int,
@@ -142,10 +168,24 @@ typedef StageObjInstance = {
 	extra:Array<Int>
 }
 
+typedef StageEtcData = {
+	triggers:Array<{ tx:Int, ty:Int, targetSlot:Int }>,
+	targets:Array<{ slot:Int, dx:Int, dy:Int, dz:Int, dir:Int, flightAction:Int }>
+}
+
 typedef StageObjData = {
 	startPos:Int,
+	startLine:Null<{ minY:Int, maxY:Int, boundZ:Int }>,
+	bgmFileName:Null<String>,
+	soundPath:Null<String>,
+	?sounds:Array<{ id:Int, path:String }>,
 	bmpPath:Null<String>,
 	patterns:Array<StageObjPattern>,
 	instances:Array<StageObjInstance>,
-	anims:Map<String, Array<StageObjAnimFrame>>
+	anims:Map<String, Array<StageObjAnimFrame>>,
+	?animAliases:Map<String, String>,
+	?animFlips:Map<String, Bool>,
+	?instructions:Array<StageMoveInstruction>,
+	?labelPCs:Map<String, Int>,
+	etcData:StageEtcData
 }

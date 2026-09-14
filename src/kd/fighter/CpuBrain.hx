@@ -78,6 +78,14 @@ class CpuBrain {
 			return;
 		}
 
+		// 82 合体待机 (COMBINE_WAIT): 短暂停顿后按 A 发动绝招
+		if( fighter.actionId == Aids.COMBINE_WAIT ) {
+			if( fighter.animTick >= 10 ) {
+				inp.pressedA = true;
+			}
+			return;
+		}
+
 		// 攻击中 (isStrikeState) 或硬直/抽搐态 (CONVULSE) 期间锁定，禁止 AI 决策与外部输入篡改朝向
 		if( Fighter.isStrikeState(fighter.actionId) || fighter.actionId == Aids.CONVULSE ) return;
 		// 冲刺攻击维持 (19196-19209): A+B 按住 3/8 tick — 起跳后剩余按住键被空中分派消费为跳攻。
@@ -196,9 +204,22 @@ class CpuBrain {
 			}
 			return true;
 		}
-		// 队友被敌方持/骑压 → 5%/tick 解救出拳
+		// 队友合体待机呼应 (Action 82): 如果同队队友已在合体待机，靠近并面向队友
 		for( f in fighter.battle.fighters ) {
 			if( f == fighter || f.gone() || f.team != fighter.team ) continue;
+			if( f.actionId == Aids.COMBINE_WAIT && !fighter.holdWeapon && !fighter.airborne ) {
+				var rdx = f.x - fighter.x;
+				var rdy = f.y - fighter.y;
+				if( Math.abs(rdx) > 12 ) {
+					if( rdx > 0 ) inp.right = true else inp.left = true;
+				} else if( Math.abs(rdy) > 4 ) {
+					if( rdy > 0 ) inp.down = true else inp.up = true;
+				} else {
+					fighter.facing = -f.facing;
+					setJoystickToward(inp, fighter.facing);
+				}
+				return true;
+			}
 			if( f.heldBy != null && f.heldBy.team != fighter.team && Math.random() < 0.05 ) {
 				var rdx = f.heldBy.x - fighter.x;
 				if( rdx != 0 ) fighter.facing = rdx > 0 ? 1 : -1;
@@ -250,6 +271,19 @@ class CpuBrain {
 		switch( f.actionId ) {
 			case Aids.IDLE, Aids.IDLE_WINK, Aids.IDLE_LOOK, Aids.WALK, Aids.RUN, Aids.GUARD, Aids.GETUP:
 			default: return;
+		}
+
+		// CPU 超必杀 (L10877-10908): 仅 BO2/3, ki≥100, 指令 2/3 → 204/205 或 206/205
+		if( (f.bossType == 2 || f.bossType == 3) && f.kiValue >= 100 && target != null ) {
+			var sdx = target.x - f.x;
+			if( Math.abs(sdx) < 48 && Math.random() < 0.10 ) {
+				var cmd2 = Math.random() < 0.5;
+				var said = f.bossType == 2
+					? (cmd2 ? Aids.BOSS_SUPER_B : Aids.BOSS_SUPER_C)
+					: (cmd2 ? Aids.BOSS_SUPER_D : Aids.BOSS_SUPER_C);
+				f.setState(said);
+				return;
+			}
 		}
 
 		// 模式 4: 拾取场上掉落强化道具 (sub_4223AF L23096-23102 导航至道具坐标，L18881-18893 拾取输入)

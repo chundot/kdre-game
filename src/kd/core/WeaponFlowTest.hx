@@ -149,13 +149,17 @@ class WeaponFlowTest {
 		return report('贴地滚/滑停转 (type3/8/10/12)', ok);
 	}
 
-	/** 开局生成: 直接躺地 (非天降) — state0/躺地帧=姿势类7列/速度零; 重生路径仍天降 (z=-24000, FLY, az=30) */
+	/** 开局生成: 准备阶段高空天降 (state=FLY, z<=-24000, az=30) 并在下落触地后平稳躺地; 重生路径亦天降 */
 	static function testSpawnLie():Bool {
 		var b = new Battle();
 		b.initWeapons();
 		var ok = b.weapons.length > 0;
 		for( w in b.weapons )
-			ok = ok && w.active && w.state == WeaponEnt.LIE && w.dir == 0
+			ok = ok && w.active && (w.state == WeaponEnt.FLY || w.state == WeaponEnt.LIE) && w.dir == 0;
+		// 步进下落触地进入躺地态
+		for( t in 0...60 ) for( w in b.weapons ) w.update();
+		for( w in b.weapons )
+			ok = ok && w.active && w.state == WeaponEnt.LIE
 				&& w.frame == WeaponEnt.HELD_POSES[11 * w.wtype + 7]
 				&& w.vx == 0 && w.vy == 0 && w.vz == 0 && w.az == 0
 				&& w.z == -b.groundZAt(w.x, w.y);
@@ -166,9 +170,9 @@ class WeaponFlowTest {
 		var t0 = r.wtype;
 		r.timer = 1;
 		r.update();
-		ok = ok && r.state == WeaponEnt.FLY && r.z == -24000 && r.az == 30
+		ok = ok && r.state == WeaponEnt.FLY && r.z <= -24000 && r.az == 30
 			&& r.frame == WeaponEnt.HELD_POSES[11 * t0 + 7];
-		return report('开局躺地生成 + 重生天降', ok);
+		return report('开局准备天降生成 + 重生天降', ok);
 	}
 
 	/** 类型帧式抽样 (sub_4967E4 state2/3 共用块): 相位迁移清零后各式首 tick 值 */

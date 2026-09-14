@@ -70,6 +70,7 @@ class WeaponEnt {
 	public var specialShoot:Int = 0;         // 场景 12 特殊投射类型 (1..5 对应 SHOOT1..5)
 	public var piercing:Bool = false;        // 贯通属性 (不因单次命中阻断, 穿透)
 	public var lostTimer:Int = 0;            // 消失倒计时 (BALLLOST 闪烁 60 ticks)
+	public var hazardTimer:Int = 0;          // 落穴/伤害地面超时闪烁消失计时器
 
 	public function new(b:Battle) {
 		battle = b;
@@ -119,13 +120,17 @@ class WeaponEnt {
 		var w = new WeaponEnt(b);
 		var cell = b.randomGroundCell();
 		w.active = true;
-		w.state = LIE;
+		w.state = FLY;
 		w.wtype = rollType();
 		w.power = rollPower(w.wtype);
 		w.x = cell.x; w.y = cell.y;
-		w.z = -b.groundZAt(w.x, w.y);
-		w.vx = w.vy = w.vz = w.ax = w.ay = w.az = 0;
-		w.frame = HELD_POSES[11 * w.wtype + 7];
+		w.z = -b.groundZAt(w.x, w.y) - 24000;
+		w.vx = w.vy = w.vz = w.ax = w.ay = 0;
+		w.az = 30;
+		w.hitOk = false;
+		w.thrown = false;
+		w.roll = 0;
+		w.frame = heldFrame(w.wtype, 7);
 		w.variant = 0;
 		w.dir = 0;
 		return w;
@@ -316,6 +321,49 @@ class WeaponEnt {
 			if( lostTimer <= 0 ) park();
 			return;
 		}
+		if( state != HELD && state != RESPAWN && state != BOOM && !isFactoryBall ) {
+			var inHazard = false;
+			if( battle != null && battle.map != null ) {
+				var xPx = Std.int(x / 100);
+				var yPx = Std.int(y / 100);
+				var g = battle.map.groundPx(xPx, yPx);
+				var cell = battle.map.cellOf(xPx, yPx);
+				var isPit = (g == StageMap.PIT) || (cell != null && (cell.terrainType == 7 || cell.terrainType == 10)) || (z > 3200);
+				var isDamage = battle.map.damageFloorAt(xPx, yPx) != null;
+				var outOfBounds = (x < -1000 || x > (battle.fieldWidth() + 10) * 100 || y < -1000 || y > (battle.fieldDepth() + 10) * 100);
+				var inTrap = false;
+				if( battle.stage != null && battle.stage.vm != null ) {
+					for( obj in battle.stage.vm.objects ) {
+						var box = obj.attackBox;
+						if( box == null || box.damage <= 0 ) continue;
+						var ox = Std.int(obj.x * 100); var oy = Std.int(obj.y * 100);
+						if( y >= oy + box.z1 * 100 && y <= oy + box.z2 * 100 ) {
+							var minX = ox + (box.x1 < box.x2 ? box.x1 : box.x2) * 100;
+							var maxX = ox + (box.x1 > box.x2 ? box.x1 : box.x2) * 100;
+							if( x >= minX - 800 && x <= maxX + 800 ) inTrap = true;
+						}
+					}
+				}
+				if( isPit || isDamage || outOfBounds || inTrap ) inHazard = true;
+			}
+			if( inHazard ) {
+				hazardTimer++;
+				if( hazardTimer >= 40 ) {
+					blink = (hazardTimer % 4 < 2);
+				}
+				if( hazardTimer >= 100 ) {
+					hazardTimer = 0;
+					blink = false;
+					toRespawn();
+					return;
+				}
+			} else if( hazardTimer > 0 ) {
+				hazardTimer = 0;
+				blink = false;
+			}
+		} else {
+			hazardTimer = 0;
+		}
 		switch( state ) {
 			case LIE:
 				// state0 else 支 (L74460-74472): 每 tick 清全部速度/加速度/+168, +20 重写为姿势表姿势类 7 列 (躺地图按类型);
@@ -330,6 +378,13 @@ class WeaponEnt {
 					lostTimer = 60;
 					hitOk = false;
 					thrown = false;
+				}
+				// 传送带与斜坡/水流地面环境推力 (sub_4967E4 L73780-74050)
+				if( battle != null && battle.map != null ) {
+					var pvx = battle.map.pushVx(Std.int(x / 100), Std.int(y / 100));
+					var pvy = battle.map.pushVy(Std.int(x / 100), Std.int(y / 100));
+					if( pvx != 0 ) x += pvx;
+					if( pvy != 0 ) y += pvy;
 				}
 			case HELD:
 				// case1 (L73440-73448): 每 tick 重算手部锚点 (+164 朝向随持有者) — 引信递减 (ぼんばーまん 0x8A 冻结)
@@ -358,8 +413,17 @@ class WeaponEnt {
 				if( scanTerrainX(originX) ) return;
 				x += vx; y += vy;
 				if( isFactoryBall && specialShoot == 4 ) {
-					vy = Std.int(Math.sin(phase * 0.15) * 150);
-					z = -1200 + Std.int(Math.cos(phase * 0.15) * 600);
+					// 30 ticks 周期地面二维正弦蛇行回旋: 15 ticks 换 ax, 30 ticks 换 ay
+					if( phase > 0 && phase % 15 == 0 ) {
+						if( Std.int(phase / 15) % 2 == 1 ) {
+							ax = -ax;
+						} else {
+							ay = -ay;
+						}
+					}
+					z = -1200;
+					vz = 0;
+					az = 0;
 				} else {
 					vz += az; z += vz;
 				}
@@ -416,6 +480,12 @@ class WeaponEnt {
 					vz = az = 0;
 					var dec = wtype == 10 ? 85 : (wtype == 13 ? 95 : 90);
 					vx = Std.int(vx * dec / 100);
+					if( battle != null && battle.map != null ) {
+						var pvx = battle.map.pushVx(Std.int(x / 100), Std.int(y / 100));
+						var pvy = battle.map.pushVy(Std.int(x / 100), Std.int(y / 100));
+						if( pvx != 0 ) x += pvx;
+						if( pvy != 0 ) y += pvy;
+					}
 					if( Math.abs(vx) < 50 ) {
 						// |vx|<50 停转 (L74322-74351)
 						vx = 0;
@@ -432,19 +502,19 @@ class WeaponEnt {
 			case HOVER: // AID94 吸附悬浮 (sub_494D01 mode0), bob 动画
 			case RESPAWN:
 				timer--;
-				blink = timer < 30 && timer % 4 < 2;
+				blink = false;
 				if( timer <= 0 ) {
 					var cell = battle.randomGroundCell();
 					wtype = rollType();
 					power = rollPower(wtype);
-					x = cell.x; y = cell.y; z = -24000;
+					x = cell.x; y = cell.y;
+					z = -battle.groundZAt(x, y) - 24000;
 					vx = vy = vz = 0; ax = ay = 0; az = 30;
 					state = FLY;
 					hitOk = false;
 					thrown = false;
 					roll = 0; // 天降须清滚动位 — 残留 roll=1 会被 FLY→groundRoll 重路由当场贴地瞬移
 					blink = false;
-					// +20 不写 (C L74277-74302 只重摇类型/z/+16=2) — 天降由类型帧块逐 tick 重写
 				}
 			case BOOM:
 				timer++;
@@ -974,9 +1044,11 @@ class WeaponEnt {
 
 	public function toRespawn() {
 		state = RESPAWN;
-		timer = 100 + Std.random(60); // rand(100..159) tick (L74277-74311)
+		timer = 50 + Std.random(30); // 约 0.8 ~ 1.3 秒后天降新武器
 		vx = vy = vz = ax = ay = az = 0;
 		blink = false;
 		variant = 0;
+		hazardTimer = 0;
+		x = -32000; y = -24000;
 	}
 }

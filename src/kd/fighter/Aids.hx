@@ -78,7 +78,9 @@ class Aids {
 	public static inline var CARRY_RELEASE = 74; // 搬运者承接 (case 'J' L15534 区): F14→F13, ≥20 → 40 强制下坠
 	public static inline var GUARD = 77;
 	public static inline var BOSS_COMBO = 97;    // Boss 系二段击 (奔跑/助跑跳 特技 0x28)
-	public static inline var CAROUSEL = 85;
+	public static inline var COMBINE_WAIT = 82;  // 同队合体待机 (sub_465E7E L51316, F29, 双方相向 8..16px)
+	public static inline var COMBINE_ATTACK = 85; // 多段瞬移拳·合体绝招 (sub_426990:28304-28621, 瞬移换位+升空重击)
+	public static inline var CAROUSEL = 85;       // 旧别名兼容
 	public static inline var ATK_BASE = 123;     // 123..143 攻击状态
 	public static inline var GROUND_KICK = 123;  // 地面踢默认 (踢树 default)
 	public static inline var AIR_KICK = 127;     // 空中踢 (普通跳 7 / 下落 50/51)
@@ -119,10 +121,28 @@ class Aids {
 	public static inline var THROW_SCREW = 90;     // スクリューＰＰ (0x10 とらいち/とらじ): 飞身旋砸, 伤害落点在受害首落
 	public static inline var THROW_SPIKE = 93;     // ひのたまスパイク (0x1B 国夫): tick16 跳起, tick36 把受害当人体弹砸出
 	public static inline var THROW_TRIPLE = 101;   // さんれんぱんち (0x2D 阿力): 吸附三连拳, tick40 换重基数
+	public static inline var THROW_SHOULDER = 103; // 0x37 あんますぺしゃる 过肩摔
+	public static inline var THROW_SPIN = 104;     // 0x38 かっくんしゅーと 回旋
+	public static inline var THROW_HUG = 105;      // 0x39 あっしゅくしゅーと 抱摔
+	public static inline var THROW_WINDMILL = 106; // 0x3A おぶおぶしゅーと 大风车
+	public static inline var THROW_PIN = 107;      // 0x3B なっつしゅーと 空中压制
+	public static inline var THROW_OVERHEAD = 108; // 0x47 オーバーヘッドキック, 链同 93→169
 	public static inline var VICTIM_SCREW = 110;   // 90 受害: 无约束环绕飞行, 首落扣血弹开, 二落→44
 	public static inline var VICTIM_SPIKE = 111;   // 93 受害: 约束吸附攻前上抛, 攻 tick36 释放→169
 	public static inline var VICTIM_TRIPLE = 115;  // 101 受害: 约束吸附吃三拳 (tick9/25/41), 41 自身击飞→29
+	public static inline var VICTIM_SHOULDER = 117;
+	public static inline var VICTIM_SPIN = 118;
+	public static inline var VICTIM_HUG = 119;
+	public static inline var VICTIM_WINDMILL = 120;
+	public static inline var VICTIM_PIN = 121;
+	public static inline var VICTIM_OVERHEAD = 122;
 	public static inline var BODY_PROJECTILE = 169; // 人体弹 (111 释放落点): +240 对第三方 每 tick +1; 首触 (未撞人) Hit03+自伤+242 弹 vz=-400, 二触 44/45 (17377-17433)
+	public static inline var YAMADA_FLASH = 94;    // 0x22 やまだのじゅつ, tick>60 → 176
+	public static inline var MORPH = 95;            // 0x26 へんしんわざ
+	public static inline var YAMADA_STRIKE = 176;  // 94 后段防御取消攻
+	public static inline var BOSS_SUPER_B = 204;    // CPU ki≥100 指令2 (BO2)
+	public static inline var BOSS_SUPER_C = 205;    // CPU ki≥100 指令3
+	public static inline var BOSS_SUPER_D = 206;    // CPU ki≥100 指令2 (BO3)
 
 	// ---- 倒地体交互 (sub_402C05 拳/踢树 + sub_4097FE/426990, 2026-09 逆向) ----
 	public static inline var LIFT_BODY = 64;        // 举起倒地体 (0x40; F6, tick>8 挂接 sub_41714D; 15727-15761)
@@ -164,6 +184,9 @@ class Aids {
 	public static inline var HUMAN_TORPEDO = 178;  // 特技 0x24 にんげんぎょらい (柴田背投B, sub_417173:18068)
 	public static inline var SELF_TORPEDO = 179;   // 特技 0x25 じぶんぎょらい (空中下+A, sub_402C05:11158)
 	public static inline var TELEPORT = 200;       // 特技 0x48 テレポート (落地取消A/B, sub_402C05:11154/11401)
+
+	public static inline var CANNON_FLIGHT = 140;   // 机关大炮飞行 (sub_41D580, KD.exe.c:20698, sub_426990:28090)
+	public static inline var CANNON_FLIGHT2 = 141;  // 机关大炮弹跳飞行 (sub_41D580, KD.exe.c:20702, sub_426990:28115)
 
 	public static inline var VICTORY = 81;          // 胜利姿势 (sub_41BEBA 唯一写点 L20163-20173; 帧梯 sub_4097FE
 	                                                // case 0x51 L15873-16240 按体格/流派; 输入使能全清, 无出口定格)

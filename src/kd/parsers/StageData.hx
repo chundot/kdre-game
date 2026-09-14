@@ -174,11 +174,49 @@ class StageData {
 		};
 	}
 
+	/** 去掉行内 `//` 注释 (C sub_482FAA 吃到换行) */
+	static function stripComment(line:String):String {
+		var i = line.indexOf("//");
+		if( i >= 0 ) line = line.substr(0, i);
+		return StringTools.trim(line);
+	}
+
+	/**
+	 * `*LABEL` / `*this±n` / `*NAME±n` → 指令下标 (sub_485ED0)。
+	 * `thisPC` 是当前指令在 instructions 中的下标。
+	 */
+	public static function resolveLabelExpr(expr:String, thisPC:Int, labelPCs:Map<String, Int>):Int {
+		if( expr == null || expr == "" ) return thisPC;
+		var re = ~/^([A-Za-z_][A-Za-z0-9_]*|this)([+-]\d+)?$/;
+		if( !re.match(expr) ) {
+			if( labelPCs.exists(expr) ) return labelPCs.get(expr);
+			return 0;
+		}
+		var name = re.matched(1);
+		var offStr = re.matched(2);
+		var offset = (offStr != null && offStr != "") ? (Std.parseInt(offStr) ?? 0) : 0;
+		if( name == "this" ) return thisPC + offset;
+		if( labelPCs.exists(name) ) return labelPCs.get(name) + offset;
+		return 0;
+	}
+
 	/** StageXX_Obj.txt → 机关物件与动画 */
 	public static function parseObj(text:String):StageObjData {
 		var result : StageObjData = {
-			startPos: 0, bmpPath: null,
-			patterns: [], instances: [], anims: new Map()
+			startPos: 0,
+			startLine: null,
+			bgmFileName: null,
+			soundPath: null,
+			sounds: [],
+			bmpPath: null,
+			patterns: [],
+			instances: [],
+			anims: new Map(),
+			animAliases: new Map(),
+			animFlips: new Map(),
+			instructions: [],
+			labelPCs: new Map(),
+			etcData: { triggers: [], targets: [] }
 		};
 		var currentSection = "";
 		var currentAnimName = "";
@@ -193,11 +231,10 @@ class StageData {
 		};
 
 		for( raw in (text == null ? "" : text).split("\n") ) {
-			var line = StringTools.trim(raw);
+			var line = stripComment(raw);
 			if( line == "" ) continue;
-			if( StringTools.startsWith(line, "//") ) continue;
 
-			if( line == "#INITEND" || line == "#PUTEND" || line == "#MOVEEND" || line == "#ETCDATAEND" ) {
+			if( line == "#INITEND" || line == "#PUTEND" || line == "#MOVEEND" || line == "#ETCDATAEND" || line == "#SOUNDEND" ) {
 				if( line == "#MOVEEND" ) flush();
 				currentSection = "";
 				continue;
@@ -206,6 +243,7 @@ class StageData {
 			if( line == "#PUT" ) { currentSection = "PUT"; continue; }
 			if( line == "#MOVE" ) { currentSection = "MOVE"; continue; }
 			if( line == "#ETCDATA" ) { currentSection = "ETCDATA"; continue; }
+			if( line == "#SOUND" ) { currentSection = "SOUND"; continue; }
 
 			var parts = line.split(",").map(StringTools.trim);
 			var clean = [for( s in parts ) if( s.length > 0 ) s];
@@ -215,6 +253,15 @@ class StageData {
 					if( clean.length == 0 ) continue;
 					switch( clean[0] ) {
 						case "StartPos": result.startPos = Std.parseInt(clean[1]) ?? 0;
+						case "BgmFileName": if( clean.length > 1 ) result.bgmFileName = clean[1];
+						case "StartLine":
+							if( clean.length >= 4 ) {
+								result.startLine = {
+									minY: Std.parseInt(clean[1]) ?? 0,
+									maxY: Std.parseInt(clean[2]) ?? 0,
+									boundZ: Std.parseInt(clean[3]) ?? 0
+								};
+							}
 						case "LoadBmp": if( clean.length > 1 ) result.bmpPath = clean[1];
 						case "EntryPat":
 							if( clean.length >= 6 ) {
@@ -224,6 +271,7 @@ class StageData {
 									srcY: Std.parseInt(clean[2]) ?? 0,
 									width: Std.parseInt(clean[3]) ?? 0,
 									height: Std.parseInt(clean[4]) ?? 0,
+									transp: Std.parseInt(clean[5]) ?? 0,
 									numPatterns: Std.parseInt(clean[6]) ?? 1
 								});
 							}
@@ -241,29 +289,114 @@ class StageData {
 						});
 					}
 				case "MOVE":
-					if( StringTools.startsWith(line, "*") ) {
+					var tokens = clean.copy();
+					if( tokens.length == 0 ) continue;
+
+					if( StringTools.startsWith(tokens[0], "*") ) {
 						flush();
-						currentAnimName = StringTools.replace(clean[0], "*", "");
-						if( clean.length >= 4 ) {
-							currentAnimFrames.push({
-								count: Std.parseInt(clean[1]) ?? 1,
-								patIndex: Std.parseInt(clean[2]) ?? 0,
-								durationTicks: Std.parseInt(clean[3]) ?? 1
-							});
+						currentAnimName = StringTools.replace(tokens[0], "*", "");
+						result.labelPCs.set(currentAnimName, result.instructions.length);
+						tokens.shift();
+					}
+
+					if( tokens.length > 0 ) {
+						var opStr = tokens[0];
+						var opcode = Std.parseInt(opStr) ?? -1;
+						var args : Array<Int> = [];
+						var isVar : Array<Bool> = [];
+						var argLabels : Array<Null<String>> = [];
+						var targetLabel : Null<String> = null;
+
+						for( i in 1...tokens.length ) {
+							var t = tokens[i];
+							if( StringTools.startsWith(t, "*") ) {
+								targetLabel = StringTools.replace(t, "*", "");
+								args.push(0);
+								isVar.push(false);
+								argLabels.push(targetLabel);
+							} else if( StringTools.startsWith(t, "v") ) {
+								var vIdx = Std.parseInt(t.substr(1)) ?? 0;
+								args.push(vIdx);
+								isVar.push(true);
+								argLabels.push(null);
+							} else {
+								var val = Std.parseInt(t) ?? 0;
+								args.push(val);
+								isVar.push(false);
+								argLabels.push(null);
+							}
 						}
-					} else if( line == "255" ) {
-						// 序列终止
-					} else if( clean.length >= 3 ) {
-						currentAnimFrames.push({
-							count: Std.parseInt(clean[0]) ?? 1,
-							patIndex: Std.parseInt(clean[1]) ?? 0,
-							durationTicks: Std.parseInt(clean[2]) ?? 1
+
+						result.instructions.push({
+							opcode: opcode,
+							args: args,
+							isVar: isVar,
+							targetLabel: targetLabel,
+							targetPC: null,
+							argLabels: argLabels
+						});
+
+						// 兼容旧版 anim 收集与别名/翻转识别
+						if( opcode == 1 && args.length >= 2 && args[0] >= 0 ) {
+							currentAnimFrames.push({
+								count: 1,
+								patIndex: args[0],
+								durationTicks: args[1]
+							});
+						} else if( opcode == 11 && targetLabel != null ) {
+							if( currentAnimName != "" && !result.animAliases.exists(currentAnimName) ) {
+								result.animAliases.set(currentAnimName, targetLabel);
+							}
+						} else if( opcode == 12 && args.length >= 3 && args[2] == 3 ) {
+							if( currentAnimName != "" ) result.animFlips.set(currentAnimName, true);
+						} else if( opcode == 17 && targetLabel != null ) {
+							if( currentAnimName != "" && !result.animAliases.exists(currentAnimName) && !StringTools.startsWith(targetLabel, "this") ) {
+								result.animAliases.set(currentAnimName, targetLabel);
+							}
+						}
+					}
+				case "SOUND":
+					if( clean.length >= 2 ) {
+						var sid = Std.parseInt(clean[0]) ?? 0;
+						var spath = clean[1];
+						result.sounds.push({ id: sid, path: spath });
+						result.soundPath = spath;
+					}
+				case "ETCDATA":
+					if( clean.length >= 4 && clean[0] == "0" ) {
+						result.etcData.triggers.push({
+							tx: Std.parseInt(clean[1]) ?? 0,
+							ty: Std.parseInt(clean[2]) ?? 0,
+							targetSlot: Std.parseInt(clean[3]) ?? 0
+						});
+					} else if( clean.length >= 6 && clean[0] == "1" ) {
+						result.etcData.targets.push({
+							slot: result.etcData.targets.length + 1,
+							dx: Std.parseInt(clean[1]) ?? 0,
+							dy: Std.parseInt(clean[2]) ?? 0,
+							dz: Std.parseInt(clean[3]) ?? 0,
+							flightAction: Std.parseInt(clean[4]) ?? 1,
+							dir: Std.parseInt(clean[5]) ?? -1
 						});
 					}
 				default:
 			}
 		}
 		flush();
+		if( result.instructions != null && result.labelPCs != null ) {
+			for( i in 0...result.instructions.length ) {
+				var ins = result.instructions[i];
+				if( ins.argLabels != null ) {
+					for( k in 0...ins.argLabels.length ) {
+						var expr = ins.argLabels[k];
+						if( expr != null ) ins.args[k] = resolveLabelExpr(expr, i, result.labelPCs);
+					}
+				}
+				if( ins.targetLabel != null ) {
+					ins.targetPC = resolveLabelExpr(ins.targetLabel, i, result.labelPCs);
+				}
+			}
+		}
 		return result;
 	}
 
@@ -280,7 +413,6 @@ class StageData {
 			} else if( StringTools.startsWith(line, "#HELP") ) {
 				help = StringTools.trim(line.substr(5));
 				help = StringTools.replace(help, "\\n", "\n");
-				help = ~/\$[0-9]+/g.replace(help, "");
 			}
 		}
 		return { id: id, name: name, help: help };

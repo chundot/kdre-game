@@ -40,7 +40,7 @@ class Config {
 	// バトルモード「そのほかのせってい」6 项中的战斗规则项 (原版 manager+79/80/76/99/100, 即时生效)
 	public static var itemSpawn:Bool = true;      // アイテムのしゅつげん
 	public static var friendlyFire:Bool = false;  // みかたどうしのあたりはんてい
-	public static var comboMove:Bool = false;     // がったいわざのしよう
+	public static var comboMove:Bool = true;      // がったいわざのしよう (原版默认 ON)
 	public static var terrainDamage:Bool = true;  // ちけいダメージ
 	public static var deathTerrain:Bool = true;   // そくしちけい
 
