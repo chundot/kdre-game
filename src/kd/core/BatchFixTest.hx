@@ -10,6 +10,7 @@ import kd.stage.StageMap;
 /**
  * BatchFixTest — 7 项改动综合逻辑测试套件
  */
+@:access(kd.fighter.CpuBrain)
 class BatchFixTest {
 
 	public static function run(map:StageMap):{ ok:Bool, passed:Int, failed:Int } {
@@ -203,21 +204,41 @@ class BatchFixTest {
 		}
 
 		// 9. 测试投掷物初速度计算逻辑 (KD.exe.c:72129-72149)
+		// C 顺序: spd=2*wt+320 → min 440 → 再 +|velX| → max 1000。
+		// 旧实现把 velX 加在下限前, 低 wt 时 velX=100 被 440 地板吞掉; |vx|>=800 && velX=500
+		// 对错误公式 (320+500=820) 与正确公式 (440+500=940) 都通过, 故必须用低 wt + 小 velX 区分。
 		{
 			var b = new Battle();
 			b.map = map;
 			var f = new Fighter();
 			f.battle = b;
 			f.facing = 1;
-			f.velX = 500; // 奔跑速度 500 (定点数 1/100 像素)
-			var w = new WeaponEnt(b);
-			w.wtype = 0; // 普通木棒
-			f.heldWeapon = w;
-			f.holdWeapon = true;
-			w.throwFrom(f, Aids.WEAPON_THROW);
-			// base 约 10..50, 2*base+320 >= 340 -> clamp 440 -> + 500 = 940 -> clamp 1000 -> vx = 940
-			check("跑动投掷初速度正确获得持有者速度加成(> 800)", Math.abs(w.vx) >= 800);
-			check("投掷初速度不超过 1000 上限", Math.abs(w.vx) <= 1000);
+			f.wt = 10; // 2*10+320=340 < 440, 必走下限
+			f.actionId = Aids.WEAPON_THROW;
+			function throwType0(velX:Int, air:Bool):WeaponEnt {
+				var w = new WeaponEnt(b);
+				w.active = true;
+				w.wtype = 0;
+				b.weapons.push(w);
+				f.heldWeapon = w;
+				f.holdWeapon = true;
+				f.velX = velX;
+				f.airborne = air;
+				b.throwWeapon(f);
+				return w;
+			}
+			var still = throwType0(0, false);
+			var jog = throwType0(100, false);
+			var run = throwType0(500, false);
+			check("站立低 wt 默认投为 440 下限", Math.abs(still.vx) == 440 && still.vz == 0 && still.az == 0);
+			check("velX=100 加在 440 下限之后(不被地板吞掉)", Math.abs(jog.vx) == Math.abs(still.vx) + 100);
+			check("velX=500 得 440+500 而非先加再钳的 820", Math.abs(run.vx) == 940);
+			check("投掷初速度不超过 1000 上限", Math.abs(run.vx) <= 1000);
+			check("地面默认投 hitType=0 (轻受击) 而非 kType=5", still.hitType == 0 && still.kType == 5);
+
+			var airW = throwType0(0, true);
+			check("空中默认投 vz=+|vx|/2 az=0", airW.vz == Std.int(Math.abs(airW.vx) / 2) && airW.az == 0);
+			f.airborne = false;
 		}
 
 		// 10. 测试国夫火球投(Action 169)投掷者免伤
@@ -905,6 +926,8 @@ class BatchFixTest {
 
 		// 37. 测试高台跳跃寻路：当目标在高台时，CpuBrain 触发满跳登台且产生跳跃输入沿
 		{
+			var savedCombo = kd.core.Config.comboMove;
+			kd.core.Config.comboMove = false;
 			var b = new Battle();
 			b.map = map;
 			var cpu = new Fighter();
@@ -928,6 +951,7 @@ class BatchFixTest {
 			brain.tick();
 			check("CpuBrain 面对高台目标激活跳跃输入 (aDown && bDown)", cpu.input.aDown && cpu.input.bDown);
 			check("CpuBrain 面对高台目标在起跳 tick 产生 pressedA && pressedB 边沿", cpu.input.pressedA && cpu.input.pressedB);
+			kd.core.Config.comboMove = savedCombo;
 		}
 
 		// 38. 测试场景 12 工厂躲避球：生成在屏幕左外侧 (x < 0) 时不会被第一帧销毁
@@ -2207,6 +2231,145 @@ class BatchFixTest {
 			check("躲避球 4*50/def25=8 点伤害并弹字", f.hp == 92 && f.lastDamage == 8 && pops == 1);
 			check("hitType 2 切入 Aids.LAUNCH_L (34) 而非 LAUNCH/ROLL1", f.actionId == Aids.LAUNCH_L);
 			check("LAUNCH_L 入口速度 vz=-500 (非火柱 -550)", f.velZ == -500);
+		}
+
+		// 70. CPU AI C 对齐: 武器模式 3 / 持械出招 / 远距冲刺 / 坑格反向 / 合体邀请
+		{
+			var savedCombo = kd.core.Config.comboMove;
+			kd.core.Config.comboMove = false;
+			var b = new Battle();
+			var cpu = new Fighter();
+			cpu.actionId = Aids.IDLE;
+			cpu.wx = 1000; cpu.wy = 1000; cpu.wz = 0;
+			cpu.input = new PlayerInput(0);
+			b.addFighter(cpu, 0);
+			var enemy = new Fighter();
+			enemy.actionId = Aids.IDLE;
+			enemy.wx = 9000; enemy.wy = 1000; enemy.wz = 0;
+			b.addFighter(enemy, 1);
+			var wpn = new WeaponEnt(b);
+			wpn.active = true;
+			wpn.state = WeaponEnt.LIE;
+			wpn.wtype = 0;
+			wpn.x = 10000; wpn.y = 1000; wpn.z = 0;
+			b.weapons = [wpn];
+			var brain = new kd.fighter.CpuBrain(cpu, 2);
+			brain.decide();
+			check("空手 CPU 对躺地武器进入模式 3", brain.mode == 3 && brain.targetWeapon == wpn);
+			brain.navigate(cpu.input);
+			check("模式 3 未到窗时摇杆朝武器 (right)", cpu.facing == 1 && cpu.input.right && !cpu.input.pressedA);
+			cpu.wx = 8000; // 20px: 7 格窗内但 >8px 拾取扫描
+			cpu.input.pressedA = false; cpu.input.aDown = false; cpu.input.right = false;
+			brain.navigate(cpu.input);
+			check("模式 3 在 20px 边走边按 A 电平 (不冻步)", cpu.input.right && cpu.input.aDown && !cpu.input.pressedA);
+			cpu.brain = brain;
+			Battle.inputLock = false;
+			cpu.actionId = Aids.IDLE;
+			cpu.tick();
+			check("模式 3 在 20px 实 tick 仍行走、未出拳、未捡到",
+				cpu.input.right && !cpu.holdWeapon && cpu.subActionId == Aids.WALK
+				&& !Fighter.isStrikeState(cpu.actionId) && !Fighter.isStrikeState(cpu.subActionId));
+
+			// 5px 拾取必须全新对局 (不得复用上面 20px tick 留下的 pending/WALK)
+			{
+				var bPick = new Battle();
+				var fPick = new Fighter();
+				fPick.actionId = Aids.IDLE;
+				fPick.subActionId = Aids.IDLE;
+				fPick.wx = 1000; fPick.wy = 1000; fPick.wz = 0;
+				fPick.input = new PlayerInput(0);
+				bPick.addFighter(fPick, 0);
+				var ePick = new Fighter();
+				ePick.actionId = Aids.IDLE;
+				ePick.wx = 9000; ePick.wy = 1000; ePick.wz = 0;
+				bPick.addFighter(ePick, 1);
+				var wPick = new WeaponEnt(bPick);
+				wPick.active = true;
+				wPick.state = WeaponEnt.LIE;
+				wPick.wtype = 0;
+				wPick.x = 1500; wPick.y = 1000; wPick.z = 0;
+				bPick.weapons = [wPick];
+				var brainPick = new kd.fighter.CpuBrain(fPick, 2);
+				fPick.brain = brainPick;
+				Battle.inputLock = false;
+				fPick.tick();
+				check("模式 3 在 5px 实 tick 经 tryPickup 捡起武器", fPick.holdWeapon && fPick.heldWeapon == wPick);
+			}
+
+			cpu.holdWeapon = true;
+			cpu.heldWeapon = new WeaponEnt(b);
+			brain.decide();
+			check("已持械 CPU 不进入捡武器意图", brain.mode != 3);
+			cpu.holdWeapon = false; cpu.heldWeapon = null;
+
+			var ball = new WeaponEnt(b);
+			ball.active = true; ball.state = WeaponEnt.LIE; ball.wtype = 12;
+			ball.x = 5000; ball.y = 1000; ball.z = 0;
+			b.weapons = [ball];
+			cpu.specials = [];
+			brain.decide();
+			check("type12 躲避球无特技 0x85 时不选为模式 3 目标", brain.mode != 3);
+
+			cpu.wx = 1000; enemy.wx = 2400;
+			cpu.holdWeapon = true; cpu.heldWeapon = new WeaponEnt(b);
+			cpu.actionId = Aids.IDLE;
+			brain.aggression = 70; brain.punchPref = 100; brain.throwPref = 0;
+			brain.mode = 2; brain.target = enemy;
+			var armedHit = false;
+			for( i in 0...80 ) {
+				cpu.input.pressedA = cpu.input.pressedB = false;
+				cpu.input.aDown = cpu.input.bDown = false;
+				brain.holdABLeft = 0; brain.dashCooldown = 0;
+				brain.navigate(cpu.input);
+				if( cpu.input.pressedA || cpu.input.pressedB ) { armedHit = true; break; }
+			}
+			check("持械 CPU 近身对 idle 敌人写出 A 或 B", armedHit);
+			cpu.holdWeapon = false;
+
+			cpu.wx = 1000; enemy.wx = 22000;
+			brain.mode = 2; brain.target = enemy;
+			var dashN = 0;
+			for( i in 0...200 ) {
+				cpu.input.aDown = cpu.input.bDown = false;
+				cpu.input.pressedA = cpu.input.pressedB = false;
+				brain.holdABLeft = 0; brain.dashCooldown = 0;
+				brain.navigate(cpu.input);
+				if( cpu.input.aDown && cpu.input.bDown && brain.holdABLeft > 0 ) dashN++;
+			}
+			check("远距 |dx|>128 cooldown 清零时 A+B 冲刺以约 10%/tick 触发 (非 0)", dashN >= 4 && dashN <= 80);
+
+			var pitData:StageMapData = {
+				version: 2, headerByte13: 0, widthInTiles: 16, heightInTiles: 4,
+				cells: [for( cy in 0...4 ) for( cx in 0...16 ) {
+					x: cx, y: cy, height: (cx == 3 && cy == 1) ? 255 : 0,
+					terrainType: (cx == 3 && cy == 1) ? 7 : 1,
+					drawOmit: 0, vx: 0, vy: 0, slope: 0, flags: 0,
+					frictionA: 50, frictionB: 100, damageFloorId: 0, hazardType: 0
+				}],
+				damageFloors: []
+			};
+			b.map = new kd.stage.StageMap(pitData, 128);
+			cpu.wx = 1600; cpu.wy = 800;
+			enemy.wx = 8000; enemy.wy = 800;
+			brain.mode = 2; brain.target = enemy;
+			cpu.input.left = cpu.input.right = false;
+			brain.holdABLeft = 0; brain.dashCooldown = 0;
+			brain.navigate(cpu.input);
+			check("前方坑格时摇杆反向 (不继续走入坑)", cpu.input.left && !cpu.input.right);
+
+			kd.core.Config.comboMove = true;
+			cpu.wx = 1000; cpu.wy = 1000; enemy.wx = 6000; enemy.wy = 1000;
+			b.map = null;
+			brain.mode = 2; brain.target = enemy;
+			var invN = 0;
+			for( i in 0...150 ) {
+				cpu.input.pressedSelect = cpu.input.pressedA = cpu.input.pressedB = false;
+				brain.holdABLeft = 0; brain.dashCooldown = 0;
+				brain.navigate(cpu.input);
+				if( cpu.input.pressedSelect && (cpu.input.pressedA || cpu.input.pressedB) ) invN++;
+			}
+			check("UseCombineMove 开时 CPU 可写 Select+A 或 Select+B", invN >= 2);
+			kd.core.Config.comboMove = savedCombo;
 		}
 
 		Battle.inputLock = false;

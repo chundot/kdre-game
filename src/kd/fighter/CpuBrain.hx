@@ -1,6 +1,8 @@
 package kd.fighter;
 
 import kd.core.PlayerInput;
+import kd.core.WeaponEnt;
+import kd.stage.StageMap;
 
 /**
  * CPU 决策脑 — 对齐原版虚拟输入式 AI (sub_4181B5 每 tick 生成摇杆+按钮, 与人类走同一分派管线)。
@@ -9,8 +11,11 @@ import kd.core.PlayerInput;
  *   投技偏好、决策倒计时 +140 (原版 150..450 tick 随机 — 复刻按档位压缩到 12..28)。
  * - 按钮语义 = 倒计时寄存器 (18753-18760): 每 tick 清边沿/按住位, 由本 tick 持有者重写;
  *   CPU 原值直取 (10407-10413, 按住恒视为新按) → 按住 C 即入防御, A∧B 即跳, A∧C 即抓投。
- * - 冲刺攻击 (+155 相位, 19196-19209): A+B 按住 3 tick (短/短跳) 或 8 tick (长/满跳),
- *   跳起当 tick 剩余按住键被空中分派消费成跳攻 (27/28) — 原版同链。
+ * - 冲刺攻击 (+155 相位, 19196-19209): 远距 |Δx|>128 或 |Δy|>44 时 10%/tick 发动,
+ *   A+B 按住 3 tick (短/短跳) 或 8 tick (长/满跳); 跳起当 tick 剩余按住键被空中分派消费成跳攻 (27/28)。
+ * - 模式 3 捡武器 (sub_41FE85): 空手选躺地武器, type-12 仅 0x85; 到达 ≤7 格/5 纵深/3 高按 A。
+ * - 合体技邀请 (18964-18975): UseCombineMove 开时 ~10%/tick Select+A 或 Select+B。
+ * - 坑格反向 (7.4-5): 前进一格 isPitCell 则反向推杆。
  * - 对峙防御 (19034-19049): 目标无敌/持械/非防御态 50% 弃守/无第三方威胁 → 计数清零,
  *   否则按住 C; ≥120 摇杆抖动破僵局。这是 AI 防御的唯一来源。
  * - 技能招式不经 AI 特判: 123/124 出口按特技自动升级 (0x2E→181 马赫腿 / 2→145 / 0x2F→182 等,
@@ -23,9 +28,10 @@ class CpuBrain {
 	public var fighter:Fighter;
 
 	// AI 块 (§7.2) 等价字段
-	var mode:Int = 0;             // +8 意图: 0 空闲 / 2 接近 / 4 捡道具 / 6 跳跃追击 / 7 保持距离
+	var mode:Int = 0;             // +8 意图: 0 空闲 / 2 接近 / 3 捡武器 / 4 捡道具 / 6 跳跃追击 / 7 保持距离
 	var target:Null<Fighter>;     // +124 焦点目标 (非逐 tick 重选, 决策节拍刷新)
 	var targetItem:Null<{ x:Float, y:Float, z:Int, type:Int, age:Int }> = null; // 模式 4 拾取目标道具
+	var targetWeapon:Null<WeaponEnt> = null; // +80 模式 3 目标武器 (sub_41FE85)
 	var decideTimer:Int = 0;      // +140 决策倒计时
 	var guardCount:Int = 0;       // +136 对峙防御计数
 	var aggression:Int = 20;      // +86 攻击性
@@ -65,6 +71,7 @@ class CpuBrain {
 		if( inp == null ) return;
 			// 按钮衰减 (18756-18760): 边沿/按住位每 tick 清零, 本 tick 由持有者重写
 		inp.pressedA = inp.pressedB = inp.pressedC = inp.pressedUp = inp.pressedDown = false;
+		inp.pressedSelect = false;
 		inp.aDown = inp.bDown = inp.cDown = false;
 		inp.dashed = false;
 		// 摇杆同样逐 tick 重写 (sub_4181B5 每 tick 生成摇杆+按钮): 残留旧方向位 → 目标换边后
@@ -235,9 +242,28 @@ class CpuBrain {
 	function decide() {
 		target = nearestEnemy();
 		var f = fighter;
+		targetItem = null;
+		targetWeapon = null;
+		// 已持械/持人: 不进捡取意图 (空手模式 3/4)
+		if( f.holdWeapon || f.holding != null ) {
+			if( target == null ) { mode = 0; return; }
+			var adx = Math.abs(target.x - f.x);
+			var hasJumpSkill = f.hasSkill(6) || f.hasSkill(7) || f.hasSkill(8) || f.hasSkill(43);
+			mode = adx > 100 && hasJumpSkill && Math.random() < 0.15 ? 6 : 2;
+			return;
+		}
+		// 模式 3: 捡场上躺地武器 (sub_41FE85). type-12 躲避球仅 0x85 可捡
+		if( f.battle != null && f.actionId != Aids.RUN ) {
+			var w = findEligibleWeapon();
+			if( w != null ) {
+				targetWeapon = w;
+				mode = 3;
+				return;
+			}
+		}
 		// 模式 4: 全场搜寻最近掉落道具 (sub_456B0D a3=0 L18895-18906 + sub_4223AF L23096)
 		if( f.battle != null && f.battle.items.length > 0 && Math.random() * 100 < pickupProb
-			&& f.actionId != Aids.RUN && f.holding == null && f.holdWeapon == false ) {
+			&& f.actionId != Aids.RUN ) {
 			var it = f.battle.findNearestItem(f);
 			if( it != null ) {
 				targetItem = it;
@@ -245,12 +271,26 @@ class CpuBrain {
 				return;
 			}
 		}
-		targetItem = null;
-		if( target == null ) return;
+		if( target == null ) { mode = 0; return; }
 		var dx = target.x - f.x;
 		var dist = Math.abs(dx);
 		var hasJumpSkill = f.hasSkill(6) || f.hasSkill(7) || f.hasSkill(8) || f.hasSkill(43);
 		mode = dist > 100 && hasJumpSkill && Math.random() < 0.15 ? 6 : 2;
+	}
+
+	/** 躺地可用武器: type12 仅 0x85; 持械/持人不可选 */
+	function findEligibleWeapon():Null<WeaponEnt> {
+		var f = fighter;
+		if( f.battle == null || f.holdWeapon || f.holding != null ) return null;
+		var best:WeaponEnt = null;
+		var bd = 1e9;
+		for( w in f.battle.weapons ) {
+			if( !w.active || w.state != WeaponEnt.LIE ) continue;
+			if( w.wtype == 12 && !f.hasSkill(0x85) ) continue;
+			var d = Math.abs(w.x - f.wx) + Math.abs(w.y - f.wy) * 1.5;
+			if( d < bd ) { bd = d; best = w; }
+		}
+		return best;
 	}
 
 	/** 逐 tick 导航/攻击执行 (原版摇杆逐 tick 重写的等价) */
@@ -286,6 +326,38 @@ class CpuBrain {
 			}
 		}
 
+		// 模式 3: 捡躺地武器 (sub_41FE85: ≤7 格/5 纵深/3 高 按 A)
+		if( mode == 3 && targetWeapon != null ) {
+			if( f.holdWeapon || f.holding != null
+				|| f.battle == null || !targetWeapon.active || targetWeapon.state != WeaponEnt.LIE
+				|| (targetWeapon.wtype == 12 && !f.hasSkill(0x85)) ) {
+				targetWeapon = null;
+				mode = 2;
+			} else {
+				var wdx = targetWeapon.x - f.wx;
+				var wdy = targetWeapon.y - f.wy;
+				var wdz = targetWeapon.z - f.wz;
+				var wtoward = wdx > 0 ? 1 : -1;
+				fighter.facing = wtoward;
+				if( Math.abs(wdy) > 400 ) {
+					if( wdy > 0 ) inp.down = true else inp.up = true;
+				}
+				// 7 格到达窗开始按 A 电平; 躺地拾取扫描是 |dx|≤800 (8px)。
+				// 停步只按 A 会在 56px 原地出拳, 永远走不进 8px 窗。
+				var inPickup = Math.abs(wdx) <= 800 && Math.abs(wdy) <= 500 && Math.abs(wdz) <= 600;
+				var inApproach = Math.abs(wdx) <= 7 * 800 && Math.abs(wdy) <= 5 * 800 && Math.abs(wdz) <= 3 * 800;
+				if( inApproach ) {
+					inp.aDown = true; // CPU tryPickup 读电平
+					if( inPickup ) inp.pressedA = true;
+				}
+				if( !inPickup ) {
+					setJoystickToward(inp, wtoward);
+					if( Math.abs(wdx) > 4000 && Math.random() < 0.25 ) inp.dashed = true;
+				}
+				return;
+			}
+		}
+
 		// 模式 4: 拾取场上掉落强化道具 (sub_4223AF L23096-23102 导航至道具坐标，L18881-18893 拾取输入)
 		if( mode == 4 && targetItem != null ) {
 			if( f.battle == null || f.battle.items.indexOf(targetItem) < 0 ) {
@@ -306,8 +378,8 @@ class CpuBrain {
 					if( idist > 40 && Math.random() < 0.25 ) inp.dashed = true;
 				} else {
 					// 到达道具处，输入拾取 (原版: 奔跑按C, 通常按A)
-					if( f.actionId == Aids.RUN ) inp.pressedC = true;
-					else inp.pressedA = true;
+					if( f.actionId == Aids.RUN ) { inp.pressedC = true; inp.cDown = true; }
+					else { inp.pressedA = true; inp.aDown = true; }
 				}
 				return;
 			}
@@ -357,7 +429,7 @@ class CpuBrain {
 			return;
 		}
 
-		// 常规行走中接近高台目标起跳登台
+		// 常规行走中接近高台目标起跳登台 (须先于邀请, 否则 10% Select 会吞掉满跳)
 		if( isTargetHigher && dist < 120 ) {
 			if( holdABLeft == 0 && dashCooldown == 0 ) {
 				holdABLeft = 8; // 满跳跃上高台
@@ -370,16 +442,23 @@ class CpuBrain {
 			}
 		}
 
+		// D 键合体技邀请 (18964-18975): UseCombineMove 开时 ~10%/tick Select+A 或 Select+B
+		if( kd.core.Config.comboMove && !f.holdWeapon && f.holding == null && Math.random() * 100 < 10 ) {
+			inp.pressedSelect = true;
+			if( Math.random() < 0.5 ) { inp.pressedA = true; inp.aDown = true; }
+			else { inp.pressedB = true; inp.bDown = true; }
+			setJoystickToward(inp, toward);
+			return;
+		}
+
 		// 攻击执行 (§7.4-4); 距离阈值 ~20px = 拳框前伸 26.9px − 受击框半宽 8px (无角色推挤, 贴脸会穿框)
 		if( dist > 128 || Math.abs(dy) > 44 ) {
-			// 远距: 仅当有跳跃特技或模式6且低频触发冲刺攻击 (原版需特技+94或模式6 L19139-19142)
-			var canDistantJump = f.hasSkill(6) || f.hasSkill(7) || f.hasSkill(8) || f.hasSkill(43);
-			if( holdABLeft == 0 && dashCooldown == 0 && (mode == 6 || canDistantJump) && Math.random() < 0.02 ) {
-				holdABLeft = Math.random() < 0.5 ? 3 : 8; // 相位 1 短跳 / 2 满跳
-				dashCooldown = 90; // 充分节流
-				fighter.facing = toward;
+			// 远距: 10%/tick 冲刺攻击 (相位 1=A+B 3 tick / 2=8 tick; C 19196-19209)
+			if( holdABLeft == 0 && dashCooldown == 0 && Math.random() < 0.10 ) {
+				startDashAttack(inp, toward, Math.random() < 0.5 ? 3 : 8);
+			} else {
+				setJoystickToward(inp, toward);
 			}
-			setJoystickToward(inp, toward);
 			return;
 		}
 		if( dist > 20 ) {
@@ -396,12 +475,19 @@ class CpuBrain {
 		// 贴身 (≤20): 攻击窗口 — 投技/拳腿按人格偏好
 		fighter.facing = toward;
 		var r2 = Math.random();
-		if( Math.abs(dy) < 5 && dist <= 16 && r2 * 100 < throwPref ) {
-			// 走近抓投 A+C (19427-19429: 400≤|Δx|<1600 同高 50%/tick; 落空走拳树与原版一致)
-			setJoystickToward(inp, toward);
-			inp.pressedA = true;
-			inp.cDown = true;
-		} else if( dist < 10 ) {
+		// 走近抓投 A+C (19427-19429: mode≠3, 400≤|Δx|<1600, |Δy|<500;
+		// 目标有反击技 +99 时 50%/tick, 否则沿用投技偏好)
+		if( mode != 3 && Math.abs(dy) < 5 && dist >= 4 && dist < 16 ) {
+			var counter = t.hasSkill(0x14) || t.hasSkill(0x15) || t.hasSkill(0x22);
+			if( (counter && Math.random() < 0.5) || (!counter && r2 * 100 < throwPref) ) {
+				setJoystickToward(inp, toward);
+				inp.pressedA = true;
+				inp.aDown = true;
+				inp.cDown = true;
+				return;
+			}
+		}
+		if( dist < 10 ) {
 			// 死区脱出 (先于攻击掷骰): 攻框前伸 12.9px vs 受框半宽 8px — dist≈0 重叠时挥空, 退到攻击距离
 			if( toward > 0 ) inp.left = true else inp.right = true;
 		} else if( r2 * 100 < aggression + 30 ) {
@@ -413,8 +499,28 @@ class CpuBrain {
 		}
 	}
 
+	function startDashAttack(inp:PlayerInput, toward:Int, hold:Int) {
+		// 本 tick 已写出 A+B, 余下 hold-1 由 tick() 维持段消费 (相位 1=3 / 2=8 含发动帧)
+		holdABLeft = hold > 1 ? hold - 1 : hold;
+		fighter.facing = toward;
+		inp.pressedA = inp.pressedB = true;
+		inp.aDown = inp.bDown = true;
+		setJoystickToward(inp, toward);
+	}
+
+	/** 前方格为坑 (terrain 7 + height 255) → 反向推杆 (7.4-5) */
+	function pitAhead(toward:Int):Bool {
+		var b = fighter.battle;
+		if( b == null || b.map == null ) return false;
+		var xPx = Std.int(fighter.wx / 100) + toward * 8;
+		var yPx = Std.int(fighter.wy / 100);
+		return StageMap.isPitCell(b.map.cellOf(xPx, yPx));
+	}
+
 	inline function setJoystickToward(inp:PlayerInput, toward:Int) {
-		if( toward > 0 ) inp.right = true else inp.left = true;
+		var dir = toward;
+		if( pitAhead(dir) ) dir = -dir; // 目标落穴风险 → 反向推杆避免自杀
+		if( dir > 0 ) inp.right = true else inp.left = true;
 		if( walkTicks == 0 ) walkAnchor = fighter.wx; // 卡住检测窗口起点
 		walkTicks++;
 	}

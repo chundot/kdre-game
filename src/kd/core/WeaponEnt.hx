@@ -82,6 +82,15 @@ class WeaponEnt {
 	public static inline function isBomb(t:Int):Bool return t == 11 || t == 13;
 	public static inline function isBall(t:Int):Bool return t == 12;
 
+	/** 默认投掷水平初速 (C L72129-72149): min-clamp 440 **先于** 叠加 |velX|。 */
+	static function defaultThrowSpd(base:Int, velX:Int):Int {
+		var spd = 2 * base + 320;
+		if( spd < 440 ) spd = 440;
+		spd += velX < 0 ? -velX : velX;
+		if( spd > 1000 ) spd = 1000;
+		return spd;
+	}
+
 	/** 威力词随机 (sub_4950AF 72812-72889; 值域即 ×100 倍率) */
 	public static function rollPower(t:Int):Int {
 		inline function rr(a:Int, b:Int):Int return a + Std.random(b - a + 1);
@@ -170,8 +179,9 @@ class WeaponEnt {
 	 * 投出 (sub_4917E7 71392; 调用方 = 持械投掷 AID 143/171..198 的释放 tick):
 	 * 伤害 = (基数(+510) + 冲刺?敏×基数/250 + 空中?跳×基数/250) × (威力 + [0x85&&type12 ? 50:0]) / 100 + 50,
 	 * 再按变体 AID 修正 {184:+25% 186:+15% 191:+10% 192:+20% 194:+10% 195/171:÷2 172:×3/4 198:×0.5..2}。
-	 * 初速: 默认 vx=clamp(2×+510+320±持有者vx, 440..1000) 前向 (空中 vz=+|vx|/2 向下斜线, 地面 0 平射);
-	 * type2 ±150/-860/az30; type3 ±250/-300; type8/9/10/13 ±300/-180; 球定向投速 160 vz≤0 瞄 targetZ−1500;
+	 * 初速: 默认支 C L72129-72149 `spd=2×+510+320` → min 440 → **再** +|holder.velX| → max 1000
+	 * (下限在叠加跑动之前, 低 wt 时 velX 不会被 440 地板吞掉); 空中 vz=+|vx|/2 az=0, 地面 vz=az=0;
+	 * type2 ±150/-860/az30; type3 ±250/-300; type8/9/10/13 ±300/-180; 球定向投仅地面, 速 160 vz≤0 瞄 targetZ−1500;
 	 * 变体 189 平射 ax=±10000 等。出手位 = 手部锚点 + z−400 (锚点先于速度求值)。
 	 */
 	public function throwFrom(f:Fighter, variantAid:Int) {
@@ -260,8 +270,7 @@ class WeaponEnt {
 			} else if( variantAid == 198 ) {
 				spd = Std.random(2) == 0 ? 10 : -10;
 			} else {
-				if( spd < 440 ) spd = 440;
-				if( spd > 1000 ) spd = 1000;
+				spd = defaultThrowSpd(base, f.velX);
 			}
 			vx = spd * dirS;
 			if( variantAid == 189 ) { vx = 0; ax = 10000 * dirS; }
@@ -279,9 +288,7 @@ class WeaponEnt {
 			case 3: vx = (250 + Std.int(Math.abs(f.velX) / 2)) * dirS; vz = -300; az = 30;
 			case 8, 9, 10, 13: vx = (300 + Std.int(Math.abs(f.velX) / 2)) * dirS; vz = -180; az = 30;
 			default:
-				var spd = 2 * base + 320 + Std.int(Math.abs(f.velX));
-				if( spd < 440 ) spd = 440;
-				if( spd > 1000 ) spd = 1000;
+				var spd = defaultThrowSpd(base, f.velX);
 				vx = spd * dirS;
 				if( f.airborne ) {
 					vz = Std.int(Math.abs(vx) / 2);

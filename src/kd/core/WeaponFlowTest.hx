@@ -5,6 +5,7 @@ import kd.fighter.Fighter;
 
 /** 武器实体无渲染回归: 开局躺地生成 (sub_490BDC 落下支) / 类型帧式 (sub_4967E4 state2/3) / 拾取→投掷→落地链。 */
 @:access(kd.fighter.Fighter)
+@:access(kd.core.Battle)
 class WeaponFlowTest {
 
 	public static function run(?mapData:kd.parsers.Types.StageMapData):Dynamic {
@@ -21,9 +22,13 @@ class WeaponFlowTest {
 		var heavyKnockOk = testHeavyWeaponHitAndKnock(mapData);
 		var throwRecoveryOk = testDodgeballSpeedAndWeaponThrowRecovery();
 		var hitReactOk = testWeaponHitReactions();
-		var ok = spawnOk && frameOk && chainOk && landOk && rollOk && knockOk && throwHeightOk && bombOk && meleeOk && tireBounceOk && heavyKnockOk && throwRecoveryOk && hitReactOk;
-		trace('[WEAPONFLOW] ==== ${ok ? "PASS ✓" : "FAIL ✗"} (spawn=$spawnOk frames=$frameOk chain=$chainOk land=$landOk roll=$rollOk knock=$knockOk throwHeight=$throwHeightOk bomb=$bombOk melee=$meleeOk tireBounce=$tireBounceOk heavyKnock=$heavyKnockOk throwRecovery=$throwRecoveryOk hitReact=$hitReactOk) ====');
-		return { ok: ok, spawn: spawnOk, frames: frameOk, chain: chainOk, land: landOk, roll: rollOk, knock: knockOk, throwHeight: throwHeightOk, bomb: bombOk, melee: meleeOk, tireBounce: tireBounceOk, heavyKnock: heavyKnockOk, throwRecovery: throwRecoveryOk, hitReact: hitReactOk };
+		var clampOk = testThrowClampOrder();
+		var defLandOk = testDefaultThrowLandsLie(mapData);
+		var bounceOk = testFighterVsTerrainBounce();
+		var catchWinOk = testCatchWindow();
+		var ok = spawnOk && frameOk && chainOk && landOk && rollOk && knockOk && throwHeightOk && bombOk && meleeOk && tireBounceOk && heavyKnockOk && throwRecoveryOk && hitReactOk && clampOk && defLandOk && bounceOk && catchWinOk;
+		trace('[WEAPONFLOW] ==== ${ok ? "PASS ✓" : "FAIL ✗"} (spawn=$spawnOk frames=$frameOk chain=$chainOk land=$landOk roll=$rollOk knock=$knockOk throwHeight=$throwHeightOk bomb=$bombOk melee=$meleeOk tireBounce=$tireBounceOk heavyKnock=$heavyKnockOk throwRecovery=$throwRecoveryOk hitReact=$hitReactOk clamp=$clampOk defLand=$defLandOk bounce=$bounceOk catchWin=$catchWinOk) ====');
+		return { ok: ok, spawn: spawnOk, frames: frameOk, chain: chainOk, land: landOk, roll: rollOk, knock: knockOk, throwHeight: throwHeightOk, bomb: bombOk, melee: meleeOk, tireBounce: tireBounceOk, heavyKnock: heavyKnockOk, throwRecovery: throwRecoveryOk, hitReact: hitReactOk, clamp: clampOk, defLand: defLandOk, bounce: bounceOk, catchWin: catchWinOk };
 	}
 
 	/** 反弹/打飞链必须收敛 (2026-09 报障「地面滚动永不停止」根因: 滚中被撞→state3 滑行无摩擦; 撞墙跳→落地重滚):
@@ -582,10 +587,205 @@ class WeaponFlowTest {
 		var wBomb = new WeaponEnt(b);
 		wBomb.wtype = 11; // 小炸弹
 		wBomb.explode();
-		var bombHitTypeOk = wBomb.hitType == 3;
+		var bombHitTypeOk = wBomb.hitType == 3 && wBomb.kType == 16;
 
-		return report('武器受击属性 (投掷/打飞=0轻受击不冲天, 爆炸=3击飞)',
-			throwHitTypeOk && throwReactOk && knockHitTypeOk && knockReactOk && bombHitTypeOk);
+		fTarget.actionId = Aids.IDLE;
+		fTarget.subActionId = Aids.IDLE;
+		fTarget.airborne = false;
+		fTarget.wz = 0;
+		fTarget.velZ = 0;
+		fTarget.comboMeter = 0;
+		fTarget.hurt(20, fThrower, wBomb.hitType);
+		fTarget.commitState();
+		var bombReactOk = fTarget.actionId == Aids.LAUNCH_ARC;
+		// 若误把 +195 kType=16 当反应码, 会进 ROLL2 而非 LAUNCH_ARC
+		var notKType = fTarget.actionId != Aids.ROLL2;
+
+		// 4. 定向投球 hitType=3 → LAUNCH_ARC (与 kType=5→LAUNCH 35 区分)
+		var wAim = new WeaponEnt(b);
+		wAim.active = true; wAim.wtype = 12; wAim.power = 135;
+		b.weapons.push(wAim);
+		fThrower.heldWeapon = wAim;
+		fThrower.holdWeapon = true;
+		fThrower.airborne = false;
+		fThrower.actionId = Aids.WEAPON_THROW;
+		fThrower.specials = [0x85];
+		fThrower.facing = 1;
+		fThrower.wx = 10000;
+		fThrower.hp = fThrower.maxHp = 200;
+		fTarget.hp = fTarget.maxHp = 200;
+		fTarget.wx = 18000; fTarget.wy = fThrower.wy; fTarget.team = 1;
+		b.throwWeapon(fThrower);
+		var aimHitTypeOk = wAim.track == fTarget && wAim.hitType == 3 && wAim.vy == 0 && wAim.az == 0 && wAim.vz <= 0;
+
+		fTarget.actionId = Aids.IDLE;
+		fTarget.subActionId = Aids.IDLE;
+		fTarget.airborne = false;
+		fTarget.wz = 0;
+		fTarget.velZ = 0;
+		fTarget.comboMeter = 0;
+		fTarget.hurt(10, fThrower, wAim.hitType);
+		fTarget.commitState();
+		var aimReactOk = fTarget.actionId == Aids.LAUNCH_ARC;
+		// 空中投球不得走定向支
+		var wAirBall = new WeaponEnt(b);
+		wAirBall.active = true; wAirBall.wtype = 12;
+		b.weapons.push(wAirBall);
+		fThrower.heldWeapon = wAirBall;
+		fThrower.holdWeapon = true;
+		fThrower.airborne = true;
+		fThrower.actionId = Aids.WEAPON_THROW;
+		b.throwWeapon(fThrower);
+		var airNoAimOk = wAirBall.track == null && wAirBall.hitType == 0
+			&& wAirBall.vz > 0 && wAirBall.az == 0;
+
+		return report('武器受击属性 (投掷/打飞=0轻受击不冲天, 定向投/爆炸=3击飞)',
+			throwHitTypeOk && throwReactOk && knockHitTypeOk && knockReactOk
+			&& bombHitTypeOk && bombReactOk && notKType && aimHitTypeOk && aimReactOk && airNoAimOk);
+	}
+
+	/** C L72129-72149: 低 wt 时 velX 加在 440 下限之后。经 Battle.throwWeapon 真实出手。 */
+	static function testThrowClampOrder():Bool {
+		var b = new Battle();
+		var f = new Fighter();
+		f.input = new kd.core.PlayerInput(-1);
+		b.addFighter(f, 0);
+		f.facing = 1;
+		f.wt = 10; // 2*10+320=340 < 440
+		f.actionId = Aids.WEAPON_THROW;
+		f.airborne = false;
+		inline function toss(velX:Int):WeaponEnt {
+			var w = new WeaponEnt(b);
+			w.active = true;
+			w.wtype = 0;
+			b.weapons.push(w);
+			b.pickupWeapon(f, w, false);
+			f.velX = velX;
+			f.actionId = Aids.WEAPON_THROW;
+			b.throwWeapon(f);
+			return w;
+		}
+		var still = toss(0);
+		var jog = toss(100);
+		var ok = still.state == WeaponEnt.FLY
+			&& Math.abs(still.vx) == 440 && still.vz == 0 && still.az == 0
+			&& Math.abs(jog.vx) == Math.abs(still.vx) + 100
+			&& jog.hitType == 0;
+		if( !ok )
+			trace('[WEAPONFLOW] clamp 调试: still.vx=${still.vx} jog.vx=${jog.vx} (旧公式 jog 会被钳成 440)');
+		return report('默认投初速 clamp 顺序 (下限先于 velX)', ok);
+	}
+
+	/** 默认类型经拾取+投出后落地仍为可拾取场上物, 不在首落消失、不平地永滚。 */
+	static function testDefaultThrowLandsLie(?mapData:kd.parsers.Types.StageMapData):Bool {
+		var b = new Battle();
+		if( mapData != null ) b.map = new kd.stage.StageMap(mapData, mapData.widthInTiles * 8);
+		var f = new Fighter();
+		f.input = new kd.core.PlayerInput(-1);
+		b.addFighter(f, 0);
+		f.wx = 20000; f.wy = 8800; f.facing = 1;
+		f.wt = 10;
+		f.airborne = true;
+		f.wz = -2000; // 空中默认投: vz=+|vx|/2 斜线落地 (地面平射不触地, C L72161)
+		var w = new WeaponEnt(b);
+		w.active = true;
+		w.wtype = 0;
+		b.weapons.push(w);
+		b.pickupWeapon(f, w, false);
+		f.actionId = Aids.WEAPON_THROW;
+		b.throwWeapon(f);
+		var lied = false;
+		var vanished = false;
+		for( i in 0...400 ) {
+			b.tickBattle();
+			if( !w.active ) { vanished = true; break; }
+			if( w.state == WeaponEnt.LIE && w.x > -10000 ) { lied = true; break; }
+		}
+		var gz = b.groundZAt(w.x, w.y);
+		var onGround = gz < 0 || w.z == -gz;
+		var pickable = w.active && w.state == WeaponEnt.LIE && w.holder == null && !w.thrown;
+		var ok = !vanished && lied && onGround && pickable && w.vx == 0;
+		if( !ok )
+			trace('[WEAPONFLOW] defaultLand 调试: vanished=$vanished lied=$lied state=${w.state} active=${w.active} z=${w.z} gz=$gz vx=${w.vx} x=${w.x} thrown=${w.thrown}');
+		return report('默认类型空中投 → 弹跳后躺地可拾 (不消失/不永滚)', ok);
+	}
+
+	/** 命中斗士净 vx×−1/4, 地形反弹 ×−1/2 (sub_494754 + 调用方续写)。经 throwFrom 出手后再反弹。 */
+	static function testFighterVsTerrainBounce():Bool {
+		var b = new Battle();
+		var f = new Fighter();
+		f.input = new kd.core.PlayerInput(-1);
+		b.addFighter(f, 0);
+		f.facing = 1;
+		f.wt = 10;
+		f.actionId = Aids.WEAPON_THROW;
+		inline function primed():WeaponEnt {
+			var w = new WeaponEnt(b);
+			w.active = true;
+			w.wtype = 0;
+			b.weapons.push(w);
+			b.pickupWeapon(f, w, false);
+			f.actionId = Aids.WEAPON_THROW;
+			b.throwWeapon(f);
+			return w;
+		}
+		var terrain = primed();
+		var tv0 = terrain.vx;
+		terrain.knockBounce();
+		var fighter = primed();
+		var fv0 = fighter.vx;
+		fighter.knockBounce();
+		fighter.vx = Std.int(fighter.vx / 2);
+		fighter.vy = Std.int(fighter.vy / 2);
+		var ok = tv0 == fv0 && tv0 > 0
+			&& terrain.vx == -Std.int((tv0 > 500 ? 500 : tv0) / 2)
+			&& fighter.vx == Std.int(terrain.vx / 2)
+			&& fighter.vx != terrain.vx;
+		if( !ok )
+			trace('[WEAPONFLOW] bounce 调试: tv0=$tv0 terrain.vx=${terrain.vx} fighter.vx=${fighter.vx}');
+		return report('地形反弹 ×−1/2 与命中斗士净 ×−1/4 数值可分', ok);
+	}
+
+	/** 接击窗: A 键窗口 + 迎面 + 非爆炸 → 收编为持有, 接者不被击飞。 */
+	static function testCatchWindow():Bool {
+		if( kd.res.Assets.weaponCg == null || kd.res.Assets.weaponCg.length == 0
+			|| kd.res.Assets.baseCg == null || kd.res.Assets.baseCg.length == 0 )
+			return report('接击窗 (无 CG, 跳过)', true);
+		var b = new Battle();
+		var thrower = new Fighter();
+		var catcher = new Fighter();
+		thrower.input = new kd.core.PlayerInput(-1);
+		catcher.input = new kd.core.PlayerInput(-1);
+		b.addFighter(thrower, 0);
+		b.addFighter(catcher, 1);
+		thrower.wx = 12000; thrower.wy = 8000; thrower.wz = 0; thrower.facing = 1;
+		thrower.wt = 10;
+		thrower.type = 0;
+		catcher.wx = 14000; catcher.wy = 8000; catcher.wz = 0; catcher.facing = -1;
+		catcher.type = 0;
+		catcher.hp = catcher.maxHp = 200;
+		catcher.setStateHard(Aids.IDLE);
+		catcher.resolveFrame();
+		var w = new WeaponEnt(b);
+		w.active = true; w.wtype = 0;
+		b.weapons.push(w);
+		b.pickupWeapon(thrower, w, false);
+		thrower.actionId = Aids.WEAPON_THROW;
+		b.throwWeapon(thrower);
+		w.x = catcher.wx; w.y = catcher.wy; w.z = catcher.wz;
+		w.frame = 14;
+		catcher.catchTimer = 3;
+		catcher.actionId = Aids.IDLE;
+		var hp0 = catcher.hp;
+		@:privateAccess b.weaponHits();
+		var held = catcher.heldWeapon == w && w.state == WeaponEnt.HELD;
+		var notLaunched = catcher.actionId != Aids.LAUNCH && catcher.actionId != Aids.LAUNCH_ARC
+			&& catcher.actionId != Aids.LAUNCH_L;
+		var noHpLoss = catcher.hp == hp0;
+		var ok = held && notLaunched && noHpLoss;
+		if( !ok )
+			trace('[WEAPONFLOW] catch 调试: held=$held aid=${catcher.actionId} hp ${hp0}->${catcher.hp} wstate=${w.state} frame=${w.frame} vx=${w.vx}');
+		return report('接击窗收编为持有且不击飞接者', ok);
 	}
 
 	static function report(name:String, ok:Bool):Bool {

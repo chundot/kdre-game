@@ -348,8 +348,23 @@ class Fighter {
 		}
 		if( input == null ) return;
 
-		// 挑衅台词 (写点 L10563-10571): SELECT 按下 → 随机一句 (remake 近似; 台词显示 60 帧)
-		if( input.pressedSelect && brain == null ) taunt(Std.random(3) + 1);
+		// 合体技邀请 (10559-10597): UseCombineMove && Select 按住 && A|B|C && +556==0
+		// → 记 +556(1/2/3) 锁 60 tick, 当 tick 清 A/B 不出招。人类 Select 单独按下仍走挑衅。
+		if( input.pressedSelect ) {
+			var inviteBtn = input.pressedA || input.pressedB || input.pressedC
+				|| (brain != null && (input.aDown || input.bDown || input.cDown));
+			if( kd.core.Config.comboMove && inviteBtn ) {
+				if( tauntTimer == 0 ) {
+					var kind = (input.pressedA || input.aDown) ? 1
+						: ((input.pressedB || input.bDown) ? 2 : 3);
+					taunt(kind);
+				}
+				input.pressedA = input.pressedB = input.pressedC = false;
+				if( brain != null ) input.aDown = input.bDown = false;
+			} else if( brain == null ) {
+				taunt(Std.random(3) + 1);
+			}
+		}
 
 		// 拾取改由 tryPickup() 攻击键按压窗驱动 (10814-10821), 不再踩上自动捡
 
@@ -362,6 +377,9 @@ class Fighter {
 			if( !airborne ) {
 				handleGroundInput(true);
 			} else airControl();
+			case Aids.COMBINE_WAIT: // 82: A→85 合体绝招 / B→取消跳开 (脑已写键, 须在此消费)
+				if( input.pressedA || (brain != null && input.aDown) ) punchAttack();
+				else if( input.pressedB || (brain != null && input.bDown) ) kickAttack();
 			case Aids.RUN: // 10: 地面奔跑 / 空中腾空循环 (同 ID 双义, 与原版一致)
 				if( airborne ) {
 					airControl();

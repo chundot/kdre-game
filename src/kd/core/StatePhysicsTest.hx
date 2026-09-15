@@ -54,10 +54,11 @@ class StatePhysicsTest {
 		var auditOk = testAuditFixes();
 		var skillDispatchOk = testSkillDispatchFixes();
 		var throw103Ok = testDedicatedThrows103to107();
+		var cpuAiOk = testCpuBrainCAlign();
 		var ok = seqOk && inputOk && damageOk && claimOk && guardOk && guardBreakOk && evadeOk && knockdownOk && crossingOk && wallOk && shadowOk
 			&& teleportOk && throwOk && dashOk && guardCorpseOk && bodyProjOk && fireballHitOk && tripleOk && tripleLandOk && boxerThrowOk
 			&& deathRouteOk && weaponRunOk && hitBendHoldOk && jumpSpecialsOk && highSpinKickOk && tornadoAttackOk
-			&& landingCancelOk && headbuttOk && torpedoPassiveOk && deadFallLandItemOk && slopeSlideCycleOk && saveAnteroomCpuOk && battleTeamsKnockoutOk && judoOk && dashJumpKickDownedOk && auditOk && skillDispatchOk && throw103Ok;
+			&& landingCancelOk && headbuttOk && torpedoPassiveOk && deadFallLandItemOk && slopeSlideCycleOk && saveAnteroomCpuOk && battleTeamsKnockoutOk && judoOk && dashJumpKickDownedOk && auditOk && skillDispatchOk && throw103Ok && cpuAiOk;
 
 		trace('[STATEPHYS] ==== ${ok ? "PASS ✓" : "FAIL ✗"} '
 			+ '(seq=$seqOk input=$inputOk dmg=$damageOk claim=$claimOk '
@@ -1343,6 +1344,194 @@ class StatePhysicsTest {
 
 		return report('存档Profile肤色发型保持+准备室未战姿势安全+CPU全场道具拾取导航与中距离跳跃归零',
 			profileOk && postureOk && mode4Ok && navigateOk && pickupInputOk && throttleOk);
+	}
+
+	static function testCpuBrainCAlign():Bool {
+		var savedCombo = kd.core.Config.comboMove;
+		kd.core.Config.comboMove = false;
+
+		function pair():{ b:Battle, f:Fighter, e:Fighter, brain:kd.fighter.CpuBrain } {
+			var b = new Battle();
+			var f = new Fighter();
+			f.actionId = Aids.IDLE;
+			f.wx = 1000; f.wy = 1000; f.wz = 0;
+			f.input = new PlayerInput(0);
+			b.addFighter(f, 0);
+			var e = new Fighter();
+			e.actionId = Aids.IDLE;
+			e.wx = 9000; e.wy = 1000; e.wz = 0;
+			b.addFighter(e, 1);
+			var brain = new kd.fighter.CpuBrain(f, 2);
+			return { b: b, f: f, e: e, brain: brain };
+		}
+
+		function clearNav(f:Fighter, brain:kd.fighter.CpuBrain) {
+			f.input.left = f.input.right = f.input.up = f.input.down = false;
+			f.input.pressedA = f.input.pressedB = f.input.pressedC = f.input.pressedSelect = false;
+			f.input.aDown = f.input.bDown = f.input.cDown = false;
+			brain.holdABLeft = 0;
+			brain.dashCooldown = 0;
+		}
+
+		// 1. 模式 3: 躺地武器 → 走向 → 到达窗按 A; type12 无 0x85 不选; 持械不进捡取
+		var p1 = pair();
+		var w = new WeaponEnt(p1.b);
+		w.active = true;
+		w.state = WeaponEnt.LIE;
+		w.wtype = 0;
+		w.x = 10000; w.y = 1000; w.z = 0; // 90px 外, 超出 7 格到达窗
+		p1.b.weapons = [w];
+		p1.brain.decide();
+		var mode3Ok = p1.brain.mode == 3 && p1.brain.targetWeapon == w;
+		clearNav(p1.f, p1.brain);
+		p1.brain.navigate(p1.f.input);
+		var steerOk = p1.f.facing == 1 && p1.f.input.right == true && p1.f.input.pressedA == false;
+		p1.f.wx = 8000; // 20px: 7 格窗内但 >8px 拾取扫描 — 必须边走边按 A 电平
+		clearNav(p1.f, p1.brain);
+		p1.brain.navigate(p1.f.input);
+		var stillWalkOk = p1.f.input.right == true && p1.f.input.aDown == true
+			&& p1.f.input.pressedA == false;
+
+		// 20px 实 tick: 不得原地出拳/不得捡到 (扫描 8px)
+		p1.f.brain = p1.brain;
+		kd.core.Battle.inputLock = false;
+		p1.f.wx = 8000;
+		p1.f.actionId = Aids.IDLE;
+		p1.f.tick();
+		var noFreezePunch = p1.f.input.right == true && !p1.f.holdWeapon
+			&& p1.f.subActionId == Aids.WALK
+			&& !Fighter.isStrikeState(p1.f.actionId) && !Fighter.isStrikeState(p1.f.subActionId);
+
+		// 5px 实 tick: tryPickup 成功 holdWeapon
+		var pLive = pair();
+		var wLive = new WeaponEnt(pLive.b);
+		wLive.active = true;
+		wLive.state = WeaponEnt.LIE;
+		wLive.wtype = 0;
+		wLive.x = 1500; wLive.y = 1000; wLive.z = 0;
+		pLive.b.weapons = [wLive];
+		pLive.f.brain = pLive.brain;
+		pLive.f.wx = 1000; pLive.f.wy = 1000; pLive.f.wz = 0;
+		pLive.f.actionId = Aids.IDLE;
+		kd.core.Battle.inputLock = false;
+		pLive.f.tick();
+		var livePickupOk = pLive.f.holdWeapon == true && pLive.f.heldWeapon == wLive;
+
+		var p12 = pair();
+		var ball = new WeaponEnt(p12.b);
+		ball.active = true;
+		ball.state = WeaponEnt.LIE;
+		ball.wtype = 12;
+		ball.x = 5000; ball.y = 1000; ball.z = 0;
+		p12.b.weapons = [ball];
+		p12.brain.decide();
+		var noBallOk = p12.brain.mode != 3 && p12.brain.targetWeapon == null;
+
+		var p12ok = pair();
+		p12ok.f.specials = [0x85];
+		var ball2 = new WeaponEnt(p12ok.b);
+		ball2.active = true;
+		ball2.state = WeaponEnt.LIE;
+		ball2.wtype = 12;
+		ball2.x = 5000; ball2.y = 1000; ball2.z = 0;
+		p12ok.b.weapons = [ball2];
+		p12ok.brain.decide();
+		var yesBallOk = p12ok.brain.mode == 3 && p12ok.brain.targetWeapon == ball2;
+
+		var parm = pair();
+		parm.f.holdWeapon = true;
+		parm.f.heldWeapon = new WeaponEnt(parm.b);
+		parm.b.weapons = [w];
+		parm.brain.decide();
+		var armedNoPickup = parm.brain.mode != 3 && parm.brain.targetWeapon == null;
+
+		var phold = pair();
+		phold.f.holding = phold.e;
+		phold.b.weapons = [w];
+		phold.brain.decide();
+		var holdingNoPickup = phold.brain.mode != 3;
+
+		// 2. 持械近身写 A/B, 不进捡取
+		var pa = pair();
+		pa.f.holdWeapon = true;
+		pa.f.heldWeapon = new WeaponEnt(pa.b);
+		pa.e.wx = 2400; // 14px
+		pa.brain.aggression = 70;
+		pa.brain.punchPref = 100;
+		pa.brain.throwPref = 0;
+		pa.brain.decide();
+		var armedModeOk = pa.brain.mode != 3 && pa.brain.mode != 4;
+		var armedHits = 0;
+		for( _ in 0...80 ) {
+			clearNav(pa.f, pa.brain);
+			pa.brain.mode = 2;
+			pa.brain.navigate(pa.f.input);
+			if( pa.f.input.pressedA || pa.f.input.pressedB ) armedHits++;
+		}
+		var armedUseOk = armedHits > 0;
+
+		// 3. 远距 |dx|>128, cooldown 清零 → A+B 约 10%/tick, 不得恒 0
+		var pd = pair();
+		pd.e.wx = 22000; // 210px
+		pd.brain.mode = 2;
+		pd.brain.target = pd.e;
+		var dashHits = 0;
+		for( _ in 0...200 ) {
+			clearNav(pd.f, pd.brain);
+			pd.brain.navigate(pd.f.input);
+			if( pd.f.input.aDown && pd.f.input.bDown && pd.brain.holdABLeft > 0 ) dashHits++;
+		}
+		var dashOk = dashHits >= 4 && dashHits <= 80;
+
+		// 4. 前方坑格 → 摇杆反向
+		var pitData:kd.parsers.Types.StageMapData = {
+			version: 2, headerByte13: 0, widthInTiles: 16, heightInTiles: 4,
+			cells: [for( cy in 0...4 ) for( cx in 0...16 ) {
+				x: cx, y: cy, height: (cx == 3 && cy == 1) ? 255 : 0,
+				terrainType: (cx == 3 && cy == 1) ? 7 : 1,
+				drawOmit: 0, vx: 0, vy: 0, slope: 0, flags: 0,
+				frictionA: 50, frictionB: 100, damageFloorId: 0, hazardType: 0
+			}],
+			damageFloors: []
+		};
+		var pp = pair();
+		pp.b.map = new kd.stage.StageMap(pitData, 128);
+		pp.f.wx = 1600; // 16px = col 2
+		pp.f.wy = 800;  // 8px  = row 1
+		pp.e.wx = 8000; pp.e.wy = 800;
+		pp.brain.mode = 2;
+		pp.brain.target = pp.e;
+		clearNav(pp.f, pp.brain);
+		pp.brain.navigate(pp.f.input);
+		var pitOk = pp.f.input.left == true && pp.f.input.right == false;
+
+		// 5. UseCombineMove → Select+A/B 可写出; 关闭则不写
+		kd.core.Config.comboMove = true;
+		var pi = pair();
+		pi.e.wx = 6000; // 50px 中距, 不进远距冲刺
+		pi.brain.mode = 2;
+		pi.brain.target = pi.e;
+		var inviteHits = 0;
+		for( _ in 0...150 ) {
+			clearNav(pi.f, pi.brain);
+			pi.brain.navigate(pi.f.input);
+			if( pi.f.input.pressedSelect && (pi.f.input.pressedA || pi.f.input.pressedB) ) inviteHits++;
+		}
+		var inviteOnOk = inviteHits >= 2;
+		kd.core.Config.comboMove = false;
+		var inviteOff = 0;
+		for( _ in 0...40 ) {
+			clearNav(pi.f, pi.brain);
+			pi.brain.navigate(pi.f.input);
+			if( pi.f.input.pressedSelect ) inviteOff++;
+		}
+		var inviteOffOk = inviteOff == 0;
+
+		kd.core.Config.comboMove = savedCombo;
+		return report('CPU AI C对齐: 武器意图3/0x85门/持械A-B/远距10%冲刺/坑格反向/合体邀请',
+			mode3Ok && steerOk && stillWalkOk && noFreezePunch && livePickupOk
+			&& noBallOk && yesBallOk && armedNoPickup && holdingNoPickup
+			&& armedModeOk && armedUseOk && dashOk && pitOk && inviteOnOk && inviteOffOk);
 	}
 
 	static function testBattleTeamsAndKnockoutSetup():Bool {
