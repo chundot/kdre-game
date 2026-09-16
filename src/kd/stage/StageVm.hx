@@ -107,9 +107,9 @@ class StageVm {
 				if( animName != null && labelPCs.exists(animName) ) {
 					initPC = labelPCs.get(animName);
 				}
-				var isFlipped = false;
-				if( objData.animFlips != null && objData.animFlips.get(animName) == true ) isFlipped = true;
-				if( animName != null && (animName.indexOf("RIGHT") >= 0 || animName == "LAVA_R") ) isFlipped = true;
+				// 仅 opcode 12/31（解析期 animFlips 或运行时）置镜像。
+				// Stage02 *RIGHT 用切片 3/4/5（BMP 已是左柱镜像稿），C 不翻 +52；按名字 RIGHT 强制翻会把电弧方向翻反。
+				var isFlipped = objData.animFlips != null && animName != null && objData.animFlips.get(animName) == true;
 
 				var runtime = new StageObjRuntime(i, inst, initPC, isFlipped);
 				objects.push(runtime);

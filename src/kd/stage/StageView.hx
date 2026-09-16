@@ -262,10 +262,8 @@ class StageView {
 			}
 			var pat = objPatterns[activePat];
 
-			// 镜像翻转 (Opcode 12 / 右侧物件)
-			var isFlipped = false;
-			if( objData.animFlips != null && objData.animFlips.get(animName) == true ) isFlipped = true;
-			if( animName.indexOf("RIGHT") >= 0 || animName == "LAVA_R" ) isFlipped = true;
+			// 镜像翻转仅来自 opcode 12（animFlips）；Stage02 右柱用独立镜像切片，不按名字翻转
+			var isFlipped = objData.animFlips != null && objData.animFlips.get(animName) == true;
 
 			sp.tile = patTile(pat);
 			var dx = (inst.extra != null && inst.extra.length > 0) ? inst.extra[0] : 0;

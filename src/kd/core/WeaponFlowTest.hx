@@ -26,9 +26,11 @@ class WeaponFlowTest {
 		var defLandOk = testDefaultThrowLandsLie(mapData);
 		var bounceOk = testFighterVsTerrainBounce();
 		var catchWinOk = testCatchWindow();
-		var ok = spawnOk && frameOk && chainOk && landOk && rollOk && knockOk && throwHeightOk && bombOk && meleeOk && tireBounceOk && heavyKnockOk && throwRecoveryOk && hitReactOk && clampOk && defLandOk && bounceOk && catchWinOk;
-		trace('[WEAPONFLOW] ==== ${ok ? "PASS ✓" : "FAIL ✗"} (spawn=$spawnOk frames=$frameOk chain=$chainOk land=$landOk roll=$rollOk knock=$knockOk throwHeight=$throwHeightOk bomb=$bombOk melee=$meleeOk tireBounce=$tireBounceOk heavyKnock=$heavyKnockOk throwRecovery=$throwRecoveryOk hitReact=$hitReactOk clamp=$clampOk defLand=$defLandOk bounce=$bounceOk catchWin=$catchWinOk) ====');
-		return { ok: ok, spawn: spawnOk, frames: frameOk, chain: chainOk, land: landOk, roll: rollOk, knock: knockOk, throwHeight: throwHeightOk, bomb: bombOk, melee: meleeOk, tireBounce: tireBounceOk, heavyKnock: heavyKnockOk, throwRecovery: throwRecoveryOk, hitReact: hitReactOk, clamp: clampOk, defLand: defLandOk, bounce: bounceOk, catchWin: catchWinOk };
+		var shootOk = testShootSpecials();
+		var dropOk = testDropBouncesThenLies(mapData);
+		var ok = spawnOk && frameOk && chainOk && landOk && rollOk && knockOk && throwHeightOk && bombOk && meleeOk && tireBounceOk && heavyKnockOk && throwRecoveryOk && hitReactOk && clampOk && defLandOk && bounceOk && catchWinOk && shootOk && dropOk;
+		trace('[WEAPONFLOW] ==== ${ok ? "PASS ✓" : "FAIL ✗"} (spawn=$spawnOk frames=$frameOk chain=$chainOk land=$landOk roll=$rollOk knock=$knockOk throwHeight=$throwHeightOk bomb=$bombOk melee=$meleeOk tireBounce=$tireBounceOk heavyKnock=$heavyKnockOk throwRecovery=$throwRecoveryOk hitReact=$hitReactOk clamp=$clampOk defLand=$defLandOk bounce=$bounceOk catchWin=$catchWinOk shoot=$shootOk drop=$dropOk) ====');
+		return { ok: ok, spawn: spawnOk, frames: frameOk, chain: chainOk, land: landOk, roll: rollOk, knock: knockOk, throwHeight: throwHeightOk, bomb: bombOk, melee: meleeOk, tireBounce: tireBounceOk, heavyKnock: heavyKnockOk, throwRecovery: throwRecoveryOk, hitReact: hitReactOk, clamp: clampOk, defLand: defLandOk, bounce: bounceOk, catchWin: catchWinOk, shoot: shootOk, drop: dropOk };
 	}
 
 	/** 反弹/打飞链必须收敛 (2026-09 报障「地面滚动永不停止」根因: 滚中被撞→state3 滑行无摩擦; 撞墙跳→落地重滚):
@@ -138,9 +140,14 @@ class WeaponFlowTest {
 				if( rollStart >= 0 ) rollTicks++;
 				if( w.roll == 1 && rollStart < 0 ) rollStart = i;
 				if( w.state == WeaponEnt.LIE || !w.active ) {
-					stopped = true;
-					var how = w.x <= 0 || w.x >= b.fieldWidth() * 100 ? "出场" : "停转";
-					trace('[WEAPONFLOW] roll type$t: ${rollStart >= 0 ? "roll@t" + rollStart : "未滚"} → ${w.state == WeaponEnt.LIE ? "LIE(" + how + ")" : "active=false"} 滚动 ${rollTicks} tick, 末 vx=${w.vx}');
+					var parked = !w.active || w.x <= 0 || w.x >= b.fieldWidth() * 100;
+					if( parked ) {
+						trace('[WEAPONFLOW] roll type$t: 未在场内停转就出场/消失 state=${w.state} x=${Std.int(w.x / 100)} vx=${w.vx}');
+						ok = false;
+					} else {
+						stopped = true;
+						trace('[WEAPONFLOW] roll type$t: ${rollStart >= 0 ? "roll@t" + rollStart : "未滚"} → LIE 滚动 ${rollTicks} tick, 末 vx=${w.vx}');
+					}
 					break;
 				}
 				if( i % 300 == 0 )
@@ -154,30 +161,65 @@ class WeaponFlowTest {
 		return report('贴地滚/滑停转 (type3/8/10/12)', ok);
 	}
 
-	/** 开局生成: 准备阶段高空天降 (state=FLY, z<=-24000, az=30) 并在下落触地后平稳躺地; 重生路径亦天降 */
+	/** 掉武器 (sub_494979): state3 +172=1 从手高下落, 落地弹跳后躺地; type3 预置 +76=4 弹后不转持续滚 */
+	static function testDropBouncesThenLies(?mapData:kd.parsers.Types.StageMapData):Bool {
+		var ok = true;
+		for( t in [0, 3] ) {
+			var b = new Battle();
+			if( mapData != null ) b.map = new kd.stage.StageMap(mapData, mapData.widthInTiles * 8);
+			var f = new Fighter();
+			f.input = new kd.core.PlayerInput(-1);
+			b.addFighter(f, 0);
+			f.wx = 20000; f.wy = 8800; f.wz = 0; f.facing = 1;
+			var w = new WeaponEnt(b);
+			w.active = true;
+			w.wtype = t;
+			b.weapons.push(w);
+			b.pickupWeapon(f, w, false);
+			w.z = f.wz - 1800; // 手高约 18px, 模拟锚点
+			b.dropWeapon(f);
+			ok = ok && w.state == WeaponEnt.ROLL && w.thrown && w.az == 30 && w.vx == 0
+				&& (t != 3 || w.roll == 4);
+			var bounced = false;
+			var lied = false;
+			for( i in 0...400 ) {
+				var z0 = w.z;
+				b.tickBattle();
+				if( w.vz < 0 ) bounced = true;
+				if( w.z < z0 - 50 ) bounced = true;
+				if( w.state == WeaponEnt.LIE && w.x > 0 && w.x < b.fieldWidth() * 100 ) {
+					lied = true;
+					break;
+				}
+			}
+			if( !(lied && bounced && w.vx == 0 && !w.thrown) ) {
+				trace('[WEAPONFLOW] drop type$t: lied=$lied bounced=$bounced state=${w.state} vx=${w.vx} z=${w.z} bounces=${w.bounces} roll=${w.roll}');
+				ok = false;
+			}
+		}
+		return report('掉落手高直落弹跳后躺地 (type0/3)', ok);
+	}
+
+	/** 开局生成: fall=1 直接躺地 (z=−ground, state0); 重生路径才 z=−24000 天降 +172=1 */
 	static function testSpawnLie():Bool {
 		var b = new Battle();
 		b.initWeapons();
 		var ok = b.weapons.length > 0;
 		for( w in b.weapons )
-			ok = ok && w.active && (w.state == WeaponEnt.FLY || w.state == WeaponEnt.LIE) && w.dir == 0;
-		// 步进下落触地进入躺地态
-		for( t in 0...60 ) for( w in b.weapons ) w.update();
-		for( w in b.weapons )
-			ok = ok && w.active && w.state == WeaponEnt.LIE
+			ok = ok && w.active && w.state == WeaponEnt.LIE && w.dir == 0
+				&& w.z == -b.groundZAt(w.x, w.y) && w.az == 0 && !w.thrown && !w.hitOk
 				&& w.frame == WeaponEnt.HELD_POSES[11 * w.wtype + 7]
-				&& w.vx == 0 && w.vy == 0 && w.vz == 0 && w.az == 0
-				&& w.z == -b.groundZAt(w.x, w.y);
-		// 重生: 天降 (L74277-74302 重摇类型 + z=-24000 + FLY; 转移 tick 帧号保持「旧类型」躺地值, 下 tick 才走类型帧)
+				&& w.vx == 0 && w.vy == 0 && w.vz == 0;
+		// 重生: 天降 (L74277-74302 重摇类型 + z=-24000 + FLY +172=1; 转移 tick 帧号保持「旧类型」躺地值)
 		var r = b.weapons[0];
 		r.toRespawn();
 		ok = ok && r.state == WeaponEnt.RESPAWN;
 		var t0 = r.wtype;
 		r.timer = 1;
 		r.update();
-		ok = ok && r.state == WeaponEnt.FLY && r.z <= -24000 && r.az == 30
+		ok = ok && r.state == WeaponEnt.FLY && r.z <= -24000 && r.az == 30 && r.thrown && !r.hitOk
 			&& r.frame == WeaponEnt.HELD_POSES[11 * t0 + 7];
-		return report('开局准备天降生成 + 重生天降', ok);
+		return report('开局直接躺地 + 重生天降', ok);
 	}
 
 	/** 类型帧式抽样 (sub_4967E4 state2/3 共用块): 相位迁移清零后各式首 tick 值 */
@@ -291,7 +333,7 @@ class WeaponFlowTest {
 		return report('投掷出手采样释放帧 133/143 锚点高度正常', ok);
 	}
 
-	/** 大小炸弹引信效果: 小炸弹躺地按 3 阶段切换冒烟/火花帧, 大炸弹引信期间白光闪烁 */
+	/** 大小炸弹引信效果: 小炸弹躺地按 3 阶段切换冒烟/火花帧, 大炸弹引信 +71=2 实心橙 */
 	static function testBombEffects():Bool {
 		var b = new Battle();
 		// 小炸弹 type 11
@@ -325,20 +367,32 @@ class WeaponFlowTest {
 		for( i in 0...10 ) {
 			w13.fuse--;
 			w13.update();
-			if( w13.flashWhite ) flashesSlow = true;
+			if( w13.flashKind == 2 ) flashesSlow = true;
 		}
 		w13.fuse = 30; // fuse < 60 快闪烁
 		w13.update();
-		var f1 = w13.flashWhite;
+		var f1 = w13.flashKind;
 		w13.fuse = 29;
 		w13.update();
-		var f2 = w13.flashWhite;
+		var f2 = w13.flashKind;
 		var fastOk = (f1 != f2);
 		w13.explode();
-		var resetOk = !w13.flashWhite && w13.variant == 0 && w13.kType == 24; // 大炸弹 kType=24
-		var bigOk = flashesSlow && fastOk && resetOk;
+		var resetOk = w13.flashKind == 0 && w13.variant == 0 && w13.kType == 24; // 大炸弹 kType=24
 
-		return report('大小炸弹引信冒烟变体与白色闪光及爆炸帧', smallOk && bigOk);
+		// 被持: +71 驱动无状态门 (L71311); 仅 fuse>0 (投出后) 才闪; 开局 fuse=0 不闪
+		var wHeld = new WeaponEnt(b);
+		wHeld.active = true;
+		wHeld.wtype = 13;
+		wHeld.state = WeaponEnt.HELD;
+		wHeld.fuse = 29; // 奇数 → +71=2
+		wHeld.update();
+		var heldOn = wHeld.flashKind == 2;
+		wHeld.fuse = 0;
+		wHeld.update();
+		var heldOff = wHeld.flashKind == 0;
+		var bigOk = flashesSlow && fastOk && resetOk && heldOn && heldOff;
+
+		return report('大小炸弹引信冒烟变体与橙黄闪光及爆炸帧', smallOk && bigOk);
 	}
 
 	/** 持械近战攻击判定框必须包含手部锚点 (C sub_443B2A L38321-38330) */
@@ -370,7 +424,7 @@ class WeaponFlowTest {
 		return report('持械近战攻击判定包含手部锚点偏移', ok);
 	}
 
-	/** 轮胎碰到 stage1 弹性围绳反向弹回并继续滚动 (同格斗家冲刺撞绳) */
+	/** 轮胎撞墙走 sub_494754: vx 反向减半 + type3 roll 1→3 起跳, 触地链全停 (禁止弹性绳保速永滚) */
 	static function testTireElasticWall(?mapData:kd.parsers.Types.StageMapData):Bool {
 		if( mapData == null ) return true;
 		var b = new Battle();
@@ -381,26 +435,23 @@ class WeaponFlowTest {
 		var w = new WeaponEnt(b);
 		w.active = true; w.wtype = 3; w.state = WeaponEnt.FLY; w.roll = 1;
 		w.thrown = false; w.hitOk = true;
-		// 放置在擂台内 (x = 8000 = 80px, y = 4800 = 48px), 向左滚动撞击 x=8 (64px) 的弹性绳
 		w.x = 8000; w.y = 4800; w.z = 0;
 		w.vx = -300; w.vy = 0; w.vz = 0; w.az = 0;
 		b.weapons.push(w);
 		var bounced = false;
-		for( i in 0...10 ) {
+		for( i in 0...30 ) {
 			b.tickBattle();
-			if( w.vx > 0 && w.dir == 1 && w.roll == 1 && w.state == WeaponEnt.FLY ) {
-				bounced = true;
-				break;
-			}
+			if( w.vx > 0 ) { bounced = true; break; }
 		}
-		var keptRolling = false;
-		if( bounced ) {
-			for( i in 0...20 ) {
-				b.tickBattle();
-				if( w.vx > 0 && w.roll == 1 ) keptRolling = true;
-			}
+		var lied = false;
+		for( i in 0...400 ) {
+			b.tickBattle();
+			if( w.state == WeaponEnt.LIE ) { lied = true; break; }
 		}
-		return report('轮胎碰到 stage1 弹性墙反向弹回并继续滚动', bounced && keptRolling);
+		var ok = bounced && lied && w.vx == 0;
+		if( !ok )
+			trace('[WEAPONFLOW] tireWall 调试: bounced=$bounced lied=$lied state=${w.state} roll=${w.roll} vx=${w.vx}');
+		return report('轮胎撞墙 knockBounce 后停转躺地', ok);
 	}
 
 	/** 箱子垃圾桶等重型武器受击碰撞产生初速、攻击判定与击飞敌人 (sub_466BEC/sub_49530B/sub_494257) */
@@ -786,6 +837,117 @@ class WeaponFlowTest {
 		if( !ok )
 			trace('[WEAPONFLOW] catch 调试: held=$held aid=${catcher.actionId} hp ${hp0}->${catcher.hp} wstate=${w.state} frame=${w.frame} vx=${w.vx}');
 		return report('接击窗收编为持有且不击飞接者', ok);
+	}
+
+	/** シュート 171..198: 真实 throwFrom + update 弹道/闪烁/球帧 (sub_4917E7 + sub_4967E4 +8)。 */
+	static function testShootSpecials():Bool {
+		var ok = true;
+		{
+			var b = new Battle();
+			var f = new Fighter();
+			f.battle = b;
+			f.wx = 20000; f.wy = 8000; f.wz = 0; f.facing = 1;
+			f.wt = 100;
+			var w = new WeaponEnt(b);
+			w.active = true; w.wtype = 12; w.power = 200;
+			w.throwFrom(f, 184);
+			ok = ok && w.hitType == 11 && w.shootFlash && w.state == WeaponEnt.FLY;
+			w.z = -8000;
+			w.update();
+			ok = ok && w.frame == 176 && w.flashKind == 1;
+			w.update(); w.update(); w.update();
+			ok = ok && w.frame == 175;
+		}
+		{
+			var b = new Battle();
+			var f = new Fighter();
+			f.battle = b;
+			f.wx = 20000; f.wy = 8000; f.facing = 1;
+			f.wt = 100; f.velX = 0;
+			var w = new WeaponEnt(b);
+			w.active = true; w.wtype = 1; w.power = 200;
+			w.throwFrom(f, 185);
+			w.z = -24000;
+			w.vz = 0; w.az = 0;
+			var v0 = w.vx;
+			ok = ok && v0 != 0 && w.hitType == 3 && w.shootFlash;
+			f.velX = 200;
+			w.update();
+			w.update();
+			ok = ok && w.vx == v0 + 200;
+		}
+		{
+			var b = new Battle();
+			var atk = new Fighter();
+			var tgt = new Fighter();
+			b.addFighter(atk, 0); b.addFighter(tgt, 1);
+			atk.battle = b; tgt.battle = b;
+			atk.team = 0; tgt.team = 1;
+			atk.wx = 10000; tgt.wx = 30000;
+			atk.wy = tgt.wy = 8000; atk.wz = tgt.wz = 0;
+			atk.hp = tgt.hp = 100; atk.maxHp = tgt.maxHp = 100;
+			atk.facing = 1; atk.wt = 100;
+			var w = new WeaponEnt(b);
+			w.active = true; w.wtype = 7; w.power = 200;
+			w.throwFrom(atk, 171);
+			ok = ok && w.x == tgt.wx && w.y == tgt.wy && w.z == tgt.wz - 800 && w.az == 30 && w.vx == 0;
+		}
+		{
+			var b = new Battle();
+			var atk = new Fighter();
+			var tgt = new Fighter();
+			b.addFighter(atk, 0); b.addFighter(tgt, 1);
+			atk.battle = b; tgt.battle = b;
+			atk.team = 0; tgt.team = 1;
+			atk.wx = 10000; tgt.wx = 25000;
+			atk.wy = tgt.wy = 8000;
+			atk.hp = tgt.hp = 100; atk.maxHp = tgt.maxHp = 100;
+			atk.facing = 1; atk.wt = 100;
+			var w = new WeaponEnt(b);
+			w.active = true; w.wtype = 0; w.power = 200;
+			w.throwFrom(atk, 172);
+			ok = ok && w.state == WeaponEnt.RISE && w.track == tgt && w.vz == -1500;
+			var t0 = w.timer;
+			w.update();
+			ok = ok && w.state == WeaponEnt.RISE && w.timer == t0 - 1 && w.z < 0;
+			w.timer = 1;
+			w.update();
+			ok = ok && w.state == WeaponEnt.FLY && w.vz == 1500 && w.az == 30;
+		}
+		{
+			var b = new Battle();
+			var f = new Fighter();
+			f.battle = b; f.facing = 1; f.wt = 100;
+			var w = new WeaponEnt(b);
+			w.active = true; w.wtype = 12; w.power = 200;
+			w.throwFrom(f, 173);
+			ok = ok && w.piercing && w.hitType == 3;
+			w.update();
+			ok = ok && w.frame == 174;
+		}
+		{
+			var b = new Battle();
+			var f = new Fighter();
+			f.battle = b; f.facing = 1; f.wt = 100;
+			var w = new WeaponEnt(b);
+			w.active = true; w.wtype = 0; w.power = 200;
+			w.throwFrom(f, 189);
+			var d0 = w.dmg;
+			ok = ok && w.vx == 0 && w.ax != 0 && w.dmgRamp >= 1;
+			w.update();
+			ok = ok && w.dmg == d0 + w.dmgRamp;
+		}
+		{
+			var b = new Battle();
+			var f = new Fighter();
+			f.battle = b; f.facing = 1; f.wt = 100;
+			var w = new WeaponEnt(b);
+			w.active = true; w.wtype = 12; w.power = 200;
+			w.throwFrom(f, 185);
+			w.update();
+			ok = ok && w.frame == 178;
+		}
+		return report('シュート变体弹道/闪烁/压缩球帧', ok);
 	}
 
 	static function report(name:String, ok:Bool):Bool {

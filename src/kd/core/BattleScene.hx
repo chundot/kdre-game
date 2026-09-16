@@ -153,7 +153,7 @@ class BattleScene {
 			battle.viewW = stage.stageW < 320 ? stage.stageW : 320;
 			battle.map = stage.map;
 			battle.stage = stage;
-			battle.initWeapons(); // 布武器 (sub_4647F2/4654DA: UseWeaponNum 槽, 随机类型/威力/格子从天而降)
+			battle.initWeapons(); // 布武器 (sub_4647F2/4654DA: UseWeaponNum 槽, 随机类型/威力/格子, fall=1 直接躺地)
 			// 镜头初值居中 (sub_488CCB L67274: scroll = 场宽/2−160); 原版先定镜头再出生,
 			// 角色按屏幕锚点相对镜头落位 (sub_452E9A 锚点 → sub_48655E screen→world)
 			battle.initCamera();
@@ -836,11 +836,11 @@ class BattleScene {
 				if( w.state == kd.core.WeaponEnt.HELD ) { ws.visible = false; continue; } // 被持: 角色精灵内插层绘制 (sub_44325C 38147 排除)
 				if( ws.parent != stage.charRoot ) stage.charRoot.addChild(ws);
 				var px:Float = w.x / 100.0;
-				var py:Float = way + (w.y + w.z) / 100.0;
+				var py:Float = way + (w.y + w.z + w.splitOffY) / 100.0;
 				ws.x = Math.floor(px);
 				ws.y = Math.floor(py);
 				ws.visible = !w.blink || Std.int(logicTick / 4) % 2 == 0;
-				ws.setFlash(w.flashWhite);
+				ws.setFlash(w.flashKind, battle.tick);
 				ws.drawOmit = w.drawOmit;
 				ws.setFrameById(w.frame + w.variant, w.dir == 1); // +164: 0=左 1=右; dat 为左向基准, 朝右镜像
 				// 武器影子 (sub_490D23 L71100-71117): 非被持状态统一判定 = 格影子模式 1/2 (隔帧仅全局偶帧)

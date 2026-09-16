@@ -55,10 +55,11 @@ class StatePhysicsTest {
 		var skillDispatchOk = testSkillDispatchFixes();
 		var throw103Ok = testDedicatedThrows103to107();
 		var cpuAiOk = testCpuBrainCAlign();
+		var combineOk = testCombineInviteModes();
 		var ok = seqOk && inputOk && damageOk && claimOk && guardOk && guardBreakOk && evadeOk && knockdownOk && crossingOk && wallOk && shadowOk
 			&& teleportOk && throwOk && dashOk && guardCorpseOk && bodyProjOk && fireballHitOk && tripleOk && tripleLandOk && boxerThrowOk
 			&& deathRouteOk && weaponRunOk && hitBendHoldOk && jumpSpecialsOk && highSpinKickOk && tornadoAttackOk
-			&& landingCancelOk && headbuttOk && torpedoPassiveOk && deadFallLandItemOk && slopeSlideCycleOk && saveAnteroomCpuOk && battleTeamsKnockoutOk && judoOk && dashJumpKickDownedOk && auditOk && skillDispatchOk && throw103Ok && cpuAiOk;
+			&& landingCancelOk && headbuttOk && torpedoPassiveOk && deadFallLandItemOk && slopeSlideCycleOk && saveAnteroomCpuOk && battleTeamsKnockoutOk && judoOk && dashJumpKickDownedOk && auditOk && skillDispatchOk && throw103Ok && cpuAiOk && combineOk;
 
 		trace('[STATEPHYS] ==== ${ok ? "PASS ✓" : "FAIL ✗"} '
 			+ '(seq=$seqOk input=$inputOk dmg=$damageOk claim=$claimOk '
@@ -1362,6 +1363,7 @@ class StatePhysicsTest {
 			e.wx = 9000; e.wy = 1000; e.wz = 0;
 			b.addFighter(e, 1);
 			var brain = new kd.fighter.CpuBrain(f, 2);
+			brain.aggression = 100; // 测试要稳定进模式 3; 攻击性掷骰另测
 			return { b: b, f: f, e: e, brain: brain };
 		}
 
@@ -1528,10 +1530,252 @@ class StatePhysicsTest {
 		var inviteOffOk = inviteOff == 0;
 
 		kd.core.Config.comboMove = savedCombo;
-		return report('CPU AI C对齐: 武器意图3/0x85门/持械A-B/远距10%冲刺/坑格反向/合体邀请',
+
+		// 6. AID 10 冲过目标: 不改 facing, 反向摇杆急停; |Δy|≤5px 不写 Y
+		var pr = pair();
+		pr.f.actionId = Aids.RUN;
+		pr.f.facing = 1;
+		pr.f.velX = 300;
+		pr.f.wx = 9000;
+		pr.e.wx = 1000; // 目标在左 = 已冲过
+		pr.brain.mode = 2;
+		pr.brain.target = pr.e;
+		clearNav(pr.f, pr.brain);
+		pr.brain.navigate(pr.f.input);
+		var runFaceOk = pr.f.facing == 1 && pr.f.input.left == true && pr.f.input.right == false
+			&& !pr.f.input.up && !pr.f.input.down;
+		pr.e.wy = 1400; // +4px 死区内
+		clearNav(pr.f, pr.brain);
+		pr.brain.navigate(pr.f.input);
+		var yDeadOk = !pr.f.input.up && !pr.f.input.down;
+		pr.e.wy = 1600; // +6px 才写 ↓
+		clearNav(pr.f, pr.brain);
+		pr.brain.navigate(pr.f.input);
+		var ySteerOk = pr.f.input.down == true && !pr.f.input.up && pr.f.facing == 1;
+
+		// 7. |Δy|>5 且 |Δx|≤24: 只写 Y, 不写左右 (C 19400/19476)
+		var py = pair();
+		py.f.actionId = Aids.IDLE;
+		py.f.facing = 1;
+		py.f.wx = 1000; py.f.wy = 1000;
+		py.e.wx = 2000; // +10px
+		py.e.wy = 6000; // +50px → |Δy|>44 远距支
+		py.brain.mode = 2;
+		py.brain.target = py.e;
+		clearNav(py.f, py.brain);
+		py.brain.navigate(py.f.input);
+		var yFirstOk = py.f.input.down && !py.f.input.up
+			&& !py.f.input.left && !py.f.input.right && py.f.facing == 1;
+		py.e.wx = 4000; // +30px >24 → 对角
+		clearNav(py.f, py.brain);
+		py.brain.navigate(py.f.input);
+		var yDiagOk = py.f.input.down && py.f.input.right && !py.f.input.left && py.f.facing == 1;
+		// 奔跑未冲过、|Δx|<10 但 |Δy|>5: 不因贴 X 急停
+		py.f.actionId = Aids.RUN;
+		py.f.facing = 1;
+		py.f.velX = 300;
+		py.f.wx = 1000;
+		py.e.wx = 1500; // 5px 前方
+		py.e.wy = 3000; // +20px
+		clearNav(py.f, py.brain);
+		py.brain.navigate(py.f.input);
+		var runYOk = py.f.facing == 1 && !py.f.input.left && !py.f.input.right && py.f.input.down;
+
+		// 8. 模式 3 粘住捡武器: 奔跑中 decide 不改进攻; 不冲刺过标; |Δx|≤8px 只走纵深
+		var ps = pair();
+		var ws = new WeaponEnt(ps.b);
+		ws.active = true; ws.state = WeaponEnt.LIE; ws.wtype = 0;
+		ws.x = 10000; ws.y = 1000; ws.z = 0;
+		ps.b.weapons = [ws];
+		ps.brain.decide();
+		ps.f.actionId = Aids.RUN;
+		ps.brain.decide();
+		var stickyOk = ps.brain.mode == 3 && ps.brain.targetWeapon == ws;
+		ps.f.actionId = Aids.IDLE;
+		ps.f.facing = 1;
+		clearNav(ps.f, ps.brain);
+		ps.brain.navigate(ps.f.input);
+		var noDashOk = ps.f.input.right && !ps.f.input.dashed && !ps.f.input.left;
+		ps.f.wx = 1000; ps.f.wy = 1000; ps.f.facing = 1;
+		ws.x = 3000; ws.y = 3000; // +20px X, +20px Y: 纵深未齐不写左右、不翻 facing
+		clearNav(ps.f, ps.brain);
+		ps.brain.navigate(ps.f.input);
+		var pickYOk = ps.f.input.down && !ps.f.input.left && !ps.f.input.right && ps.f.facing == 1;
+		ws.y = 1000; // 纵深已齐, 20px X 才走右
+		clearNav(ps.f, ps.brain);
+		ps.brain.navigate(ps.f.input);
+		var pickXAfterYOk = ps.f.input.right && !ps.f.input.left && !ps.f.input.up && !ps.f.input.down && ps.f.facing == 1;
+		// 近身倒地敌不打断捡武器
+		ps.e.actionId = Aids.GETUP;
+		ps.e.wx = 1500; ps.e.wy = 1000;
+		ps.f.wx = 1000; ps.f.wy = 1000; ps.f.actionId = Aids.IDLE;
+		ws.x = 8000; ws.y = 1000;
+		ps.f.brain = ps.brain;
+		ps.brain.mode = 3; ps.brain.targetWeapon = ws; ps.brain.target = ps.e;
+		kd.core.Battle.inputLock = false;
+		ps.f.tick();
+		var noStealOk = ps.brain.mode == 3 && ps.f.input.right && !Fighter.isStrikeState(ps.f.actionId)
+			&& !Fighter.isStrikeState(ps.f.subActionId);
+		// 站立对手近身 (30px) 时不绕路去捡 90px 外武器
+		var pf = pair();
+		var wf = new WeaponEnt(pf.b);
+		wf.active = true; wf.state = WeaponEnt.LIE; wf.wtype = 0;
+		wf.x = 10000; wf.y = 1000; wf.z = 0;
+		pf.b.weapons = [wf];
+		pf.e.actionId = Aids.IDLE;
+		pf.e.wx = 4000; pf.e.wy = 1000; // 30px
+		pf.brain.decide();
+		var fightFirstOk = pf.brain.mode != 3;
+		pf.brain.aggression = 0;
+		wf.x = 3000; pf.e.wx = 9000;
+		pf.brain.decide();
+		var noAggPickOk = pf.brain.mode != 3;
+		// 武器更近 (20px) 对手在 80px: 仍捡
+		pf.brain.aggression = 100;
+		pf.e.wx = 9000;
+		wf.x = 3000;
+		pf.brain.decide();
+		var nearWpnOk = pf.brain.mode == 3 && pf.brain.targetWeapon == wf;
+
+		// 9. Y 齐、X 近距多 tick: 不按 sign(Δx) 改朝向/左右 (含穿过/重叠)
+		kd.core.Config.comboMove = false;
+		var pc = pair();
+		pc.f.actionId = Aids.IDLE;
+		pc.f.facing = 1;
+		pc.f.wx = 1000; pc.f.wy = 1000;
+		pc.e.wx = 1500; pc.e.wy = 1000; // +5px, |Δy|=0
+		pc.brain.mode = 2;
+		pc.brain.target = pc.e;
+		pc.brain.throwPref = 0;
+		pc.brain.aggression = 0;
+		var nearFlip = 0;
+		var nearSwap = 0;
+		var prevStick = 0;
+		var prevFace = pc.f.facing;
+		for( i in 0...12 ) {
+			clearNav(pc.f, pc.brain);
+			pc.brain.navigate(pc.f.input);
+			if( pc.f.facing != prevFace ) nearFlip++;
+			var stick = (pc.f.input.right ? 1 : 0) - (pc.f.input.left ? 1 : 0);
+			if( i > 0 && stick != 0 && prevStick != 0 && stick == -prevStick ) nearSwap++;
+			prevFace = pc.f.facing;
+			prevStick = stick;
+		}
+		var nearStableOk = nearFlip == 0 && nearSwap == 0 && pc.f.facing == 1;
+		// 穿过 x=0: 目标每 tick 换侧, 朝向保持、不写左右
+		var crossFlip = 0;
+		var crossSteer = 0;
+		pc.f.facing = 1;
+		for( i in 0...8 ) {
+			pc.e.wx = 1000 + (i % 2 == 0 ? 300 : -300); // ±3px
+			clearNav(pc.f, pc.brain);
+			pc.brain.navigate(pc.f.input);
+			if( pc.f.facing != 1 ) crossFlip++;
+			if( pc.f.input.left || pc.f.input.right ) crossSteer++;
+		}
+		var crossOk = crossFlip == 0 && crossSteer == 0 && pc.f.facing == 1;
+		// 死区外 14px 仍面向目标出拳
+		pc.e.wx = 2400; pc.e.wy = 1000;
+		pc.f.facing = 1;
+		pc.brain.aggression = 100;
+		pc.brain.punchPref = 100;
+		pc.brain.throwPref = 0;
+		var outHits = 0;
+		var outFaceOk = true;
+		for( _ in 0...40 ) {
+			clearNav(pc.f, pc.brain);
+			pc.brain.navigate(pc.f.input);
+			if( pc.f.facing != 1 ) outFaceOk = false;
+			if( pc.f.input.pressedA || pc.f.input.pressedB ) outHits++;
+		}
+		var outAtkOk = outFaceOk && outHits > 0;
+		// 模式 3: Y 齐、武器重叠/换侧也不翻面
+		var pw = pair();
+		var ww = new WeaponEnt(pw.b);
+		ww.active = true; ww.state = WeaponEnt.LIE; ww.wtype = 0;
+		ww.x = 1300; ww.y = 1000; ww.z = 0; // +3px
+		pw.b.weapons = [ww];
+		pw.brain.decide();
+		pw.f.facing = 1; pw.f.wx = 1000; pw.f.wy = 1000;
+		pw.f.actionId = Aids.IDLE;
+		var pickFlip = 0;
+		var pickSteer = 0;
+		for( i in 0...8 ) {
+			ww.x = 1000 + (i % 2 == 0 ? 400 : -400);
+			clearNav(pw.f, pw.brain);
+			pw.brain.navigate(pw.f.input);
+			if( pw.f.facing != 1 ) pickFlip++;
+			if( pw.f.input.left || pw.f.input.right ) pickSteer++;
+		}
+		var pickNearOk = pw.brain.mode == 3 && pickFlip == 0 && pickSteer == 0 && pw.f.facing == 1;
+		// 倒地 44 重叠/穿过: 走真实 tick()→targetReaction, 不得 sign(Δx) 翻面
+		var pd = pair();
+		pd.f.brain = pd.brain;
+		pd.f.actionId = Aids.IDLE;
+		pd.f.subActionId = Aids.IDLE;
+		pd.f.facing = 1;
+		pd.f.wx = 1000; pd.f.wy = 1000; pd.f.wz = 0;
+		pd.e.actionId = Aids.HELD_FRONT;
+		pd.e.wy = 1000; pd.e.wz = 0;
+		pd.brain.mode = 2;
+		pd.brain.target = pd.e;
+		pd.brain.throwPref = 0;
+		pd.brain.aggression = 0;
+		pd.brain.holdABLeft = 0;
+		pd.brain.decideTimer = 99;
+		kd.core.Battle.inputLock = false;
+		var downFlip = 0;
+		var downSteer = 0;
+		for( i in 0...8 ) {
+			pd.e.wx = 1000 + (i % 2 == 0 ? 300 : -300);
+			pd.e.actionId = Aids.HELD_FRONT;
+			pd.f.wx = 1000; pd.f.wy = 1000;
+			pd.f.velX = 0; pd.f.velY = 0;
+			pd.f.actionId = Aids.IDLE;
+			pd.f.subActionId = Aids.IDLE;
+			pd.brain.target = pd.e;
+			pd.f.tick();
+			if( pd.f.facing != 1 ) downFlip++;
+			if( pd.f.input.left || pd.f.input.right ) downSteer++;
+		}
+		var downCrossOk = downFlip == 0 && downSteer == 0 && pd.f.facing == 1;
+		// 10. 高台武器: |Δz|>=3px 满跳登台, 不对着墙壁按 A; 平地仍只走
+		var ph = pair();
+		var wh = new WeaponEnt(ph.b);
+		wh.active = true; wh.state = WeaponEnt.LIE; wh.wtype = 0;
+		wh.x = 6000; wh.y = 1000; wh.z = -1600; // +50px X, 16px 高
+		ph.b.weapons = [wh];
+		ph.brain.decide();
+		ph.f.facing = 1; ph.f.wx = 1000; ph.f.wy = 1000; ph.f.wz = 0;
+		ph.f.actionId = Aids.IDLE;
+		clearNav(ph.f, ph.brain);
+		ph.brain.navigate(ph.f.input);
+		var climbJumpOk = ph.brain.mode == 3 && ph.f.input.aDown && ph.f.input.bDown
+			&& ph.f.input.pressedA && ph.f.input.pressedB
+			&& ph.f.input.right && !ph.f.input.left;
+		wh.z = 0;
+		clearNav(ph.f, ph.brain);
+		ph.brain.holdABLeft = 0; ph.brain.dashCooldown = 0;
+		ph.brain.navigate(ph.f.input);
+		var flatNoJumpOk = ph.f.input.right && !(ph.f.input.aDown && ph.f.input.bDown);
+		kd.core.Config.comboMove = savedCombo;
+		if( !(nearStableOk && crossOk && outAtkOk && pickNearOk && downCrossOk && climbJumpOk && flatNoJumpOk) )
+			trace('[STATEPHYS] 近距死区 near=' + nearStableOk + ' cross=' + crossOk + ' out=' + outAtkOk
+				+ ' pick=' + pickNearOk + ' down=' + downCrossOk + ' climb=' + climbJumpOk
+				+ ' flat=' + flatNoJumpOk + ' flip=' + nearFlip + ' swap=' + nearSwap
+				+ ' cflip=' + crossFlip + ' csteer=' + crossSteer + ' hits=' + outHits
+				+ ' pflip=' + pickFlip + ' psteer=' + pickSteer
+				+ ' dflip=' + downFlip + ' dsteer=' + downSteer);
+
+		return report('CPU AI C对齐: 武器意图3/0x85门/持械A-B/远距10%冲刺/坑格反向/合体邀请/奔跑朝向锁/纵深先走/近距死区/高台跳',
 			mode3Ok && steerOk && stillWalkOk && noFreezePunch && livePickupOk
 			&& noBallOk && yesBallOk && armedNoPickup && holdingNoPickup
-			&& armedModeOk && armedUseOk && dashOk && pitOk && inviteOnOk && inviteOffOk);
+			&& armedModeOk && armedUseOk && dashOk && pitOk && inviteOnOk && inviteOffOk
+			&& runFaceOk && yDeadOk && ySteerOk && yFirstOk && yDiagOk && runYOk
+			&& stickyOk && noDashOk && pickYOk && pickXAfterYOk && noStealOk
+			&& fightFirstOk && nearWpnOk && noAggPickOk
+			&& nearStableOk && crossOk && outAtkOk && pickNearOk && downCrossOk
+			&& climbJumpOk && flatNoJumpOk);
 	}
 
 	static function testBattleTeamsAndKnockoutSetup():Bool {
@@ -1714,7 +1958,7 @@ class StatePhysicsTest {
 		ok = ok && b.defenseStat(tgt, 148) == Std.int(150 * 125 / 100);
 		ok = ok && b.defenseStat(tgt, 177) == 300;
 
-		// 5. 技能替换投 0x38 → 93/111；体格2 → 99
+		// 5. 技能替换投 0x38 だぶるすくりゅー → 104/118；体格2 → 99
 		atk = new Fighter();
 		tgt = new Fighter();
 		b = new Battle();
@@ -1925,7 +2169,7 @@ class StatePhysicsTest {
 		atk.punchAttack();
 		ok = ok && atk.subActionId == Aids.GROUND_PUNCH;
 
-		// 10. 专用投映射 0x37→103/117
+		// 10. 专用投映射: 0x37→103/117; 0x38→104/118; シュート 50/51/49 不替换
 		b = new Battle();
 		atk = new Fighter();
 		var vic = new Fighter();
@@ -1934,9 +2178,47 @@ class StatePhysicsTest {
 		atk.team = 0; vic.team = 1;
 		atk.facing = 1; vic.facing = -1;
 		atk.wx = 0; vic.wx = 800;
+		atk.wy = vic.wy = 0;
+		atk.wz = vic.wz = 0;
 		atk.specials = [0x37];
 		atk.grab();
 		ok = ok && atk.subActionId == Aids.THROW_SHOULDER && vic.subActionId == Aids.VICTIM_SHOULDER;
+		atk.holding = null; vic.heldBy = null;
+		atk.actionId = Aids.IDLE; atk.subActionId = Aids.IDLE;
+		vic.actionId = Aids.IDLE; vic.subActionId = Aids.IDLE;
+		atk.specials = [0x38];
+		atk.grab();
+		ok = ok && atk.subActionId == Aids.THROW_SPIN && vic.subActionId == Aids.VICTIM_SPIN;
+		atk.holding = null; vic.heldBy = null;
+		atk.actionId = Aids.IDLE; atk.subActionId = Aids.IDLE;
+		vic.actionId = Aids.IDLE; vic.subActionId = Aids.IDLE;
+		atk.specials = [50, 51, 133];
+		atk.grab();
+		ok = ok && atk.subActionId == Aids.GRAB_MOUNT && vic.subActionId == Aids.HELD_AIR;
+		atk.holding = null; vic.heldBy = null;
+		atk.actionId = Aids.IDLE; atk.subActionId = Aids.IDLE;
+		vic.actionId = Aids.IDLE; vic.subActionId = Aids.IDLE;
+		atk.specials = [49, 30, 133];
+		atk.grab();
+		ok = ok && atk.subActionId == Aids.GRAB_MOUNT && vic.subActionId == Aids.HELD_AIR;
+		var w = new WeaponEnt(b);
+		atk.specials = [50, 51, 133];
+		atk.heldWeapon = w; atk.holdWeapon = true; atk.dashFlag = true;
+		atk.airborne = false;
+		atk.actionId = Aids.IDLE; atk.subActionId = Aids.IDLE;
+		atk.armedKick();
+		ok = ok && atk.subActionId == 185;
+		atk.airborne = true;
+		atk.heldWeapon = w; atk.holdWeapon = true;
+		atk.actionId = Aids.IDLE; atk.subActionId = Aids.IDLE;
+		atk.armedKick();
+		ok = ok && atk.subActionId == 184;
+		atk.specials = [49, 30, 133];
+		atk.airborne = false;
+		atk.heldWeapon = w; atk.holdWeapon = true;
+		atk.actionId = Aids.IDLE; atk.subActionId = Aids.IDLE;
+		atk.armedKick();
+		ok = ok && atk.subActionId == 183;
 
 		// 11. 176 出口 / 95 出口 / 126 TY1 memset
 		ok = ok && SeqTable.transitionTick(176) == 22 && SeqTable.transitionTick(95) == 8;
@@ -2063,5 +2345,192 @@ class StatePhysicsTest {
 	static function report(name:String, ok:Bool):Bool {
 		trace('[STATEPHYS] ${ok ? "PASS" : "FAIL"}: $name');
 		return ok;
+	}
+
+	/** Select+A 举起 / Select+B 抱住 / 打出 / 取消 / 开关 / CPU 应答 — 驱动真实 Fighter.tick 邀请入口 */
+	static function testCombineInviteModes():Bool {
+		var savedCombo = kd.core.Config.comboMove;
+		var savedFf = kd.core.Config.friendlyFire;
+		kd.core.Config.comboMove = true;
+		kd.core.Config.friendlyFire = false;
+
+		function trio():{ b:Battle, a:Fighter, cpu:Fighter, enemy:Fighter } {
+			var b = new Battle();
+			b.friendlyFire = false;
+			function mk(team:Int, wx:Int, facing:Int, cpu:Bool):Fighter {
+				var f = new Fighter();
+				f.actionId = Aids.IDLE;
+				f.subActionId = Aids.IDLE;
+				f.wx = wx; f.wy = 5000; f.wz = 0;
+				f.facing = facing;
+				f.hp = f.maxHp = 200;
+				f.punch = 40; f.kick = 40; f.thw = 40; f.defense = 40; f.agl = 40;
+				f.input = new PlayerInput(-1);
+				b.addFighter(f, team);
+				if( cpu ) f.brain = new kd.fighter.CpuBrain(f, 2);
+				return f;
+			}
+			return { b: b, a: mk(0, 10000, 1, false), cpu: mk(0, 18000, -1, true), enemy: mk(1, 25000, -1, false) };
+		}
+
+		function pressInvite(f:Fighter, kind:Int) {
+			f.input.pressedSelect = true;
+			f.input.pressedA = kind == 1;
+			f.input.pressedB = kind == 2;
+			f.input.pressedC = kind == 3;
+			f.input.aDown = kind == 1;
+			f.input.bDown = kind == 2;
+			f.input.cDown = kind == 3;
+			f.tick();
+			f.input.pressedSelect = f.input.pressedA = f.input.pressedB = f.input.pressedC = false;
+			f.input.aDown = f.input.bDown = f.input.cDown = false;
+		}
+
+		// 1. Select+A → CPU 接受 mode6 + 台词 128/129, 走近后头顶胶合
+		var p = trio();
+		pressInvite(p.a, 1);
+		var inviteA = p.a.tauntId == 1 && p.a.tauntTimer == 60
+			&& (p.cpu.tauntId == 128 || p.cpu.tauntId == 129)
+			&& p.cpu.brain.mode == 6 && p.cpu.brain.combineFocus == p.a;
+		p.cpu.wx = p.a.wx + 1200;
+		p.cpu.wy = p.a.wy;
+		p.cpu.tick();
+		p.b.tickBattle();
+		var liftOk = p.a.holdPartner == p.cpu && p.cpu.carriedBy == p.a
+			&& p.cpu.wx == p.a.wx && p.cpu.wy == p.a.wy
+			&& p.cpu.wz == p.a.wz - 2400;
+		p.a.input.right = true;
+		p.a.tick();
+		p.a.commitState();
+		p.cpu.physics(p.b.map, null);
+		var liftWalk = p.cpu.wx == p.a.wx && p.cpu.wz == p.a.wz - 2400;
+
+		// 2. Select+B → CPU mode7, 走进 8..16px 相向 → 82, 身前 14px 而非头顶
+		p = trio();
+		pressInvite(p.a, 2);
+		var inviteB = p.a.tauntId == 2 && p.cpu.brain.mode == 7
+			&& (p.cpu.tauntId == 128 || p.cpu.tauntId == 129);
+		p.cpu.wx = p.a.wx + 1400;
+		p.cpu.wy = p.a.wy;
+		p.cpu.facing = -1;
+		p.a.facing = 1;
+		p.cpu.tick();
+		p.cpu.commitState();
+		p.a.commitState();
+		var hugOk = p.a.actionId == Aids.COMBINE_WAIT && p.cpu.actionId == Aids.COMBINE_WAIT;
+		p.a.tick(); p.cpu.tick();
+		p.a.commitState(); p.cpu.commitState();
+		var follow = p.cpu.isCombineLeader ? p.a : p.cpu;
+		var lead = p.cpu.isCombineLeader ? p.cpu : p.a;
+		var hugFront = Math.abs(follow.wx - (lead.wx + 1400 * lead.facing)) < 1
+			&& follow.wy == lead.wy
+			&& follow.wz == lead.wz; // 非头顶
+		var hugNotHead = follow.wz != lead.wz - 2400;
+
+		// 3. 举起打出 84 命中异队, 队友不掉血
+		p = trio();
+		pressInvite(p.a, 1);
+		p.cpu.wx = p.a.wx + 1000;
+		p.cpu.tick();
+		p.b.tickBattle();
+		var allyHp = p.cpu.hp;
+		p.enemy.wx = p.a.wx + 2000;
+		p.enemy.wy = p.a.wy;
+		p.enemy.wz = 0;
+		var enemyHp0 = p.enemy.hp;
+		p.a.input.pressedA = true;
+		p.a.tick();
+		p.a.commitState();
+		p.cpu.commitState();
+		var flyOk = p.cpu.actionId == Aids.COMBINE_FLY && p.a.holdPartner == null;
+		for( _ in 0...12 ) p.b.tickBattle();
+		var flyHit = p.enemy.hp < enemyHp0;
+		var allySafe = p.cpu.hp == allyHp;
+
+		// 4. 抱住 82+A → 85, 升空判定打到敌人; 队友不因此掉血
+		p = trio();
+		p.a.wx = 10000; p.cpu.wx = 11200;
+		p.a.facing = 1; p.cpu.facing = -1;
+		p.a.input.right = true;
+		p.a.tick(); p.a.commitState(); p.cpu.commitState();
+		var hug82 = p.a.actionId == Aids.COMBINE_WAIT && p.cpu.actionId == Aids.COMBINE_WAIT;
+		p.a.punchAttack();
+		p.a.commitState(); p.cpu.commitState();
+		var hug85 = p.a.actionId == Aids.COMBINE_ATTACK && p.cpu.actionId == Aids.COMBINE_ATTACK;
+		p.a.animTick = 62; p.cpu.animTick = 62;
+		p.a.airborne = true; p.cpu.airborne = true;
+		p.a.tickState();
+		var allyHp2 = p.cpu.hp;
+		p.enemy.wx = p.a.wx; p.enemy.wy = p.a.wy; p.enemy.wz = p.a.wz;
+		var enemyHp1 = p.enemy.hp;
+		p.b.detectAttacks();
+		var hugHit = p.enemy.hp < enemyHp1;
+		var hugAllySafe = p.cpu.hp == allyHp2;
+
+		// 5. Select+C 解散举起
+		p = trio();
+		pressInvite(p.a, 1);
+		p.cpu.wx = p.a.wx + 1000;
+		p.cpu.tick();
+		p.b.tickBattle();
+		var beforeC = p.a.holdPartner == p.cpu;
+		pressInvite(p.a, 3);
+		p.a.commitState(); p.cpu.commitState();
+		var cancelLift = beforeC && p.a.holdPartner == null && p.cpu.carriedBy == null
+			&& p.a.tauntId == 3;
+
+		// 6. Select+C 解散 82
+		p = trio();
+		p.a.wx = 10000; p.cpu.wx = 11200;
+		p.a.facing = 1; p.cpu.facing = -1;
+		p.a.input.right = true;
+		p.a.tick(); p.a.commitState(); p.cpu.commitState();
+		var in82 = p.a.actionId == Aids.COMBINE_WAIT;
+		pressInvite(p.a, 3);
+		p.a.commitState(); p.cpu.commitState();
+		var cancelHug = in82 && p.a.actionId != Aids.COMBINE_WAIT && p.cpu.actionId != Aids.COMBINE_WAIT
+			&& p.a.partnerTarget == null;
+
+		// 7. comboMove 关 → 同样输入不结对
+		p = trio();
+		kd.core.Config.comboMove = false;
+		pressInvite(p.a, 1);
+		p.cpu.wx = p.a.wx + 1000;
+		p.cpu.tick();
+		p.b.tickBattle();
+		var gated = p.a.holdPartner == null && p.cpu.carriedBy == null
+			&& p.cpu.brain.mode != 6;
+		p.a.wx = 10000; p.cpu.wx = 11200;
+		p.a.facing = 1; p.cpu.facing = -1;
+		p.a.actionId = Aids.WALK; p.a.subActionId = Aids.WALK;
+		p.a.input.right = true;
+		p.a.tick(); p.a.commitState(); p.cpu.commitState();
+		var gated82 = p.a.actionId != Aids.COMBINE_WAIT && p.cpu.actionId != Aids.COMBINE_WAIT;
+		kd.core.Config.comboMove = true;
+
+		// 8. CPU 走近进入所请模式 (有限 tick)
+		p = trio();
+		pressInvite(p.a, 1);
+		p.cpu.wx = p.a.wx + 4000;
+		var reached = false;
+		for( _ in 0...80 ) {
+			p.b.tickBattle();
+			if( p.a.holdPartner == p.cpu ) { reached = true; break; }
+		}
+
+		kd.core.Config.comboMove = savedCombo;
+		kd.core.Config.friendlyFire = savedFf;
+
+		var all = inviteA && liftOk && liftWalk && inviteB && hugOk && hugFront && hugNotHead
+			&& flyOk && flyHit && allySafe && hug82 && hug85 && hugHit && hugAllySafe
+			&& cancelLift && cancelHug && gated && gated82 && reached;
+		if( !all ) {
+			trace('[STATEPHYS] combine debug: inviteA=$inviteA liftOk=$liftOk liftWalk=$liftWalk'
+				+ ' inviteB=$inviteB hugOk=$hugOk hugFront=$hugFront hugNotHead=$hugNotHead'
+				+ ' flyOk=$flyOk flyHit=$flyHit allySafe=$allySafe hug82=$hug82 hug85=$hug85'
+				+ ' hugHit=$hugHit hugAllySafe=$hugAllySafe cancelLift=$cancelLift cancelHug=$cancelHug'
+				+ ' gated=$gated gated82=$gated82 reached=$reached');
+		}
+		return report('同队合体邀请: 举起头顶/抱住身前/打出扣血/取消/开关/CPU应答', all);
 	}
 }

@@ -44,17 +44,72 @@ class WeaponSprite extends h2d.Object {
 		setFrame(Assets.weaponCg[id], flipH);
 	}
 
-	var curFlash:Bool = false;
+	/** +71 驱动的 blit 色调 (sub_490D23 L71118-71154 → sub_49F638): 0 原色 / 1 加橙 / 3 混橙 / 4 实心橙 */
+	var curFlashKind:Int = -1;
+	var curFlashPhase:Int = -1;
+	var flashMul = new h3d.Vector4(1, 1, 1, 1);
+	var flashAdd:h3d.Vector = null;
+	var flashMat:h3d.Matrix = null;
+	static var flashAddSolid = new h3d.Vector(1, 125.0 / 255.0, 0); // RGB565 (31,15,0) → (255,125,0)
+	static var flashAddHalf = new h3d.Vector(0.5, 62.5 / 255.0, 0);
+	static var flashMatSolid:h3d.Matrix = null;
 
-	public function setFlash(white:Bool) {
-		if( white == curFlash ) return;
-		curFlash = white;
-		var add = white ? new h3d.Vector(1, 1, 1) : null;
-		for( b in partPool ) b.colorAdd = add;
+	static function solidOrangeMatrix():h3d.Matrix {
+		if( flashMatSolid == null ) {
+			flashMatSolid = new h3d.Matrix();
+			flashMatSolid.colorSet(0xFF7D00); // (255,125,0) 实心橙剪影, 保留 alpha
+		}
+		return flashMatSolid;
+	}
+
+	function applyFlashTo(b:h2d.Bitmap) {
+		// 必须 mutate 各 Bitmap 自带的 color Vector4: `b.color = shared` 换引用后
+		// Heaps 仍按构造时那份 (1,1,1,1) 上传 → colorAdd 叠在原图上变成加白。
+		b.color.set(flashMul.r, flashMul.g, flashMul.b, flashMul.a);
+		b.colorAdd = flashAdd;
+		b.colorMatrix = flashMat;
+	}
+
+	/**
+	 * kind = 武器 +71: 0 关 / 1 シュート 4 相循环 (全局 tick>>1)%4 / 2 大炸弹实心橙。
+	 * 非 colorkey 纹素: mode4 替换 (255,125,0)、mode1 加橙、mode3 (src+橙)/2。
+	 */
+	public function setFlash(kind:Int, battleTick:Int = 0) {
+		var phase = kind == 1 ? ((battleTick >> 1) % 4) : 0;
+		if( kind == curFlashKind && phase == curFlashPhase ) return;
+		curFlashKind = kind;
+		curFlashPhase = phase;
+		var mode = 0;
+		if( kind == 2 ) mode = 4;
+		else if( kind == 1 ) switch( phase ) {
+			case 1: mode = 4;
+			case 2: mode = 1;
+			case 3: mode = 3;
+			default: mode = 0;
+		}
+		switch( mode ) {
+			case 4: // 实心橙剪影 (colorSet 替换 RGB, 不走加色)
+				flashMul.set(1, 1, 1, 1);
+				flashAdd = null;
+				flashMat = solidOrangeMatrix();
+			case 1: // 源 + 橙
+				flashMul.set(1, 1, 1, 1);
+				flashAdd = flashAddSolid;
+				flashMat = null;
+			case 3: // (源+橙)/2
+				flashMul.set(0.5, 0.5, 0.5, 1);
+				flashAdd = flashAddHalf;
+				flashMat = null;
+			default:
+				flashMul.set(1, 1, 1, 1);
+				flashAdd = null;
+				flashMat = null;
+		}
+		for( b in partPool ) applyFlashTo(b);
 	}
 
 	public function clear() {
-		setFlash(false);
+		setFlash(0);
 		for( b in partPool ) b.visible = false;
 		curFrameId = -1;
 	}
@@ -106,7 +161,7 @@ class WeaponSprite extends h2d.Object {
 					bmp.tile = t;
 					bmp.x = baseX + destCol * 8;
 					bmp.y = baseY + destRow * 8;
-					bmp.colorAdd = curFlash ? new h3d.Vector(1, 1, 1) : null;
+					applyFlashTo(bmp);
 					bmp.visible = true;
 				}
 			}

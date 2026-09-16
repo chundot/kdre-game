@@ -323,22 +323,21 @@ class BatchFixTest {
 			check("捡武器出口不清 dashFlag", f.dashFlag);
 		}
 
-		// 14. 测试带特殊投掷技能角色(真一, 0x1E/0x1F)投掷分派与退出
+		// 14. 0x1E もずおとし / 0x1F かんつう: 各占一平面, 错平面落 143; 173 出手退出
 		{
 			var b = new Battle();
 			b.map = map;
 			var f = new Fighter();
 			f.battle = b;
-			f.specials = [0x1E, 0x1F]; // あっしゅくしゅーと, おぶおぶしゅーと
+			f.specials = [0x1F];
 			var w = new WeaponEnt(b);
 			f.heldWeapon = w;
 			f.holdWeapon = true;
 			f.dashFlag = true;
 			f.airborne = false;
-			// 冲刺按 B 投掷
 			@:privateAccess f.armedKick();
 			f.commitState();
-			check("真一地面冲刺投掷分派至特技动作 173", f.actionId == 173);
+			check("かんつう 0x1F 地面冲刺投掷分派至 173", f.actionId == 173);
 
 			f.animTick = 9;
 			@:privateAccess f.tickState();
@@ -348,6 +347,26 @@ class BatchFixTest {
 			@:privateAccess f.tickState();
 			f.commitState();
 			check("动作 173 在 tick 22 成功切回 IDLE", f.actionId == Aids.IDLE);
+
+			f.specials = [0x1E];
+			f.heldWeapon = w;
+			f.holdWeapon = true;
+			f.dashFlag = true;
+			f.airborne = true;
+			f.actionId = Aids.IDLE;
+			f.subActionId = Aids.IDLE;
+			@:privateAccess f.armedKick();
+			f.commitState();
+			check("もずおとし 0x1E 空中冲刺投掷分派至 172", f.actionId == 172);
+
+			f.airborne = false;
+			f.heldWeapon = w;
+			f.holdWeapon = true;
+			f.actionId = Aids.IDLE;
+			f.subActionId = Aids.IDLE;
+			@:privateAccess f.armedKick();
+			f.commitState();
+			check("もずおとし 0x1E 地面冲刺不盗用 173/184 而落 143", f.actionId == Aids.WEAPON_THROW);
 		}
 
 		// 15. 测试大爆弹 (wtype 13) 滚动期间引信倒数与爆炸
@@ -366,13 +385,13 @@ class BatchFixTest {
 			check("大爆弹引信归零触发爆炸 (state == BOOM)", bomb.state == WeaponEnt.BOOM);
 		}
 
-		// 16. 测试真一 (CharData 技能 50, 51) 冲刺投掷变体与初速
+		// 16. しんいち CharData 50/51/133 与 いちろう 49/30/133: シュート走踢树, 不走 A+C 105/106
 		{
 			var b = new Battle();
 			b.map = map;
 			var f = new Fighter();
 			f.battle = b;
-			f.specials = [50, 51, 133]; // CharData.txt 十进制编号
+			f.specials = [50, 51, 133];
 			f.dashFlag = true;
 			f.airborne = false;
 			var w = new WeaponEnt(b);
@@ -381,7 +400,23 @@ class BatchFixTest {
 			f.holdWeapon = true;
 			@:privateAccess f.armedKick();
 			f.commitState();
-			check("真一地面冲刺投掷按十进制51触发变体173", f.actionId == 173);
+			check("しんいち 51 おぶおぶ 地面冲刺投掷分派至 185", f.actionId == 185);
+
+			f.animTick = 9;
+			@:privateAccess f.tickState();
+			check("动作 185 在 tick 9 成功投出武器", f.heldWeapon == null && !f.holdWeapon);
+			check("185 おぶおぶ 投出 hitType=3 且 +71 闪烁", w.hitType == 3 && w.shootFlash);
+			var w2 = new WeaponEnt(b);
+			w2.active = true;
+			w2.wtype = 1;
+			w2.power = 200;
+			f.velX = 200;
+			w2.throwFrom(f, 185);
+			w2.x = 20000; w2.y = 8000; w2.z = -24000; w2.vz = 0; w2.az = 0;
+			var v185 = w2.vx;
+			w2.update();
+			w2.update();
+			check("185 偶数 tick 跟随投者 velX", w2.vx == v185 + 200);
 
 			f.actionId = Aids.IDLE;
 			f.subActionId = Aids.IDLE;
@@ -390,11 +425,87 @@ class BatchFixTest {
 			f.holdWeapon = true;
 			@:privateAccess f.armedKick();
 			f.commitState();
-			check("真一空中冲刺投掷按十进制50触发变体172", f.actionId == 172);
+			check("しんいち 50 あっしゅく 空中冲刺投掷分派至 184", f.actionId == 184);
+
+			f.specials = [50];
+			f.airborne = false;
+			f.heldWeapon = w;
+			f.holdWeapon = true;
+			f.actionId = Aids.IDLE;
+			f.subActionId = Aids.IDLE;
+			@:privateAccess f.armedKick();
+			f.commitState();
+			check("50 単独地面不盗用 173/185 而落 143", f.actionId == Aids.WEAPON_THROW);
+
+			f.specials = [49, 30, 133];
+			f.airborne = false;
+			f.heldWeapon = w;
+			f.holdWeapon = true;
+			f.actionId = Aids.IDLE;
+			f.subActionId = Aids.IDLE;
+			@:privateAccess f.armedKick();
+			f.commitState();
+			check("いちろう 49 かっくん 地面冲刺投掷分派至 183", f.actionId == 183);
+
+			f.airborne = true;
+			f.heldWeapon = w;
+			f.holdWeapon = true;
+			f.actionId = Aids.IDLE;
+			f.subActionId = Aids.IDLE;
+			@:privateAccess f.armedKick();
+			f.commitState();
+			check("いちろう 30 もずおとし 空中冲刺投掷分派至 172", f.actionId == 172);
+
+			f.specials = [52];
+			f.heldWeapon = w;
+			f.holdWeapon = true;
+			f.actionId = Aids.IDLE;
+			f.subActionId = Aids.IDLE;
+			@:privateAccess f.armedKick();
+			f.commitState();
+			check("なっつ 52 空中冲刺投掷分派至 186", f.actionId == 186);
 
 			f.velX = 800;
-			w.throwFrom(f, 186); // 特技 60 / 0x3C
+			w.throwFrom(f, 186); // 变体 AID 186 (0x34 なっつ)
 			check("特殊投掷变体 186 获得超高速 1500", Math.abs(w.vx) == 1500);
+
+			var atk = new Fighter();
+			var vic = new Fighter();
+			b.addFighter(atk, 0);
+			b.addFighter(vic, 1);
+			atk.battle = b;
+			vic.battle = b;
+			atk.team = 0;
+			vic.team = 1;
+			atk.facing = 1;
+			vic.facing = -1;
+			atk.wx = 0;
+			vic.wx = 800;
+			atk.wy = vic.wy = 0;
+			atk.wz = vic.wz = 0;
+			atk.specials = [50, 51, 133];
+			atk.grab();
+			check("しんいち A+C 不进 105/106 而走默认 57/59", atk.subActionId == Aids.GRAB_MOUNT && vic.subActionId == Aids.HELD_AIR);
+
+			atk.holding = null;
+			vic.heldBy = null;
+			atk.actionId = Aids.IDLE;
+			atk.subActionId = Aids.IDLE;
+			vic.actionId = Aids.IDLE;
+			vic.subActionId = Aids.IDLE;
+			atk.specials = [49, 30, 133];
+			atk.grab();
+			check("いちろう A+C 不进 104 而走默认 57/59", atk.subActionId == Aids.GRAB_MOUNT && vic.subActionId == Aids.HELD_AIR);
+
+			atk.holding = null;
+			vic.heldBy = null;
+			atk.actionId = Aids.IDLE;
+			atk.subActionId = Aids.IDLE;
+			vic.actionId = Aids.IDLE;
+			vic.subActionId = Aids.IDLE;
+			atk.specials = [0x37];
+			atk.grab();
+			check("0x37 おんそくなげ A+C 进 103/117", atk.subActionId == Aids.THROW_SHOULDER && vic.subActionId == Aids.VICTIM_SHOULDER);
 		}
 
 		// 17. 测试场景 12 刷出的工厂球具有 active 标志
@@ -883,16 +994,32 @@ class BatchFixTest {
 			@:privateAccess shibata.tick();
 			check("Action 148 帧为 55 或 61", shibata.frameOverride == 55 || shibata.frameOverride == 61);
 
-			// 纯走动 (无按攻击键) 走入倒地敌人范围触发骑乘 Action 69
+			// 左右走动不进 69; 重叠处按下键才上骑 (C L11537 v58>0)
 			shibata.actionId = Aids.IDLE;
+			shibata.subActionId = Aids.IDLE;
 			shibata.frameOverride = -1;
+			shibata.mountTarget = null;
+			victim.steppedBy = null;
 			shibata.input = new PlayerInput(0);
 			shibata.input.right = true;
+			shibata.input.down = false;
 			shibata.input.pressedA = false;
 			shibata.input.pressedB = false;
 			@:privateAccess shibata.handleGroundInput(true);
 			shibata.commitState();
-			check("纯走动走入倒地敌人范围能成功进入 Action 69 (STOMP_STAND)", shibata.actionId == Aids.STOMP_STAND);
+			check("仅左右走动不进骑乘 69", shibata.actionId != Aids.STOMP_STAND);
+			shibata.actionId = Aids.IDLE;
+			shibata.subActionId = Aids.IDLE;
+			shibata.input.right = false;
+			shibata.input.down = true;
+			@:privateAccess shibata.handleGroundInput(true);
+			shibata.commitState();
+			check("重叠处按下键进入 Action 69 (STOMP_STAND)", shibata.actionId == Aids.STOMP_STAND);
+			shibata.input.down = false;
+			shibata.input.up = true;
+			@:privateAccess shibata.tick();
+			shibata.commitState();
+			check("骑乘中按上键退出 69 → 行走", shibata.actionId == Aids.WALK && shibata.mountTarget == null);
 
 			// 在骑乘状态下: 拥有特技 42 (マッハきうきう) 的角色按 B 触发 Action 100
 			var rider42 = new Fighter();
@@ -951,6 +1078,18 @@ class BatchFixTest {
 			brain.tick();
 			check("CpuBrain 面对高台目标激活跳跃输入 (aDown && bDown)", cpu.input.aDown && cpu.input.bDown);
 			check("CpuBrain 面对高台目标在起跳 tick 产生 pressedA && pressedB 边沿", cpu.input.pressedA && cpu.input.pressedB);
+			cpu.input.aDown = cpu.input.bDown = false;
+			cpu.input.pressedA = cpu.input.pressedB = false;
+			cpu.input.left = cpu.input.right = false;
+			brain.holdABLeft = 0; brain.dashCooldown = 0;
+			var wHigh = new WeaponEnt(b);
+			wHigh.active = true; wHigh.state = WeaponEnt.LIE; wHigh.wtype = 0;
+			wHigh.x = 15000; wHigh.y = 0; wHigh.z = -1600;
+			b.weapons = [wHigh];
+			brain.mode = 3; brain.targetWeapon = wHigh;
+			cpu.wx = 10000; cpu.wz = 0; cpu.actionId = Aids.IDLE;
+			brain.navigate(cpu.input);
+			check("CpuBrain 高台躺地武器满跳登台 (A+B 不空挥拳)", cpu.input.aDown && cpu.input.bDown && cpu.input.right);
 			kd.core.Config.comboMove = savedCombo;
 		}
 
@@ -2009,7 +2148,7 @@ class BatchFixTest {
 			check("人体弹接触熔岩后帧立即被覆写为火焰帧 176/177", fThrown.frameId == 176 || fThrown.frameId == 177);
 		}
 
-		// 71. 测试场景初始武器由 spawnInitial 生成处于高空天降 (state == FLY, z <= -24000, az == 30)
+		// 71. 开局武器 spawnInitial = fall=1 直接躺地 (C sub_490BDC L70993-70998), 非天降
 		{
 			var b = new Battle();
 			var mapData:StageMapData = {
@@ -2022,14 +2161,13 @@ class BatchFixTest {
 			b.map = new kd.stage.StageMap(mapData, 320);
 
 			var wInit = WeaponEnt.spawnInitial(b);
-			check("开局武器初态为 FLY 掉落状态", wInit.state == WeaponEnt.FLY);
-			check("开局武器出生在高空 (z <= -24000)", wInit.z <= -24000);
-			check("开局武器带有向下的重力加速度 (az == 30)", wInit.az == 30);
-			check("开局武器掉落过程中 hitOk 为 false (不误伤斗士)", !wInit.hitOk);
+			check("开局武器初态为 LIE 躺地", wInit.state == WeaponEnt.LIE);
+			check("开局武器贴地 (z == -groundZ)", wInit.z == -b.groundZAt(wInit.x, wInit.y));
+			check("开局武器无重力加速度 (az == 0)", wInit.az == 0);
+			check("开局武器 hitOk 为 false (不误伤斗士)", !wInit.hitOk);
 
-			// 步进 50 ticks，武器受重力自由落体下坠并触地反弹
 			for( t in 0...50 ) wInit.update();
-			check("步进 50 ticks 后武器已下坠接近或达到地面", wInit.z > -24000);
+			check("50 ticks 后仍躺地可拾", wInit.state == WeaponEnt.LIE && wInit.vx == 0);
 		}
 
 		// 72. 测试武器被扔进落穴或伤害地块超时闪烁消失，并随机天降刷新新武器
@@ -2254,8 +2392,15 @@ class BatchFixTest {
 			wpn.x = 10000; wpn.y = 1000; wpn.z = 0;
 			b.weapons = [wpn];
 			var brain = new kd.fighter.CpuBrain(cpu, 2);
+			brain.aggression = 100;
 			brain.decide();
 			check("空手 CPU 对躺地武器进入模式 3", brain.mode == 3 && brain.targetWeapon == wpn);
+			enemy.wx = 4000; enemy.actionId = Aids.IDLE;
+			brain.decide();
+			check("近身站立对手时不绕路捡远处武器", brain.mode != 3);
+			enemy.wx = 9000;
+			brain.decide();
+			check("对手拉开后仍可对躺地武器进模式 3", brain.mode == 3 && brain.targetWeapon == wpn);
 			brain.navigate(cpu.input);
 			check("模式 3 未到窗时摇杆朝武器 (right)", cpu.facing == 1 && cpu.input.right && !cpu.input.pressedA);
 			cpu.wx = 8000; // 20px: 7 格窗内但 >8px 拾取扫描
@@ -2290,6 +2435,7 @@ class BatchFixTest {
 				wPick.x = 1500; wPick.y = 1000; wPick.z = 0;
 				bPick.weapons = [wPick];
 				var brainPick = new kd.fighter.CpuBrain(fPick, 2);
+				brainPick.aggression = 100;
 				fPick.brain = brainPick;
 				Battle.inputLock = false;
 				fPick.tick();
@@ -2369,6 +2515,248 @@ class BatchFixTest {
 				if( cpu.input.pressedSelect && (cpu.input.pressedA || cpu.input.pressedB) ) invN++;
 			}
 			check("UseCombineMove 开时 CPU 可写 Select+A 或 Select+B", invN >= 2);
+			kd.core.Config.comboMove = savedCombo;
+
+			// Y 齐近 X: 穿过/重叠不按 sign(Δx) 翻面或左右对调
+			kd.core.Config.comboMove = false;
+			cpu.wx = 1000; cpu.wy = 1000; cpu.facing = 1;
+			cpu.actionId = Aids.IDLE;
+			cpu.holdWeapon = false; cpu.heldWeapon = null;
+			enemy.wx = 1300; enemy.wy = 1000;
+			brain.mode = 2; brain.target = enemy;
+			brain.throwPref = 0; brain.aggression = 0; brain.holdABLeft = 0; brain.dashCooldown = 0;
+			var closeFlip = 0;
+			var closeSteer = 0;
+			for( i in 0...8 ) {
+				enemy.wx = 1000 + (i % 2 == 0 ? 300 : -300);
+				cpu.input.left = cpu.input.right = false;
+				brain.navigate(cpu.input);
+				if( cpu.facing != 1 ) closeFlip++;
+				if( cpu.input.left || cpu.input.right ) closeSteer++;
+			}
+			check("Y 齐近 X 穿过时不翻面、不写左右", closeFlip == 0 && closeSteer == 0 && cpu.facing == 1);
+			cpu.brain = brain;
+			cpu.wx = 1000; cpu.wy = 1000; cpu.wz = 0;
+			cpu.velX = 0; cpu.velY = 0;
+			cpu.facing = 1;
+			cpu.actionId = Aids.IDLE;
+			cpu.subActionId = Aids.IDLE;
+			enemy.actionId = Aids.HELD_FRONT;
+			enemy.wy = 1000; enemy.wz = 0;
+			brain.mode = 2; brain.target = enemy;
+			brain.throwPref = 0; brain.aggression = 0;
+			brain.holdABLeft = 0; brain.dashCooldown = 0; brain.decideTimer = 99;
+			Battle.inputLock = false;
+			var downFlip = 0;
+			var downSteer = 0;
+			for( i in 0...8 ) {
+				enemy.wx = 1000 + (i % 2 == 0 ? 300 : -300);
+				enemy.actionId = Aids.HELD_FRONT;
+				cpu.wx = 1000; cpu.wy = 1000;
+				cpu.velX = 0; cpu.velY = 0;
+				cpu.actionId = Aids.IDLE;
+				cpu.subActionId = Aids.IDLE;
+				brain.target = enemy;
+				cpu.tick();
+				if( cpu.facing != 1 ) downFlip++;
+				if( cpu.input.left || cpu.input.right ) downSteer++;
+			}
+			check("倒地 44 近 X 穿过 tick() 不翻面、不写左右", downFlip == 0 && downSteer == 0 && cpu.facing == 1);
+			kd.core.Config.comboMove = savedCombo;
+		}
+
+		// 71. ねだち 特技 0x30 あんますぺしゃる: 踢树对倒地 44/45 抓脸 102/116
+		{
+			var b = new Battle();
+			b.map = map;
+			function makeNedachi():Fighter {
+				var f = new Fighter();
+				f.battle = b;
+				f.charId = 55;
+				f.specials = [48, 5, 0];
+				f.kick = 50;
+				f.facing = 1;
+				f.wx = 0; f.wy = 0; f.wz = 0;
+				f.actionId = Aids.IDLE;
+				f.subActionId = Aids.IDLE;
+				f.team = 0;
+				return f;
+			}
+			function makeDown(aid:Int, face:Int, dx:Int):Fighter {
+				var v = new Fighter();
+				v.battle = b;
+				v.team = 1;
+				v.actionId = aid;
+				v.subActionId = aid;
+				v.facing = face;
+				v.wx = dx; v.wy = 0; v.wz = 0;
+				v.hp = 200;
+				v.getupTimer = 80;
+				return v;
+			}
+
+			var n1 = makeNedachi();
+			var v44 = makeDown(Aids.HELD_FRONT, -1, 1000); // 44 对向、身前 10px
+			b.fighters = [n1, v44];
+			n1.kickAttack();
+			n1.commitState();
+			v44.commitState();
+			check("ねだち对向俯卧身前按 B 进 Action 102", n1.actionId == Aids.FACE_GRAB);
+			check("受害配对 Action 116", v44.actionId == Aids.VICTIM_FACE_GRAB);
+			check("44 入口 +436=0 (俯卧帧 18/17)", v44.stateArg0 == 0);
+			check("tick1 攻帧 F6", n1.frameOverride == 6);
+			check("tick1 伤害基数 kick/25 压缩", v44.throwDmg == 2);
+
+			for( i in 0...4 ) { n1.commitState(); v44.commitState(); }
+			check("tick5 攻帧 F212", n1.frameOverride == 212);
+			check("tick5 受害吸附攻前 16px", v44.wx == n1.wx + 1600);
+			check("tick5 受害抬高 z-400", v44.wz == n1.wz - 400);
+
+			var hp5 = v44.hp;
+			for( i in 0...3 ) { n1.commitState(); v44.commitState(); }
+			check("tick8 Hit02 扣 throwDmg", v44.hp == hp5 - 2);
+
+			for( i in 0...20 ) { n1.commitState(); v44.commitState(); }
+			check("tick28 攻方回待机", n1.actionId == Aids.IDLE);
+			check("tick28 受害回俯卧 44", v44.actionId == Aids.HELD_FRONT);
+			check("满 28t 倒地计时减半 (80/2, 44 链式 tick1 再 -1)", v44.getupTimer == 39);
+			check("四段踢共扣 8", v44.hp == 192);
+
+			var n2 = makeNedachi();
+			var v45 = makeDown(Aids.HELD_SIDE, 1, 1000);
+			b.fighters = [n2, v45];
+			n2.kickAttack();
+			n2.commitState();
+			v45.commitState();
+			check("45 同向身前进 102", n2.actionId == Aids.FACE_GRAB);
+			check("45 入口 +436=1", v45.stateArg0 == 1);
+
+			var n3 = makeNedachi();
+			var vSame = makeDown(Aids.HELD_FRONT, 1, 1000); // 44 同向 → a3=1 失败
+			b.fighters = [n3, vSame];
+			n3.kickAttack();
+			n3.commitState();
+			check("44 同向不触发 102, 走特技5 的 148", n3.actionId == Aids.MACH_FUMIFUMI);
+
+			var n4 = makeNedachi();
+			var vBehind = makeDown(Aids.HELD_FRONT, -1, -1000);
+			b.fighters = [n4, vBehind];
+			n4.kickAttack();
+			n4.commitState();
+			check("身后再倒地不触发 102", n4.actionId != Aids.FACE_GRAB);
+
+			var n5 = makeNedachi();
+			var vClose = makeDown(Aids.HELD_FRONT, -1, 0);
+			b.fighters = [n5, vClose];
+			n5.kickAttack();
+			n5.commitState();
+			check("重叠 |dx|<800 不触发 102, 走 148", n5.actionId == Aids.MACH_FUMIFUMI);
+
+			var n6 = makeNedachi();
+			var v46 = makeDown(Aids.HELD_BEHIND, -1, 1000);
+			b.fighters = [n6, v46];
+			n6.kickAttack();
+			n6.commitState();
+			check("46 起身中不触发 102", n6.actionId != Aids.FACE_GRAB);
+
+			var plain = new Fighter();
+			plain.battle = b;
+			plain.specials = [5];
+			plain.facing = 1;
+			plain.wx = 0; plain.wy = 0; plain.wz = 0;
+			plain.actionId = Aids.IDLE;
+			var vP = makeDown(Aids.HELD_FRONT, -1, 1000);
+			b.fighters = [plain, vP];
+			plain.kickAttack();
+			plain.commitState();
+			check("无 0x30 时身前倒地走 148 而非 102", plain.actionId == Aids.MACH_FUMIFUMI);
+		}
+
+		// 78. Stage02 电网 Obj: EntryPat/PUT 分词 + 右柱切片 3-5 不按名字翻转
+		{
+			var s02 = "#INIT\nLoadBmp, Stage\\Stage02_Obj.bmp\nEntryPat, 0,0,32,152,-1,-1,\n#INITEND\n"
+				+ "#PUT\n 0, 24, 0, 0, *LEFT,\n 0,312, 0, 0,*RIGHT,\n#PUTEND\n"
+				+ "#MOVE\n*LEFT,  1, 0, 2,\n        1, 1, 2,\n        1, 2, 4,\n      255,\n"
+				+ "*RIGHT, 1, 3, 2,\n        1, 4, 2,\n        1, 5, 4,\n      255,\n#MOVEEND\n";
+			var o02 = StageData.parseObj(s02);
+			check("Stage02 EntryPat 32x152 num=-1 transp=-1",
+				o02.patterns.length == 1 && o02.patterns[0].width == 32 && o02.patterns[0].height == 152
+				&& o02.patterns[0].numPatterns == -1 && o02.patterns[0].transp == -1);
+			check("Stage02 PUT 左柱 x=24 *LEFT / 右柱 x=312 *RIGHT",
+				o02.instances.length == 2 && o02.instances[0].x == 24 && o02.instances[0].animName == "LEFT"
+				&& o02.instances[1].x == 312 && o02.instances[1].animName == "RIGHT");
+			check("Stage02 *RIGHT 无 opcode 12，animFlips 不得记翻转",
+				o02.animFlips == null || o02.animFlips.get("RIGHT") != true);
+			var vm02 = new kd.stage.StageVm(o02);
+			check("Stage02 右柱初始 flipX=0（不按名字翻转）",
+				vm02.objects.length == 2 && vm02.objects[1].flipX == 0 && vm02.objects[1].isFlipped == false);
+			vm02.update();
+			check("Stage02 左柱 opcode1 用帧 0..2",
+				vm02.objects[0].currentPat >= 0 && vm02.objects[0].currentPat <= 2);
+			check("Stage02 右柱 opcode1 用帧 3..5 且仍不翻转",
+				vm02.objects[1].currentPat >= 3 && vm02.objects[1].currentPat <= 5
+				&& vm02.objects[1].flipX == 0);
+		}
+
+		// 79. 同队合体邀请: Select+A 举起头顶 / Select+B 抱住 82 / comboMove 门
+		{
+			var savedCombo = kd.core.Config.comboMove;
+			kd.core.Config.comboMove = true;
+			var b = new Battle();
+			b.friendlyFire = false;
+			var a = new Fighter();
+			a.battle = b; a.team = 0; a.wx = 10000; a.wy = 5000; a.wz = 0; a.facing = 1;
+			a.actionId = Aids.IDLE; a.hp = a.maxHp = 200; a.thw = 40; a.punch = 40; a.defense = 40;
+			a.input = new PlayerInput(-1);
+			var cpu = new Fighter();
+			cpu.battle = b; cpu.team = 0; cpu.wx = 18000; cpu.wy = 5000; cpu.wz = 0; cpu.facing = -1;
+			cpu.actionId = Aids.IDLE; cpu.hp = cpu.maxHp = 200;
+			cpu.input = new PlayerInput(-1);
+			cpu.brain = new kd.fighter.CpuBrain(cpu, 2);
+			b.fighters = [a, cpu];
+			a.input.pressedSelect = true; a.input.pressedA = true;
+			a.tick();
+			check("Select+A 邀请记下 +556=1 あたまにのれ", a.tauntId == 1);
+			check("CPU 接受举起邀请 (mode 6 + 台词 128/129)",
+				cpu.brain.mode == 6 && (cpu.tauntId == 128 || cpu.tauntId == 129));
+			cpu.wx = a.wx + 1200;
+			cpu.tick();
+			check("CPU 走近后挂头顶 +292 (z−2400)",
+				a.holdPartner == cpu && cpu.carriedBy == a && cpu.wz == a.wz - 2400 && cpu.wx == a.wx);
+
+			var b2 = new Battle();
+			var h1 = new Fighter();
+			h1.battle = b2; h1.team = 0; h1.wx = 10000; h1.wy = 5000; h1.facing = 1;
+			h1.actionId = Aids.IDLE; h1.input = new PlayerInput(-1);
+			var h2 = new Fighter();
+			h2.battle = b2; h2.team = 0; h2.wx = 11200; h2.wy = 5000; h2.facing = -1;
+			h2.actionId = Aids.IDLE; h2.input = new PlayerInput(-1);
+			b2.fighters = [h1, h2];
+			h1.input.right = true;
+			h1.tick(); h1.commitState(); h2.commitState();
+			check("相向走进 82 抱住待机仍成立",
+				h1.actionId == Aids.COMBINE_WAIT && h2.actionId == Aids.COMBINE_WAIT);
+			h1.commitState(); h2.commitState();
+			var lead = h1.isCombineLeader ? h1 : h2;
+			var fol = h1.isCombineLeader ? h2 : h1;
+			check("82 跟随者在领队身前 14px 且非头顶",
+				Math.abs(fol.wx - (lead.wx + 1400 * lead.facing)) < 1 && fol.wz == lead.wz);
+
+			kd.core.Config.comboMove = false;
+			var b3 = new Battle();
+			var g1 = new Fighter();
+			g1.battle = b3; g1.team = 0; g1.wx = 10000; g1.wy = 5000; g1.facing = 1;
+			g1.actionId = Aids.IDLE; g1.input = new PlayerInput(-1);
+			var g2 = new Fighter();
+			g2.battle = b3; g2.team = 0; g2.wx = 11200; g2.wy = 5000; g2.facing = -1;
+			g2.actionId = Aids.IDLE; g2.brain = new kd.fighter.CpuBrain(g2, 2);
+			g2.input = new PlayerInput(-1);
+			b3.fighters = [g1, g2];
+			g1.input.pressedSelect = true; g1.input.pressedA = true;
+			g1.tick();
+			g2.wx = g1.wx + 1200; g2.tick();
+			check("comboMove 关闭时 Select+A 不结成举起",
+				g1.holdPartner == null && g2.carriedBy == null && g2.brain.mode != 6);
 			kd.core.Config.comboMove = savedCombo;
 		}
 

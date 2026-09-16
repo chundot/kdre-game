@@ -140,6 +140,8 @@ class FighterSprite extends h2d.Object {
 		// 投影 screenY = 镜头y + (w+100 + w+104)/100 = 脚点screenY + 手y (正=向下)。
 		weaponSpr.x = right ? -curFrame.handX : curFrame.handX;
 		weaponSpr.y = curFrame.handY;
+		var flashTick = f.battle != null ? f.battle.tick : 0;
+		weaponSpr.setFlash(w.flashKind, flashTick);
 		weaponSpr.setFrameById(kd.core.WeaponEnt.heldFrame(w.wtype, curFrame.poseClass), right);
 	}
 

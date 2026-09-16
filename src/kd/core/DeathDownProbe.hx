@@ -117,13 +117,13 @@ class DeathDownProbe {
 		f6.getupTimer = 150; f6.getupArmed = 1; // setStateHard 不走 onEnterState: 手动模拟已装填 +470
 		f6.wx = f5.wx + 300; f6.wy = f5.wy; f6.wz = f5.wz;
 		var t0 = f6.getupTimer;
-		f5.input.up = true;
+		f5.input.down = true;
 		b3.tickBattle();
-		f5.input.up = false;
+		f5.input.down = false;
 		b3.tickBattle();
 		var climbOk = f5.actionId == Aids.STOMP_STAND && f5.mountTarget == f6 && f6.steppedBy == f5
 			&& f6.getupTimer > t0 - 3 && f5.wx == f6.wx; // 加时闩 + 吸附
-		check(climbOk, '上下骑上倒地体 → 69 (吸附 + +470 加时)');
+		check(climbOk, '重叠处按下键骑上倒地体 → 69 (吸附 + +470 加时)');
 		f5.input.pressedA = true;
 		b3.tickBattle();
 		f5.input.pressedA = false;
@@ -412,7 +412,7 @@ class DeathDownProbe {
 			b12.tickBattle();
 			if( wd.state == WeaponEnt.LIE ) { fell = true; break; }
 		}
-		check(fell, '武器从天而降落地 (state=${wd.state}, type=${wd.wtype}, power=${wd.power})');
+		check(fell, '开局武器直接躺地 (state=${wd.state}, type=${wd.wtype}, power=${wd.power})');
 		// 拾取: 行走按住 A, 武器放脚边 (人类拾取门 = 按压窗 recentA/pressedA; 直接注入需自带边沿)
 		wd.x = f21.wx; wd.y = f21.wy; wd.z = 0;
 		f21.input.right = true;

@@ -400,29 +400,33 @@ class Battle {
 		}
 	}
 
-	/** 掉武器 (sub_41F6DE 21705 + sub_494979 L72595-72633): state3 抛出翻滚, +172=1/+152=30(az) 不写速度 —
-	 *  从手部锚点高度直落, 落地走弹跳链; +168 保持 0 → 不参与命中 (接击 +172 窗仍可空中接住, 与 C 一致) */
+	/** 掉武器 (sub_41F6DE 21705 + sub_494979 L72602-29): +12=+16=3, +172=1, +152=30, 清 vx/vy/vz, 不写 z —
+	 *  从手高直落, 落地走同一弹跳链 (门只看 +172)。type2/13 预置 +76=3、type3 +76=4 → 弹后躺地不转持续滚。
+	 *  +168=0 → 不参与命中 (接击 +172 窗仍可空中接住)。 */
 	public function dropWeapon(f:Fighter) {
 		var w = f.heldWeapon;
 		if( w == null ) return;
 		f.heldWeapon = null;
 		f.holdWeapon = false;
 		w.holder = null;
-		w.state = WeaponEnt.FLY;
-		w.roll = 0;
+		w.state = WeaponEnt.ROLL;
+		w.roll = switch( w.wtype ) {
+			case 2, 13: 3;
+			case 3: 4;
+			default: 0;
+		};
 		w.thrown = true;
 		w.hitOk = false;
 		w.bounces = 0;
 		w.phase = 0;
 		w.x = f.wx; w.y = f.wy; // +96/100 = 持有者 x/y 快照
-		var cf = f.sprite != null ? f.sprite.frame() : null;
-		w.z = f.wz + (cf != null ? cf.handY * 100 : 0); // z 保持被持锚点 (手高)
+		// 不写 z: 保持被持锚点高度 (C L72602-20 无 +104 写点)
 		w.vx = 0;
 		w.vy = 0;
 		w.vz = 0;
 		w.ax = 0;
 		w.ay = 0;
-		w.az = 30; // +152=30 (L72628 区)
+		w.az = 30; // +152=30 (L72628)
 	}
 
 	/** 投出 (143/171..198 释放 tick → sub_4917E7 71392); WP12 定向投选面前最近敌人 */
@@ -529,6 +533,11 @@ class Battle {
 					if( dmg <= 0 ) dmg = 1;
 				}
 				f.hurt(dmg, w.thrower != null ? w.thrower : f, w.hitType);
+				if( w.variantAid == 190 && w.upperHit == 0 ) {
+					w.upperHit = 1;
+					w.vx = Std.int(w.vx / 2);
+					w.az = -60;
+				}
 				// 命中反弹 (L40760 sub_494257(·,0,0,1) → sub_494754 L72430-72433 + 调用方续写 vx/=2、vy/=2):
 				// 净效果 vx=−vx/4、vy=/4、vz=/2、+168=0; 类型尾 roll 映射 → 滚中轮胎下 tick 起跳 → 触地链全停
 				if( w.state == WeaponEnt.FLY ) {
@@ -708,11 +717,13 @@ class Battle {
 				if( tgt == atk || tgt.gone() ) continue;
 				if( atk.heldBy == tgt || atk.holding == tgt ) continue; // 118/120 +453[攻槽]=-1 (33500/33859)
 				// 人体弹/人体鱼雷豁免投掷者及其队友 (KD.exe.c L31277-31280)
-				if( atk.actionId == Aids.BODY_PROJECTILE || atk.actionId == Aids.HUMAN_TORPEDO ) {
+				if( atk.actionId == Aids.BODY_PROJECTILE || atk.actionId == Aids.HUMAN_TORPEDO
+					|| atk.actionId == Aids.COMBINE_FLY ) {
 					if( tgt == atk.throwFrom ) continue;
 					if( atk.throwFrom != null && tgt.team == atk.throwFrom.team && !friendlyFire ) continue;
 				}
-				if( tgt.actionId == Aids.BODY_PROJECTILE || tgt.actionId == Aids.HUMAN_TORPEDO ) {
+				if( tgt.actionId == Aids.BODY_PROJECTILE || tgt.actionId == Aids.HUMAN_TORPEDO
+					|| tgt.actionId == Aids.COMBINE_FLY ) {
 					if( atk == tgt.throwFrom ) continue;
 					if( tgt.throwFrom != null && atk.team == tgt.throwFrom.team && !friendlyFire ) continue;
 				}
@@ -942,6 +953,10 @@ class Battle {
 			// 其余特技招: 无 +240 记录, 拳系按拳/踢系按踢 (近似)
 			case 97, 160, 187, 200: f.punchVal();
 			case Aids.COMBINE_ATTACK: Std.int((f.punchVal() + f.kickVal()) * 1.5) + Std.int(f.jmpVal() * 2);
+			case Aids.COMBINE_FLY: {
+				var src = f.throwFrom != null ? f.throwFrom : f;
+				Std.int(src.thwVal() > 0 ? src.thwVal() : src.punchVal());
+			}
 			case Aids.RYUBI_KICK: f.kickVal() + Std.int(f.kickVal() * f.jmpVal() / 200);
 			case Aids.ACTION_STOMP_RAPID: Std.int(f.kickVal() * 12 / 10) + Std.int(f.kickVal() * f.jmpVal() / 200);
 			case Aids.CHARGE_PUNCH_RELEASE: Std.int(((6 * f.chargeLevel + 10) * f.punchVal()) / 10) + 2 * f.chargeLevel;
@@ -1167,7 +1182,7 @@ class Battle {
 		if( atk.actionId == Aids.DASH && (atk.hasSkill(0x2B) || atk.hasSkill(43)) ) return 0;
 		return switch( atk.actionId ) {
 			case 123, 124, 127, 128, 132, 133, 139, 142, 157, 162, 174, 175, 176, 178, 179, 198, 200, 88: 0;
-			case 131, 134, 140, 141, 146, 147, 149, 150, 151, 84, 167, 169: 1;
+			case 131, 134, 140, 141, 146, 147, 149, 150, 151, Aids.COMBINE_FLY, 167, 169: 1;
 			case 163: atk.chargeLevel >= 5 ? 3 : 1;
 			case 154: (atk.bossType == 2 || atk.bossType == 3) ? 12 : 1;
 			case 129, 130, 135, 61, 89, 161, 187, 118, 120: 2;
@@ -1364,25 +1379,48 @@ class Battle {
 
 	/** 地面殴打索敌 (sub_446A62 39363-39440 a3=0): 44..47, |dx|≤1600 |dy|≤500, wz 相等, 存活异队 */
 	public function findPoundTarget(f:Fighter):Fighter {
+		return findDownedStrikeTarget(f, false);
+	}
+
+	/** あんますぺしゃる索敌 (sub_446A62 a3=1 L39416-39426): 仅 44/45, 朝向配对, 身前 margin 800 (美铃 0) */
+	public function findAnmaTarget(f:Fighter):Fighter {
+		return findDownedStrikeTarget(f, true);
+	}
+
+	function findDownedStrikeTarget(f:Fighter, anma:Bool):Fighter {
 		for( t in fighters ) {
 			if( t == f || t.team == f.team || t.gone() || t.invuln > 0 ) continue;
 			if( t.actionId < Aids.HELD_FRONT || t.actionId > Aids.HELD_SIDE2 ) continue;
+			if( t.carriedBy != null ) continue;
 			if( Math.abs(t.wx - f.wx) > 1600 || Math.abs(t.wy - f.wy) > 500 || t.wz != f.wz ) continue;
+			if( anma ) {
+				if( t.actionId == Aids.HELD_BEHIND || t.actionId == Aids.HELD_SIDE2 ) continue; // 跳过 46/47
+				var sameFace = (f.facing > 0) == (t.facing > 0);
+				if( t.actionId == Aids.HELD_FRONT && sameFace ) continue; // 44 须对向
+				if( t.actionId == Aids.HELD_SIDE && !sameFace ) continue; // 45 须同向
+				var dx = t.wx - f.wx;
+				var margin = t.bossType == 1 ? 0 : 800; // sub_425E70==1 → 0
+				if( f.facing > 0 ) { if( dx < margin ) continue; }
+				else { if( dx > -margin ) continue; }
+			}
 			return t;
 		}
 		return null;
 	}
 
-	/** 踩体索敌 (sub_444DE2 38635-38703 + sub_402C05 L11536): 44..47, |dz|≤1600 |dx|≤600 |dy|≤500, 异队最近, 存活/无人踩/未被举 */
+	/** 踩体索敌 (sub_444DE2 38651-38696, a3=44 再 45, a4=0, a5=6, a6=2):
+	 *  仅倒地 44/45, |dz|≤16px, |dx|<6px, |dy|≤5px, 异队, 存活/无人踩/未被举, 取 |dx| 最近。 */
 	public function findClimbTarget(f:Fighter):Fighter {
 		var best:Fighter = null, bd = 0x7fffffff;
 		for( t in fighters ) {
 			if( t == f || t.team == f.team ) continue;
-			if( t.actionId < Aids.HELD_FRONT || t.actionId > Aids.HELD_SIDE2 ) continue;
+			if( t.actionId != Aids.HELD_FRONT && t.actionId != Aids.HELD_SIDE ) continue;
 			if( t.gone() || t.carriedBy != null || t.steppedBy != null || t.invuln > 0 ) continue;
-			if( Math.abs(t.wz - f.wz) > 1600 || Math.abs(t.wx - f.wx) > 600 || Math.abs(t.wy - f.wy) > 500 ) continue;
-			var d = t.wx - f.wx; if( d < 0 ) d = -d;
-			if( d < bd ) { bd = d; best = t; } // 取 |dx| 最近
+			if( Math.abs(t.wz - f.wz) > 1600 ) continue;
+			var dx = t.wx - f.wx; if( dx < 0 ) dx = -dx;
+			if( dx >= 600 ) continue; // C v8 < 6px
+			if( Math.abs(t.wy - f.wy) > 500 ) continue;
+			if( dx < bd ) { bd = dx; best = t; }
 		}
 		return best;
 	}
@@ -1427,6 +1465,8 @@ class Battle {
 		for( t in fighters ) {
 			if( t == f || t.team != f.team || t.gone() || t.dead || t.hp <= 0 ) continue;
 			if( t.holdWeapon || t.airborne || t.heldBy != null || t.holding != null || t.holdPartner != null || t.carriedBy != null ) continue;
+			if( t.brain != null && t.brain.combineKind == 1 && t.brain.combineTimer > 0 ) continue;
+			if( f.brain != null && f.brain.combineKind == 1 && f.brain.combineTimer > 0 ) continue;
 			var st = t.subActionId != t.actionId ? t.subActionId : t.actionId;
 			if( st != Aids.IDLE && st != Aids.WALK && st != Aids.IDLE_WINK && st != Aids.COMBINE_WAIT ) continue;
 			if( f.facing == t.facing ) continue;
@@ -1445,6 +1485,96 @@ class Battle {
 			}
 		}
 		return best;
+	}
+
+	/**
+	 * Select+ABC 合体邀请 (sub_46622B L51444-51614):
+	 * 不立即改 ActionID; 只对同队 CPU 写 AI mode 6/7 + 台词 128..133。
+	 * a3=3 取消跟踪本发起者的 mode 6/7。
+	 */
+	public function inviteCombine(inviter:Fighter, kind:Int):Null<Fighter> {
+		if( inviter == null ) return null;
+		if( kind == 3 ) {
+			cancelCombineInvite(inviter);
+			inviter.dissolveCombine();
+			return null;
+		}
+		if( !kd.core.Config.comboMove ) return null;
+		if( kind != 1 && kind != 2 ) return null;
+		var best:Fighter = null;
+		var bd = 0x7fffffff;
+		for( t in fighters ) {
+			if( t == inviter || t.team != inviter.team || t.gone() || t.dead || t.hp <= 0 ) continue;
+			if( t.brain == null ) continue; // 只邀请 CPU (sub_41BEA6)
+			var d = Std.int(Math.abs(t.wx - inviter.wx) + Math.abs(t.wy - inviter.wy));
+			if( d < bd ) {
+				bd = d;
+				best = t;
+			}
+		}
+		if( best == null ) return null;
+		var brain = best.brain;
+		if( brain.isCombineBusy() ) {
+			best.taunt(130); // ムリ
+			return null;
+		}
+		if( brain.combineTimer > 0 && brain.combineFocus == inviter
+			&& ((kind == 1 && brain.mode == 6) || (kind == 2 && brain.mode == 7)) ) {
+			best.taunt(132 + Std.random(2)); // あわてんな/わかってる
+			return best;
+		}
+		if( brain.combineTimer > 0 && brain.combineFocus != null && brain.combineFocus != inviter
+			&& (brain.mode == 6 || brain.mode == 7 || brain.mode == 8) ) {
+			best.taunt(130 + Std.random(2)); // ムリ/ヤダ
+			return null;
+		}
+		best.taunt(128 + Std.random(2)); // ＯＫ/りょうかい
+		brain.setCombineInvite(inviter, kind);
+		if( inviter.brain != null ) inviter.brain.setCombineIssuer(best, kind);
+		return best;
+	}
+
+	/** Select+C: 清跟踪发起者的 AI 6/7/8, 并解散发起者已结成的举起/抱住 */
+	public function cancelCombineInvite(inviter:Fighter) {
+		for( t in fighters ) {
+			if( t == inviter || t.team != inviter.team || t.brain == null ) continue;
+			var br = t.brain;
+			if( br.combineFocus == inviter && (br.mode == 6 || br.mode == 7 || br.mode == 8) ) {
+				br.clearCombineInvite();
+				t.taunt(128 + Std.random(2));
+			}
+		}
+		if( inviter.brain != null ) inviter.brain.clearCombineInvite();
+	}
+
+	/**
+	 * 同队站立举起: 复用 +288/+292 头顶胶合 (sub_417780 z−2400), 非 64 举尸动画。
+	 * 发起者搬运、同伴骑头顶, 水平同步后可走。
+	 */
+	public function startCombineLift(carrier:Fighter, rider:Fighter):Bool {
+		if( !kd.core.Config.comboMove ) return false;
+		if( carrier == null || rider == null || carrier == rider ) return false;
+		if( carrier.team != rider.team ) return false;
+		if( carrier.gone() || rider.gone() || carrier.hp <= 0 || rider.hp <= 0 ) return false;
+		if( carrier.holdWeapon || rider.holdWeapon ) return false;
+		if( carrier.holdPartner != null || rider.holdPartner != null ) return false;
+		if( carrier.holding != null || rider.holding != null ) return false;
+		if( carrier.carriedBy != null || rider.carriedBy != null ) return false;
+		if( carrier.airborne || rider.airborne ) return false;
+		carrier.holdPartner = rider;
+		rider.carriedBy = carrier;
+		carrier.partnerTarget = rider;
+		rider.partnerTarget = carrier;
+		carrier.isCombineLeader = true;
+		rider.isCombineLeader = false;
+		rider.velX = rider.velY = rider.velZ = 0;
+		rider.decX = rider.decY = 0;
+		rider.wx = carrier.wx;
+		rider.wy = carrier.wy;
+		rider.wz = carrier.wz - 2400;
+		if( rider.brain != null ) rider.brain.clearCombineInvite();
+		if( carrier.brain != null ) carrier.brain.clearCombineInvite();
+		return true;
 	}
 
 	/** 查找最近的存活敌方斗士 */
