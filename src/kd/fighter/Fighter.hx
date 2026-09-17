@@ -1943,6 +1943,16 @@ class Fighter {
 					if( end > 0 && animTick >= end )
 						setState(SeqTable.transitionNext(actionId, airborne, bossType));
 				}
+			case Aids.CANNON_FLIGHT:
+				// 140 人体炮弹 (原版 case 0x8C): 抛物线, 无 tick 出口 — 唯靠落地 (physics→landDispatch)
+			case Aids.CANNON_FLIGHT2:
+				// 141 机关滑行 (原版 case 0x8D): 水平减速直线, tick==40 → SA=12 且仅清 +352
+				// (残速 +372 由地面摩擦滑停; 12/13 入场清 +392 — 28138-28142/12820-12827)
+				if( animTick >= 40 ) {
+					decX = 0;
+					airborne = false;
+					setState(Aids.HIT1);
+				}
 			default:
 				if( isStrikeState(actionId) ) {
 					tryDashJumpCancel(); // {125,126,166,97} 冲刺攻击跳打断 (10961-10968)
@@ -2990,6 +3000,13 @@ class Fighter {
 
 	/** Z 积分 + 落地检测 + 站立硬吸附 (16731-16737 / 17346 / LABEL_565) */
 	function integrateZ(st:kd.stage.StageMap, fell:Fighter->Void) {
+		// 141 机关滑行: 原版 +428==141 → goto LABEL_654 (17321) — 地面采样/落地/坠坑/吸附/重力整段跳过,
+		// 仅积 Z (本态 velZ=0/gravity=0, 水平直线飞行至 tick40 → SA=12)
+		if( actionId == Aids.CANNON_FLIGHT2 ) {
+			wz += velZ;
+			velZ += gravity;
+			return;
+		}
 		if( st == null ) {
 			// 无地形 fallback (AutoTest): 平面 z=0
 			if( airborne ) {
@@ -4736,6 +4753,16 @@ class Fighter {
 		frameOverride = -1;
 		actionSerial++;
 		resolveFrame();
+	}
+
+	/** 运动字段全清零 (原版机关触发 sub_41D580:20711-20720: +372/+376/+364/+368/+340/+344/+348/+352/+356/+360) */
+	public function resetMotion() {
+		velX = 0; velY = 0; velZ = 0;
+		decX = 0; decY = 0;
+		bufX = 0; bufY = 0;
+		gravity = 0;
+		conveyorPrev = 0;
+		iceLagX = 0; iceLagY = 0;
 	}
 
 	/** 出招态入场物理 (C 在分派点/AnimTick==1 写入 +340/+348; 仅 docs 给出显式数值的招式) */

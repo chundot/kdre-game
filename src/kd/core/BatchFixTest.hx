@@ -1571,6 +1571,7 @@ class BatchFixTest {
 			f.battle = b;
 			f.actionId = Aids.IDLE;
 			f.airborne = false;
+			f.invuln = 99; // 发射前残留无敌应被清 (原版触发 +177=0)
 			f.wx = 10 * 800 + 400; // 在格 (10, 5) 内
 			f.wy = 5 * 800 + 400;
 			b.fighters = [f];
@@ -1580,6 +1581,10 @@ class BatchFixTest {
 			check("大炮触发后角色朝向应为朝左 (facing = -1)", f.facing == -1);
 			check("大炮触发后角色应转为 Action 140 大炮飞行动作", f.airborne && f.actionId == Aids.CANNON_FLIGHT);
 			check("大炮发射应赋予朝左水平高速 velX < 0", f.velX < 0);
+			// 140 抛物线参数 (原版 case 0x8C, 28096-28102): velX=±450, velZ=-350, gravity=30, 无 X 减速
+			check("Action 140 应为抛物线 (velX=-450, velZ=-350, gravity=30, decX=0)",
+				f.velX == -450 && f.velZ == -350 && f.gravity == 30 && f.decX == 0);
+			check("大炮发射不闪烁 (原版 +177=0 清无敌)", f.invuln == 0);
 
 			// 55b. 测试大炮右半格 (tx == trig.tx + 1) 触发 (IDA sub_488EAC: (!v5 || v5 == -1))
 			var fRight = new Fighter();
@@ -1591,6 +1596,36 @@ class BatchFixTest {
 			b.fighters = [fRight];
 			@:privateAccess b.tickStageEtcData();
 			check("大炮右半格 (tx == trig.tx + 1) 掉入即刻触发发射，无需往左走", fRight.airborne && fRight.actionId == Aids.CANNON_FLIGHT && fRight.wx == 200 * 100);
+		}
+
+		// 55c. 测试 Action 141 机关滑行 (Stage07 flightAction=2): 水平减速直线, 非抛物线
+		{
+			var b2 = new Battle();
+			b2.map = map;
+			map.etcData = {
+				triggers: [{ tx: 10, ty: 5, targetSlot: 1 }],
+				targets: [{ slot: 1, dx: 200, dy: 30, dz: -24, dir: 1, flightAction: 2 }]
+			};
+			var f2 = new Fighter();
+			f2.battle = b2;
+			f2.actionId = Aids.IDLE;
+			f2.airborne = false;
+			f2.invuln = 99; // 发射前残留无敌应被清 (原版触发 +177=0)
+			f2.wx = 10 * 800 + 400;
+			f2.wy = 5 * 800 + 400;
+			b2.fighters = [f2];
+			@:privateAccess b2.tickStageEtcData();
+			check("flightAction=2 应转为 Action 141", f2.actionId == Aids.CANNON_FLIGHT2);
+			// 141 参数 (原版 case 0x8D, 28121-28126): velX=±600, decX=-v/90, velZ=0, gravity=0 → 水平滑行
+			check("Action 141 应为水平减速直线 (velX=600, decX=-6, velZ=0, gravity=0)",
+				f2.velX == 600 && f2.decX == -6 && f2.velZ == 0 && f2.gravity == 0);
+			check("Action 141 发射不闪烁 (invuln=0)", f2.invuln == 0);
+			// tick==40 → SA=12 (原版 28138-28142)
+			f2.animTick = 39;
+			f2.commitState();
+			check("Action 141 应在 tick40 转为 Action 12 (HIT1)", f2.actionId == Aids.HIT1);
+			check("Action 141 退出应落地并清减速 (残速由地面摩擦滑停)", !f2.airborne && f2.decX == 0);
+			map.etcData = null;
 		}
 
 		// 56. 测试 Stage03 #PUT ANA extra[1] = -40 像素修正
@@ -2838,6 +2873,54 @@ class BatchFixTest {
 			kd.core.Config.deathTerrain = saved.dt;
 			kd.core.Config.comboMove = saved.cm;
 			kd.core.Config.friendlyFire = saved.ff;
+		}
+
+		// 82. Stage07 滚木桥: Opcode 2 单格重推导 (sub_45612D→sub_488FA2) — 可见相清刺抬地/隐身相装回刺
+		{
+			var vmScript = "#INIT\n"
+				+ "EntryPat, 0,0, 16,16, -1, 4\n"
+				+ "#INITEND\n"
+				+ "#PUT\n"
+				+ "0, 10, 20, 0, *CTRL, 0,0, 1\n"
+				+ "#PUTEND\n"
+				+ "#MOVE\n"
+				+ "*CTRL,\n"
+				+ "2, 5, 2, 0, 6, -1,\n"   // 可见相: terrain 0 → 清刺 + height 6
+				+ "2, 6, 2, 14, 0, -1,\n"  // 隐身相: terrain 14 → 装回伤害线 5 (刺) + height 0
+				+ "2, 7, 2, 13, -1, 2,\n"  // 冰格: 只写摩擦组, height=-1 跳过, slope=2
+				+ "2, 8, 2, 7, 3, -1,\n"   // v0 地形 7 → 左行传送带 vx=-30
+				+ "1, -1, 3,\n"
+				+ "255,\n"
+				+ "#MOVEEND\n";
+			var pVm = StageData.parseObj(vmScript);
+			var mapData:StageMapData = {
+				version: 0, headerByte13: 0, widthInTiles: 10, heightInTiles: 4,
+				cells: [for( cy in 0...4 ) for( cx in 0...10 ) {
+					x: cx, y: cy, height: 0, terrainType: 14, drawOmit: 0, vx: 0, vy: 0, slope: 0, flags: 2, frictionA: 50, frictionB: 100, damageFloorId: 5, hazardType: 3
+				}],
+				damageFloors: StageData.DEFAULT_V0_DAMAGE_FLOORS
+			};
+			var stageMap = new kd.stage.StageMap(mapData, 80);
+			var vm = new kd.stage.StageVm(pVm, stageMap);
+			vm.update();
+
+			var up = stageMap.cellAt(5, 2);
+			check("Opcode 2 (0,6): 滚木可见相 height=6 + 清刺 (damageFloorId=0) + terrain=0",
+				up != null && up.height == 6 && up.damageFloorId == 0 && up.terrainType == 0
+				&& up.vx == 0 && up.frictionA == 50 && up.frictionB == 100 && up.hazardType == 0);
+			check("Opcode 2 slope=-1 不改写原坡度", up != null && up.slope == 0);
+
+			var dn = stageMap.cellAt(6, 2);
+			check("Opcode 2 (14,0): 滚木隐身相装回刺 (damageFloorId=5) + height=0",
+				dn != null && dn.damageFloorId == 5 && dn.height == 0 && dn.terrainType == 0);
+
+			var ice = stageMap.cellAt(7, 2);
+			check("Opcode 2 rawTerrain 13 → 冰摩擦 90/10 且 height=-1 跳过写入",
+				ice != null && ice.terrainType == 13 && ice.frictionA == 90 && ice.frictionB == 10 && ice.height == 0 && ice.slope == 2);
+
+			var conv = stageMap.cellAt(8, 2);
+			check("Opcode 2 rawTerrain 7 → terrain 0 + vx=-30 传送带",
+				conv != null && conv.terrainType == 0 && conv.vx == -30 && conv.damageFloorId == 0 && conv.height == 3);
 		}
 
 		Battle.inputLock = false;

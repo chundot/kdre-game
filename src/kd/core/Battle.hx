@@ -1846,20 +1846,23 @@ class Battle {
 						f.wz = tgt.dz * 100;
 						f.facing = (tgt.dir == 1) ? 1 : -1;
 						f.airborne = true;
+						// 原版 sub_41D580:20708-20720: +176=0/+177=0 (不闪不无敌), +178=1;
+						// 全部速度/加速度字段清零
+						f.resetMotion();
+						f.invuln = 0;
 						var action = (tgt.flightAction == 2 || tgt.flightAction == 141) ? Aids.CANNON_FLIGHT2 : Aids.CANNON_FLIGHT;
 						f.setStateHard(action);
 						if( action == Aids.CANNON_FLIGHT ) {
-							f.velX = f.facing * 850;
-							f.velY = 0;
-							f.velZ = -100;
-							f.gravity = 25;
-						} else {
-							f.velX = f.facing * 600;
-							f.velY = 0;
-							f.velZ = -200;
+							// 140 人体炮弹 (sub_426990 case 0x8C, 28096-28102): 抛物线
+							f.velX = f.facing * 450;
+							f.velZ = -350;
 							f.gravity = 30;
+						} else {
+							// 141 机关滑行 (case 0x8D, 28121-28126): 水平直线, +352=-v/90 线性减速,
+							// 无重力无竖直位移, 落地判定整段跳过 (LABEL_654, 17321) — 与 140 抛物线轨迹完全不同
+							f.velX = f.facing * 600;
+							f.decX = -Std.int(f.velX / 90);
 						}
-						f.invuln = 30;
 						kd.res.SoundBank.playSe("Taihou");
 					}
 					break;
