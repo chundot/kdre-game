@@ -363,18 +363,27 @@ class KnockoutData {
 		roundPointsApplied = false;
 	}
 
-	/** C sub_470968 (L55613-55634): 名次行奖分 = 50*(5-名次); 应援特技 1 → ×1.2 (300*(5-r)/5) / ×0.8 (200*(5-r)/5)。 */
+	/** C sub_470968 (L55625-55633): 名次行奖分 = 50*(4-(rank-1)) → 200/150/100/50;
+	 *  应援特技 (1,0) → 300*(4-r)/5 = 240/180/120/60; (1,1) → 200*(4-r)/5 = 160/120/80/40。 */
+	public function placementAward(t:Int):Int {
+		var rank = t < roundPlacement.length ? roundPlacement[t] : 4;
+		if( rank < 1 || rank > 4 ) rank = 4;
+		var base = 4 - (rank - 1);
+		return girlHasSkill(t, 1, 0) ? Std.int(300 * base / 5)
+			: (girlHasSkill(t, 1, 1) ? Std.int(200 * base / 5) : 50 * base);
+	}
+
 	public function applyPlacement() {
 		if( roundPointsApplied ) return;
-		for( t in 0...4 ) {
-			var rank = t < roundPlacement.length ? roundPlacement[t] : 4;
-			if( rank < 1 || rank > 4 ) rank = 4;
-			var base = 4 - (rank - 1); // 4/3/2/1
-			var pts = girlHasSkill(t, 1, 0) ? Std.int(300 * base / 5)
-				: (girlHasSkill(t, 1, 1) ? Std.int(200 * base / 5) : 50 * base);
-			teams[t].score += pts;
-		}
+		for( t in 0...4 ) teams[t].score += placementAward(t); // L55637: 揭晓行绘制时入账
 		roundPointsApplied = true;
+	}
+
+	/** C L56110-56120: 竞赛名次 = 1 + 严格更高分队数 (同分共享名次)。 */
+	public function rankOf(t:Int):Int {
+		var r = 1;
+		for( o in 0...4 ) if( o != t && teams[o].score > teams[t].score ) r++;
+		return r;
 	}
 
 	/**
@@ -384,9 +393,7 @@ class KnockoutData {
 	 * 返回 {name, delta, team, member}, member<0 = 该项空席。
 	 */
 	public function computeAwards():Array<{name:String, delta:Int, team:Int, member:Int}> {
-		var rank = overallRank(); // rank[i] = 队号, 位次 = index+1
-		var teamRank = [0, 0, 0, 0];
-		for( i in 0...rank.length ) teamRank[rank[i]] = i + 1;
+		var teamRank = [for( t in 0...4 ) rankOf(t)]; // C 竞赛名次 (同分共享)
 		// 候选: (t, m, 判定值) — 判定值已含名次 tiebreak
 		function pick(cands:Array<{t:Int, m:Int, v:Int}>, maximize:Bool):{t:Int, m:Int} {
 			var best:Array<{t:Int, m:Int}> = [], bv = 0, has = false;

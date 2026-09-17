@@ -67,27 +67,36 @@ class KnockoutFinalState extends h2d.Object {
 		var g = new h2d.Graphics(bannerWin);
 		g.beginFill(0x000000); g.drawRect(16, 200, 288, 32); g.endFill();
 		g.lineStyle(1, 0xFFFFFF); g.drawRect(16, 200, 288, 32); g.lineStyle();
+		// 打字机横幅 (sub_47F211): 字形格 (8*col, 16*row+8), 36 列换行 → (24,208)/(24,224)
 		var show = banner.substr(0, bannerLen);
-		if( show != "" ) KFont.drawText(bannerWin, 24, 208, show, 3);
+		var col = 0, row = 0, i = 0;
+		while( i < show.length ) {
+			var ch = show.charAt(i);
+			if( ch == "\n" ) { col = 0; row++; i++; continue; }
+			if( col >= 36 ) { col = 0; row++; }
+			if( row > 1 ) break;
+			KFont.drawText(bannerWin, 24 + col * 8, 208 + row * 16, ch);
+			col++; i++;
+		}
 	}
 
 	function awardRow(i:Int, stage:Int) {
-		// C L55960-56026: y=52+28*(seg-1); 奖名(32,y), 队名(168,y), 成员名(168,y+12),
-		// %4d 点(248,y+12), 点(280,y+12)
+		// C L55960-56026: y=52+28*(seg-1); 奖名(32,y) 全角, 队名(168,y), 成员名(168,y+12),
+		// %4d (248,y+12) 半宽, 点(280,y+12)
 		var a = awards[i], y = 52 + 28 * i;
-		if( stage >= 0 ) KFont.drawText(overlay, 32, y, a.name, 3);
+		if( stage >= 0 ) KFont.drawText(overlay, 32, y, a.name);
 		if( a.member < 0 ) return; // 空席: 仅奖名
 		if( stage >= 1 ) {
 			var team = game.knockout.teams[a.team];
-			KFont.drawText(overlay, 168, y, team.name, 3);
-			KFont.drawText(overlay, 168, y + 12, team.members[a.member].name, 3);
+			KFont.drawText(overlay, 168, y, team.name);
+			KFont.drawText(overlay, 168, y + 12, team.members[a.member].name);
 		}
 		if( stage >= 2 ) {
 			var v = a.delta;
 			var s = (v < 0 ? "-" : " ") + (v < 0 ? -v : v);
 			while( s.length < 4 ) s = " " + s;
-			KFont.drawText(overlay, 248, y + 12, s, 3);
-			KFont.drawText(overlay, 280, y + 12, "点", 3);
+			KFont.drawHalf(overlay, 248, y + 12, s);
+			KFont.drawText(overlay, 280, y + 12, "点");
 		}
 	}
 
@@ -152,26 +161,46 @@ class KnockoutFinalState extends h2d.Object {
 		drawBanner();
 	}
 
-	/** 领奖台揭晓名次 r (4→1): ≤3 名队候补0 上演员 podActor++, 走对应标签 (C L56389-56420)。 */
+	/** 领奖台揭晓名次 r (4→1, C sub_4724BD L56245-56472): 竞赛名次同分共享 — 该名次全部队
+	 *  逐队入横幅 (队名+全角分); ≤3 名队候补0 上演员槽 2+ (体 = member0 体字节→Body01..05,
+	 *  同名次并列给 +140 x 偏移); 命令标签 *3rd/*2nd/*1st。 */
 	function revealPodiumRank(r:Int) {
-		var d = game.knockout, rank = d.overallRank();
-		var t = r <= rank.length ? rank[r - 1] : -1;
-		if( t >= 0 ) setBanner(KFont.fw(r) + "い　" + d.teams[t].name + "　" + KFont.fw(d.teams[t].score) + "Ｐ");
-		if( t < 0 || r > 3 ) return;
-		var g = d.girlDef(t);
-		var body = g != null && g.face >= 0 && g.face < Assets.kkResult3Bodies.length
-			? Assets.kkResult3Bodies[g.face] : null;
-		if( podActor < demo.actorCount ) {
+		var d = game.knockout;
+		var tied:Array<Int> = [];
+		for( t in 0...4 ) if( d.rankOf(t) == r ) tied.push(t);
+		if( tied.length == 0 ) return; // 空名次跳过 (C while-loop L56252-56258)
+		// 横幅: 名次 + 队名 + 分 (全角数字, L56317-56357)
+		var s = KFont.fw(r) + "位";
+		for( k in 0...tied.length ) {
+			var t = tied[k];
+			s += (k == 0 ? "　" : "　・　") + d.teams[t].name + "　" + fwScore(d.teams[t].score) + "Ｐ";
+		}
+		setBanner(s);
+		if( r > 3 ) return; // 4位无演员 (L56366: v41≤3 才上演员)
+		for( k in 0...tied.length ) {
+			var t = tied[k];
+			if( podActor >= demo.actorCount ) break;
+			var m0 = t < d.teams.length && d.teams[t].members.length > 0 ? d.teams[t].members[0] : null;
+			var bodyIdx = m0 != null ? m0.type : 0; // member+4 体字节 → Body01..05 (C L56371)
+			var body = bodyIdx >= 0 && bodyIdx < Assets.kkResult3Bodies.length
+				? Assets.kkResult3Bodies[bodyIdx] : null;
 			if( body != null ) {
 				var pal = t < Assets.cheerGirlPalettes.length && Assets.cheerGirlPalettes[t] != null
 					? Assets.cheerGirlPalettes[t] : body.palette;
 				demo.setActorBody(podActor, body, pal);
 			}
-			// 无 girl 队仍上演员 (保留默认 Body01 外观 — C 领奖台恒有对象)
+			// 并列 x 偏移 (+140): n 队同名次居中展开 ±8 步进 (C count2/3/4 各式, 近似)
+			if( tied.length > 1 ) demo.setActorOffset(podActor, 16 * k - 8 * (tied.length - 1));
 			demo.commandLabel(podActor, ["", "1st", "2nd", "3rd"][r]);
 			podActor++;
 		}
-		kd.res.SoundBank.playSe("Cheer&Whistle");
+	}
+
+	/** C 领奖台横幅分数字段: 负号 + 全角数字 (word_4B3B98 = ０..９)。 */
+	function fwScore(v:Int):String {
+		var neg = v < 0; if( neg ) v = -v;
+		var s = ""; do { s = KFont.fw(v % 10) + s; v = Std.int(v / 10); } while( v > 0 );
+		return (neg ? "−" : "") + s;
 	}
 
 	function tickPodium() {
@@ -183,7 +212,14 @@ class KnockoutFinalState extends h2d.Object {
 		var advance = kd.core.UiInput.ok();
 		if( podSeg <= 4 ) {
 			if( podTick == 1 ) revealPodiumRank(5 - podSeg); // seg1→4位 … seg4→1位
-			if( podTick >= 150 || advance ) { podTick = 0; if( ++podSeg > 4 ) setBanner("さいしゅう　けっか　はっぴょう　しゅうりょう"); }
+			// C L56434-56453: 各名次子步后 t>420 → 下一名次; 空名次快过
+			var r = 5 - podSeg, any = false;
+			for( t in 0...4 ) if( game.knockout.rankOf(t) == r ) any = true;
+			var hold = any ? 420 : 30;
+			if( podTick >= hold || advance ) {
+				podTick = 0;
+				if( ++podSeg > 4 ) setBanner("さいしゅう　けっか　はっぴょう　しゅうりょう");
+			}
 			return;
 		}
 		// seg5 收尾: ≥300 tick 或确认 → KK_End (L56234)

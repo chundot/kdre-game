@@ -41,6 +41,10 @@ class FighterSprite extends h2d.Object {
 	public var bodyTile:h2d.Tile;     // Body BMP (128x512, 调色板已应用)
 	public var faceTile:h2d.Tile;     // Face.bmp (128x488, 内嵌调色板)
 	public var headTile:h2d.Tile;     // Head.bmp (240x32, 队服调色板)
+	/** CG 颜面模式 (LoadCharGraphic flag=1 → renderRec+25, sub_478607 L59254-59271):
+	 *  面图按 32×16 格整张取 — 源矩形 ((facePattern-1)*32, faceId*16, 32, 16);
+	 *  faceId = girl.face 行号 (actor+80 → CheerGirlData 记录 +16)。 */
+	public var cgFace:Bool = false;
 	public var patterns:Array<TilePattern>;
 
 	// 池
@@ -284,6 +288,23 @@ class FighterSprite extends h2d.Object {
 		var relOx = f.headOffsetX;
 		var relOy = f.headOffsetY;
 
+		// CASE CG: 演示库颜面 (sub_478607) — facePattern 为列 (1..), faceId 为行; 整格 32×16
+		if( faceTile != null && cgFace && !isSpecialHead && activeFacePat > 0 ) {
+			var rawHeadX = p0.offsetX + relOx;
+			var rawHeadY = p0.offsetY + relOy;
+			var headBaseX = flipped ? -rawHeadX - 32 : rawHeadX;
+			var t = faceTile.sub((activeFacePat - 1) * 32, faceId * 16, 32, 16);
+			if( effHeadFlipX ) {
+				t.flipX();
+				t.dx += t.width;
+			}
+			if( effHeadFlipY ) {
+				t.flipY();
+				t.dy += t.height;
+			}
+			emit(t, headBaseX, rawHeadY);
+			return;
+		}
 		// CASE A: 普通表情 (Face.bmp 内嵌调色板)
 		if( faceTile != null && !isSpecialHead && activeFacePat > 0 && activeFacePat < FACE_WIDTHS.length ) {
 			var pw = FACE_WIDTHS[activeFacePat];

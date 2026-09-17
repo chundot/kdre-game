@@ -41,7 +41,7 @@ class DemoPlayer extends h2d.Object {
 	var scriptName:String;
 	var bgPath:String = null;
 	var backBmpPaths:Array<String> = [];
-	var cgLibs:Array<Null<{ body:BMPImage, tp:Array<TilePattern>, cg:Array<CharGraphicFrame>, face:BMPImage }>> = [];
+	var cgLibs:Array<Null<{ body:BMPImage, tp:Array<TilePattern>, cg:Array<CharGraphicFrame>, face:BMPImage, flag:Int }>> = [];
 	var entryPats:Array<{ x:Int, y:Int, w:Int, h:Int, transp:Int, num:Int, base:Int }> = [];
 	var puts:Array<PutDef> = [];
 	var labels:Map<String, Int> = new Map();
@@ -126,14 +126,30 @@ class DemoPlayer extends h2d.Object {
 		if( StringTools.startsWith(name, "*") ) name = name.substr(1); // 标签表键不含 *
 		var ip = labels.exists(name) ? labels.get(name) : -1;
 		if( ip < 0 ) return false;
-		var a = actors[objIdx];
-		a.cur = ip; a.wait = 0; a.gosubCount = 0; a.frozen = false; a.hidden = false;
+		jumpActor(actors[objIdx], ip);
 		return true;
 	}
 
+	/** C sub_48DC0D: actor+40=pc, +148/+152=0 — 清 gosub 计数与限时, 回主体流。 */
+	function jumpActor(a:Actor, pc:Int) {
+		a.cur = pc; a.wait = 0;
+		a.gosubCount = 0; a.gosubTicks = 0;
+		a.frozen = false; a.hidden = false;
+	}
+
+	/** cmd25 (sub_489629): first..last 演员跳 pc; first==-1 → 组号==last 的全部。 */
+	function jumpActorRange(first:Int, last:Int, pc:Int) {
+		if( first == -1 ) {
+			for( s in actors ) if( s.def.group == last ) jumpActor(s, pc);
+		} else {
+			for( j in first...last + 1 ) if( j >= 0 && j < actors.length ) jumpActor(actors[j], pc);
+		}
+	}
+
 	/** 外灌 CG 库 actor 的身体贴图+调色板 (C: KK_Result3_Body%02d → 模式库槽 + CheerGirl_Palette%02d
-	 *  → word_4B9290 段, sub_471F33 L56143-56180); faceTile 可选 (KK_Result1 用 CheerGirl_Face)。 */
-	public function setActorBody(objIdx:Int, body:BMPImage, pal:ColorPalette, ?faceTile:h2d.Tile):Bool {
+	 *  → word_4B9290 段, sub_471F33 L56143-56180); faceTile/faceRow 可选
+	 *  (KK_Result1: CheerGirl_Face 行 = girl.face, sub_478607)。 */
+	public function setActorBody(objIdx:Int, body:BMPImage, pal:ColorPalette, ?faceTile:h2d.Tile, ?faceRow:Int):Bool {
 		if( objIdx < 0 || objIdx >= actors.length ) return false;
 		var a = actors[objIdx];
 		var lib = a.libSlot < cgLibs.length ? cgLibs[a.libSlot] : null;
@@ -145,10 +161,16 @@ class DemoPlayer extends h2d.Object {
 		a.sp.bodyTile = Bmp2Tile.get('demo_xbody_${scriptName}_$objIdx', body, pal, 0);
 		a.sp.faceTile = faceTile;
 		a.sp.headTile = null;
+		if( faceTile != null ) { a.sp.cgFace = true; a.sp.faceId = faceRow != null ? faceRow : 0; }
 		a.sp.patterns = lib.tp;
 		a.sp.setFrame(lib.cg[0], a.flip);
 		a.kind = 1;
 		return true;
+	}
+
+	/** actor+140 锚点偏移 (sub_475E10) — 领奖台同名次并列 x 错位。 */
+	public function setActorOffset(objIdx:Int, dx:Int) {
+		if( objIdx >= 0 && objIdx < actors.length ) actors[objIdx].dx = dx;
 	}
 
 	public function setActorHidden(objIdx:Int, h:Bool) {
@@ -192,20 +214,21 @@ class DemoPlayer extends h2d.Object {
 								entryPats.push({ x: nums[0], y: nums[1], w: nums[2], h: nums[3], transp: nums[4], num: nums[5], base: 0 });
 							}
 						case "LoadCharGraphic":
-							// LoadCharGraphic, 槽, body.bmp, TP.dat, CG.dat [,flag [,pal]]
+							// LoadCharGraphic, 槽, body.bmp, TP.dat, CG.dat [,flag [,pal [,face.bmp]]]
 							var slot = pi(tok[1]);
 							while( cgLibs.length <= slot ) cgLibs.push(null);
-							var lib = { body: null, tp: null, cg: null, face: null };
+							var lib = { body: null, tp: null, cg: null, face: null, flag: 0 };
 							cgLibs[slot] = lib;
-							// LoadCharGraphic, 槽, body, TP, CG [,flag [,pal [,face.bmp]]] — 脸图为第 7 参
 							pendingLibLoads.push({ slot: slot, body: path(tok[2]), tp: path(tok[3]), cg: path(tok[4]),
+								flag: tok.length > 5 ? pi(tok[5]) : 0,
 								face: tok.length > 7 ? path(tok[7]) : null });
 						case "LoadCGTP":
-							// LoadCGTP, 槽, TP.dat, CG.dat [,flag]
+							// LoadCGTP, 槽, TP.dat, CG.dat [,flag] — flag→+25 颜面路径 (0=普通)
 							var slot = pi(tok[1]);
 							while( cgLibs.length <= slot ) cgLibs.push(null);
-							cgLibs[slot] = { body: null, tp: null, cg: null, face: null };
-							pendingLibLoads.push({ slot: slot, body: null, tp: path(tok[2]), cg: path(tok[3]), face: null });
+							cgLibs[slot] = { body: null, tp: null, cg: null, face: null, flag: 0 };
+							pendingLibLoads.push({ slot: slot, body: null, tp: path(tok[2]), cg: path(tok[3]),
+								flag: tok.length > 4 ? pi(tok[4]) : 0, face: null });
 						case "CopyPalettes": // 调色板拷贝: 复刻侧 Bmp2Tile 各组独立, 跳过
 						default:
 					}
@@ -324,7 +347,7 @@ class DemoPlayer extends h2d.Object {
 
 	var labelRefs:Array<{ ci:Int, field:Int, name:String }> = [];
 
-	var pendingLibLoads:Array<{ slot:Int, body:String, tp:String, cg:String, face:String }> = [];
+	var pendingLibLoads:Array<{ slot:Int, body:String, tp:String, cg:String, face:String, flag:Int }> = [];
 
 	static function path(p:String):String {
 		return StringTools.replace(p, "\\", "/");
@@ -400,6 +423,7 @@ class DemoPlayer extends h2d.Object {
 		}
 		for( l in pendingLibLoads ) {
 			var lib = cgLibs[l.slot];
+			lib.flag = l.flag;
 			if( l.body != null ) {
 				Kd.load(l.body, b -> Bmp.parse(b), bmp -> { lib.body = bmp; onOne(); });
 			}
@@ -459,16 +483,18 @@ class DemoPlayer extends h2d.Object {
 			var a:Actor = {
 				def: p,
 				x: p.x * 100, y: p.y * 100, z: p.z * 100,
-				vx: 0, vy: 0, vz: 0,
+				vx: 0, vy: 0, vz: 0, ax: 0, ay: 0, az: 0,
 				dx: p.dx, dy: p.dy,
 				frame: -1, wait: 0, // +44 初值 -1 = 未收到 cmd1 前不画本体 (sub_49D318 L69385)
-				flip: false, hidden: false, frozen: false,
-				gosubCount: 0, gosubTarget: 0, gosubRet: 0,
+				flip: false, flip56: false, flip60: false,
+				flag48: 0, charIdx: -1, teamId: -1,
+				hidden: false, frozen: false,
+				gosubCount: 0, gosubTarget: 0, gosubRet: 0, gosubTicks: 0,
 				loopTarget: startCmd, // 255 回 PUT 起始命令 (+16)
+				smTicks: 0, evt: [for( i in 0...8 ) 0],
 				cur: startCmd,
 				kind: kindOf(p),
 				sp: null, bit: null, bitFlip: false, lastFrame: -999,
-				gxs: 0, gys: 0, gzs: 0, gSteps: 0, gClear: 0,
 				libSlot: libSlotOf(p),
 			};
 			buildVisual(a);
@@ -511,6 +537,8 @@ class DemoPlayer extends h2d.Object {
 				sp.bodyTile = Bmp2Tile.get('demo_body_${scriptName}_${a.libSlot}', lib.body, lib.body.palette, 0);
 				sp.faceTile = lib.face != null ? Bmp2Tile.get('demo_face_${scriptName}_${a.libSlot}', lib.face, lib.face.palette, 0) : null;
 				sp.headTile = null;
+				sp.cgFace = lib.flag == 1; // renderRec+25 → sub_478607 32x16 颜面格
+				sp.faceId = a.charIdx >= 0 ? a.charIdx : 0;
 				sp.patterns = lib.tp;
 				sp.setFrame(lib.cg[0]);
 				a.sp = sp;
@@ -574,20 +602,29 @@ class DemoPlayer extends h2d.Object {
 		renderAll();
 	}
 
-	/** 运动/渐变积分 (sub_48CD23): 100 = 1px */
+	/** 运动积分 (sub_48CD23): 100 = 1px; 加速度作用于速度后积分位置; z≤0 着地触发事件槽2。 */
 	function stepMovement(a:Actor) {
 		if( a.frozen ) return;
+		a.vx += a.ax; a.vy += a.ay; a.vz += a.az;
 		a.x += a.vx; a.y += a.vy; a.z += a.vz;
-		if( a.gSteps > 0 ) {
-			a.gSteps--;
-			a.x += a.gxs; a.y += a.gys; a.z += a.gzs;
-			if( a.gSteps == 0 && a.gClear != 0 ) { a.vx = 0; a.vy = 0; a.vz = 0; }
+		// 着地 (cmd4 事件槽2 → 一次性跳标签, sub_48CD23 j1): z 落地清零速度
+		if( a.z <= 0 && a.vz < 0 ) {
+			a.z = 0; a.vz = 0; a.az = 0;
+			if( a.evt[2] > 0 ) { var pc = a.evt[2]; a.evt[2] = 0; a.cur = pc; a.wait = 0; }
 		}
+		// cmd30 平滑移动自动停 (+164): 计时到 → 清速度槽
+		if( a.smTicks > 0 && --a.smTicks == 0 ) { a.vx = 0; a.vy = 0; a.vz = 0; }
 	}
 
 	/** 命令解释 (sub_48A94C): 每 tick 一条 */
 	function stepCommand(a:Actor) {
 		if( a.frozen ) return;
+		// gosub 限时 (+152): 倒计时到 → 清计数返回调用点 (无限循环的 *Run/*JumpLoop 由此退出)
+		if( a.gosubTicks > 0 && --a.gosubTicks == 0 ) {
+			a.gosubCount = 0;
+			a.cur = a.gosubRet;
+			a.wait = 0;
+		}
 		if( a.wait > 0 ) {
 			a.wait--;
 			if( a.wait > 0 ) return;
@@ -610,16 +647,34 @@ class DemoPlayer extends h2d.Object {
 						a.wait = ticks;
 						return;
 					}
-				case 3: // 速度分量: 3, 槽, 值 [, 槽, 值...] — 3 参: 1=vx 2=vy 3=vz;
-					// 5 参形式槽 0=vx 1=vy (TEGAMIFALL 落信 3,0,0,1,50 → 恒速下落, 复刻推断)
-					var i = 1;
-					while( i + 1 < c.length ) {
-						var v = c[i + 1];
-						if( c[i] == 0 ) a.vx = v;
-						else if( c[i] == 1 ) { if( c.length > 4 ) a.vy = v; else a.vx = v; }
-						else if( c[i] == 2 ) a.vy = v;
-						else if( c[i] == 3 ) a.vz = v;
-						i += 2;
+				case 3: // 物理槽对 (op,val)×6 (sub_48A94C L68411-68450): 槽=+116..136 [vx,vy,vz,ax,ay,az];
+					// op 0=不写 1=设 2=*v/100 3=+=v 4=*=v 5=设且槽0/3(vx,ax)按 +52 朝向取负
+					var slots = [a.vx, a.vy, a.vz, a.ax, a.ay, a.az];
+					for( i in 0...6 ) {
+						var op  = 2*i+1 < c.length ? c[2*i+1] : 0;
+						var val = 2*i+2 < c.length ? c[2*i+2] : 0;
+						switch( op ) {
+							case 1: slots[i] = val;
+							case 2: slots[i] = Std.int(slots[i] * val / 100);
+							case 3: slots[i] += val;
+							case 4: slots[i] *= val;
+							case 5: slots[i] = ((i == 0 || i == 3) && a.flip) ? -val : val;
+							default:
+						}
+					}
+					a.vx = slots[0]; a.vy = slots[1]; a.vz = slots[2];
+					a.ax = slots[3]; a.ay = slots[4]; a.az = slots[5];
+				case 4: // 事件槽: 4, 类型,*标签 [,类型,*标签...] (L68452-68474: +160+8*type=pc); 全 0 → 清空
+					var anyEvt = false;
+					for( i in 1...c.length ) if( c[i] != 0 ) { anyEvt = true; break; }
+					if( anyEvt ) {
+						for( j in 0...8 ) {
+							var ty = 2*j+1 < c.length ? c[2*j+1] : 0;
+							var pc = 2*j+2 < c.length ? c[2*j+2] : 0;
+							if( ty > 0 && ty <= 7 ) a.evt[ty] = pc;
+						}
+					} else {
+						a.evt = [for( i in 0...8 ) 0];
 					}
 				case 8: // 背景槽填充 (DDBLT_COLORFILL): 8, r, g, b [, left, top, right, bottom]
 					// 整槽填充(无矩形)=重置槽内容; 矩形填充累积在已有内容上 (sub_4A0337 逐矩形改写):
@@ -640,10 +695,11 @@ class DemoPlayer extends h2d.Object {
 					playRes(c[1]);
 				case 10: // 背景槽替换: 10, resIdx (整图 1 帧不透明, sub_48941E → sub_49DA45)
 					showBack(c[1], true);
-				case 11: // gosub: 11, *目标, 次数 — 主体重复 N 次 (255 计数>1 跳回目标起点)
+				case 11: // gosub: 11, *目标, 次数 [,tick 上限] — 255=无限循环, +152 上限到自动返回 (L68525-68536)
 					a.gosubRet = a.cur + 1;
 					a.gosubTarget = c[1];
 					a.gosubCount = c.length > 2 ? c[2] : 1;
+					a.gosubTicks = c.length > 3 ? c[3] : 0;
 					a.cur = c[1];
 					adv = false;
 				case 12: // 锚点直置: 12, dx, dy (像素 +140/+144); 第 3 参 C 侧为 +52 水平翻转 (sub_48A94C case 0xCu)
@@ -654,9 +710,13 @@ class DemoPlayer extends h2d.Object {
 						else if( c[3] == 2 ) a.flip = false;
 						else if( c[3] == 3 ) a.flip = true;
 					}
-				case 13: // 瞬移(绝对坐标, 像素): 13, x, y [,z] — 脚本值与 PUT 坐标一致 (*SEITO2S 13,-8,170)
-					a.x = c[1] * 100; a.y = c[2] * 100;
-					if( c.length > 3 ) a.z = c[3] * 100;
+				case 13: // 坐标: 13, x, y, z [,flag] — flag≠0 相对加, 否则绝对 (×100, case 0xD)
+					if( c.length > 4 && c[4] != 0 ) {
+						a.x += c[1] * 100; a.y += c[2] * 100; a.z += c[3] * 100;
+					} else {
+						a.x = c[1] * 100; a.y = c[2] * 100;
+						if( c.length > 3 ) a.z = c[3] * 100;
+					}
 				case 14: // 字幕: 14, stringId [,持续ticks] — 无 op1 时保持到下一条 14/19 清除 (sub_48A94C L68564)
 					showDialog(c[1]);
 					if( c.length > 2 && c[2] > 0 ) {
@@ -726,15 +786,32 @@ class DemoPlayer extends h2d.Object {
 					fadeMode = c[1] + 1;
 					fadeTotal = c.length > 2 && c[2] > 0 ? c[2] : 8;
 					fadeLeft = fadeTotal;
-				case 21, 25, 26, 27, 28, 29, 30, 33, 34, 35, 36, 37, 38, 39, 40:
+				case 21: // +48 旗标: 21, 值 (case 0x15)
+					a.flag48 = c.length > 1 ? c[1] : 0;
+				case 25: // 演员区间跳标签: 25, first, last, *pc (sub_489629; first=-1 → 组号==last 全部)
+					if( c.length > 3 ) jumpActorRange(c[1], c[2], c[3]);
+				case 29: // +86 队/调色板槽号: 29, id (case 0x1D)
+					a.teamId = c.length > 1 ? c[1] : 0;
+				case 30: // 平滑移动: 30, enX,tgtX, enY,tgtY, enZ,tgtZ, ticks, flag (case 0x1E)
+					// 使能轴速度 = (目标*100-位置)/ticks 写入速度槽; flag → +164 自动停计时
+					var mvTicks = c.length > 7 ? c[7] : 0;
+					if( mvTicks == 0 ) mvTicks = 1;
+					if( c.length > 2 && c[1] != 0 ) a.vx = Std.int((c[2] * 100 - a.x) / mvTicks);
+					if( c.length > 4 && c[3] != 0 ) a.vy = Std.int((c[4] * 100 - a.y) / mvTicks);
+					if( c.length > 6 && c[5] != 0 ) a.vz = Std.int((c[6] * 100 - a.z) / mvTicks);
+					if( c.length > 8 && c[8] != 0 ) a.smTicks = mvTicks < 0 ? -mvTicks : mvTicks;
+				case 31: // 朝向/翻转槽 (case 0x1F): 31, +52 [,+56 [,+60]] — +52: 2=取反,≠3 → =arg==1;
+					// +56/+60: 1=取反, 其余非 0 → =arg==3
+					var f0 = c.length > 1 ? c[1] : 0;
+					if( f0 == 2 ) a.flip = !a.flip; else if( f0 != 3 ) a.flip = (f0 == 1);
+					var f1 = c.length > 2 ? c[2] : 0;
+					if( f1 == 1 ) a.flip56 = !a.flip56; else if( f1 != 0 ) a.flip56 = (f1 == 3);
+					var f2 = c.length > 3 ? c[3] : 0;
+					if( f2 == 1 ) a.flip60 = !a.flip60; else if( f2 != 0 ) a.flip60 = (f2 == 3);
+				case 38: // +80 角色/啦啦队索引: 38, idx (case 0x26, sub_475DB0)
+					a.charIdx = c.length > 1 ? c[1] : -1;
+				case 26, 27, 28, 33, 34, 35, 36, 37, 39, 40:
 					// 复刻未用到的系统/变量命令: 跳过
-				case 31: // 渐变移动宏: 31, 目标x, 目标y, 目标z, 步数 (目标像素, 内部 1/100)
-					var steps = Std.int(Math.max(1, c[4]));
-					a.gxs = Std.int((c[1] * 100 - a.x) / steps);
-					a.gys = Std.int((c[2] * 100 - a.y) / steps);
-					a.gzs = c.length > 3 ? Std.int((c[3] * 100 - a.z) / steps) : 0;
-					a.gSteps = steps;
-					a.gClear = c.length > 5 ? c[5] : 0;
 				case 32: // 调色板单色设置 (sub_4A0B26, 2026-09 勘正: 非翻转镜像) — Opening 未用, 跳过
 				case 253: // 切场景: 253, 名字索引 → nextDemo
 					finish();
@@ -742,8 +819,11 @@ class DemoPlayer extends h2d.Object {
 				case 254: // 演示结束
 					finish();
 					return;
-				case 255: // 循环: gosub 计数>1 → 跳回主体起点; =1 → 返回点; 顶层 → 回 PUT 起始命令 (+16)
-					if( a.gosubCount > 1 ) {
+				case 255: // 循环 (+148): 255=无限 → 回主体起点 (由 +152 限时退出); >1 → 减计跳回;
+					// =1 → 返回 gosubRet; 顶层 → 回 PUT 起始命令 (+16)
+					if( a.gosubCount == 255 ) {
+						a.cur = a.gosubTarget;
+					} else if( a.gosubCount > 1 ) {
 						a.gosubCount--;
 						a.cur = a.gosubTarget;
 					} else if( a.gosubCount == 1 ) {
@@ -967,19 +1047,25 @@ typedef Actor = {
 	var def:PutDef;
 	// 脚本坐标 (100 = 1px) 与瞬移偏移
 	var x:Int; var y:Int; var z:Int;
-	var vx:Int; var vy:Int; var vz:Int;
+	var vx:Int; var vy:Int; var vz:Int;   // +116/+120/+124
+	var ax:Int; var ay:Int; var az:Int;   // +128/+132/+136 (cmd3 物理槽)
 	var dx:Int; var dy:Int;
 	var frame:Int;
 	var wait:Int;
-	var flip:Bool;
+	var flip:Bool;                        // +52 (cmd12/31)
+	var flip56:Bool; var flip60:Bool;     // +56/+60 (cmd31, 渲染未用)
+	var flag48:Int;                       // +48 (cmd21)
+	var charIdx:Int;                      // +80 (cmd38 / sub_475DB0, girl/member 索引)
+	var teamId:Int;                       // +86 (cmd29 / sub_475E30)
 	var hidden:Bool;
 	var frozen:Bool;
 	var gosubCount:Int; var gosubTarget:Int; var gosubRet:Int; var loopTarget:Int;
+	var gosubTicks:Int;                   // +152: >0 每 tick 递减, 到 0 自动返回 gosubRet
+	var smTicks:Int;                      // +164: cmd30 平滑移动自动停计时
+	var evt:Array<Int>;                   // +160+8k 事件槽: 类型→标签 pc (类型2=着地, cmd4)
 	var cur:Int;
 	var kind:Int;
 	var libSlot:Int;
-	// 渐变
-	var gxs:Int; var gys:Int; var gzs:Int; var gSteps:Int; var gClear:Int;
 	var sp:Null<FighterSprite>;
 	var bit:Null<h2d.Bitmap>;
 	var bitFlip:Bool;
