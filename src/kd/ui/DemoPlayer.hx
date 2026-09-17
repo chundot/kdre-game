@@ -41,7 +41,7 @@ class DemoPlayer extends h2d.Object {
 	var scriptName:String;
 	var bgPath:String = null;
 	var backBmpPaths:Array<String> = [];
-	var cgLibs:Array<Null<{ body:BMPImage, tp:Array<TilePattern>, cg:Array<CharGraphicFrame> }>> = [];
+	var cgLibs:Array<Null<{ body:BMPImage, tp:Array<TilePattern>, cg:Array<CharGraphicFrame>, face:BMPImage }>> = [];
 	var entryPats:Array<{ x:Int, y:Int, w:Int, h:Int, transp:Int, num:Int, base:Int }> = [];
 	var puts:Array<PutDef> = [];
 	var labels:Map<String, Int> = new Map();
@@ -80,6 +80,8 @@ class DemoPlayer extends h2d.Object {
 	var startRequested = false;
 	public var onDone:Void->Void = null;
 	public var onNextDemo:String->Void = null;
+	/** A/ESC 快进脚本 (故事演示用); 结果演示由宿主驱动节奏 → 关 (C sub_476DC7 门)。 */
+	public var allowSkip:Bool = true;
 	/** 原版 dword_4B9AEC 起的共享 v0.. 变量；多个 actor 与连续故事演示共用。 */
 	public var demoVars:Array<Int>;
 	var pendingLoads = 0;
@@ -110,6 +112,47 @@ class DemoPlayer extends h2d.Object {
 		var n = 0;
 		for( s in strings ) if( s != null ) n++;
 		return n;
+	}
+
+	// ================= 宿主外部驱动 (结果演示: 状态机按名次/奖项命令 actor) =================
+
+	public var actorCount(get, never):Int;
+	function get_actorCount():Int return actors.length;
+
+	/** C sub_48DC0D + 预扫标签 (+11404..): 命令第 idx 个 PUT actor 跳到脚本标签 *name。
+	 *  清 wait/gosub, 不动 loopTarget (越界回绕仍回 PUT 起始)。 */
+	public function commandLabel(objIdx:Int, name:String):Bool {
+		if( objIdx < 0 || objIdx >= actors.length ) return false;
+		if( StringTools.startsWith(name, "*") ) name = name.substr(1); // 标签表键不含 *
+		var ip = labels.exists(name) ? labels.get(name) : -1;
+		if( ip < 0 ) return false;
+		var a = actors[objIdx];
+		a.cur = ip; a.wait = 0; a.gosubCount = 0; a.frozen = false; a.hidden = false;
+		return true;
+	}
+
+	/** 外灌 CG 库 actor 的身体贴图+调色板 (C: KK_Result3_Body%02d → 模式库槽 + CheerGirl_Palette%02d
+	 *  → word_4B9290 段, sub_471F33 L56143-56180); faceTile 可选 (KK_Result1 用 CheerGirl_Face)。 */
+	public function setActorBody(objIdx:Int, body:BMPImage, pal:ColorPalette, ?faceTile:h2d.Tile):Bool {
+		if( objIdx < 0 || objIdx >= actors.length ) return false;
+		var a = actors[objIdx];
+		var lib = a.libSlot < cgLibs.length ? cgLibs[a.libSlot] : null;
+		if( lib == null || lib.tp == null || lib.cg == null || lib.cg.length == 0 ) return false;
+		if( a.sp == null ) {
+			if( a.bit != null ) { a.bit.remove(); a.bit = null; }
+			a.sp = new FighterSprite(this);
+		}
+		a.sp.bodyTile = Bmp2Tile.get('demo_xbody_${scriptName}_$objIdx', body, pal, 0);
+		a.sp.faceTile = faceTile;
+		a.sp.headTile = null;
+		a.sp.patterns = lib.tp;
+		a.sp.setFrame(lib.cg[0], a.flip);
+		a.kind = 1;
+		return true;
+	}
+
+	public function setActorHidden(objIdx:Int, h:Bool) {
+		if( objIdx >= 0 && objIdx < actors.length ) actors[objIdx].hidden = h;
 	}
 
 	// ================= 解析 =================
@@ -152,27 +195,30 @@ class DemoPlayer extends h2d.Object {
 							// LoadCharGraphic, 槽, body.bmp, TP.dat, CG.dat [,flag [,pal]]
 							var slot = pi(tok[1]);
 							while( cgLibs.length <= slot ) cgLibs.push(null);
-							var lib = { body: null, tp: null, cg: null };
+							var lib = { body: null, tp: null, cg: null, face: null };
 							cgLibs[slot] = lib;
-							pendingLibLoads.push({ slot: slot, body: path(tok[2]), tp: path(tok[3]), cg: path(tok[4]) });
+							// LoadCharGraphic, 槽, body, TP, CG [,flag [,pal [,face.bmp]]] — 脸图为第 7 参
+							pendingLibLoads.push({ slot: slot, body: path(tok[2]), tp: path(tok[3]), cg: path(tok[4]),
+								face: tok.length > 7 ? path(tok[7]) : null });
 						case "LoadCGTP":
 							// LoadCGTP, 槽, TP.dat, CG.dat [,flag]
 							var slot = pi(tok[1]);
 							while( cgLibs.length <= slot ) cgLibs.push(null);
-							cgLibs[slot] = { body: null, tp: null, cg: null };
-							pendingLibLoads.push({ slot: slot, body: null, tp: path(tok[2]), cg: path(tok[3]) });
+							cgLibs[slot] = { body: null, tp: null, cg: null, face: null };
+							pendingLibLoads.push({ slot: slot, body: null, tp: path(tok[2]), cg: path(tok[3]), face: null });
 						case "CopyPalettes": // 调色板拷贝: 复刻侧 Bmp2Tile 各组独立, 跳过
 						default:
 					}
 				case "PUT":
-					// layer, x, y, z, *NAME, dx, dy [,组号(尾参)] [,flip]
-					if( tok.length >= 7 && StringTools.startsWith(tok[4], "*") ) {
+					// layer, x, y, z, *NAME [, dx, dy [,组号(尾参)] [,flip]] — KK_Result* 省略 dx/dy (默认 0)
+					if( tok.length >= 5 && StringTools.startsWith(tok[4], "*") ) {
 						var group = tok.length > 7 ? pi(tok[7]) : 0;
 						var p:PutDef = {
 							layer: pi(tok[0]),
 							x: pi(tok[1]), y: pi(tok[2]), z: pi(tok[3]),
 							cmdStart: labelStart(tok[4].substr(1)),
-							dx: pi(tok[5]), dy: pi(tok[6]),
+							dx: tok.length > 5 ? pi(tok[5]) : 0,
+							dy: tok.length > 6 ? pi(tok[6]) : 0,
 							group: group,
 							name: tok[4].substr(1),
 						};
@@ -278,7 +324,7 @@ class DemoPlayer extends h2d.Object {
 
 	var labelRefs:Array<{ ci:Int, field:Int, name:String }> = [];
 
-	var pendingLibLoads:Array<{ slot:Int, body:String, tp:String, cg:String }> = [];
+	var pendingLibLoads:Array<{ slot:Int, body:String, tp:String, cg:String, face:String }> = [];
 
 	static function path(p:String):String {
 		return StringTools.replace(p, "\\", "/");
@@ -322,6 +368,7 @@ class DemoPlayer extends h2d.Object {
 			if( l.body != null ) need++;
 			if( l.tp != null ) need++;
 			if( l.cg != null ) need++;
+			if( l.face != null ) need++;
 		}
 		need++; // KFont (Font00.bmp / Font01.bmp)
 		pendingLoads = need;
@@ -344,7 +391,8 @@ class DemoPlayer extends h2d.Object {
 				if( bmp != null ) {
 					var t = Bmp2Tile.get('demo_back_${scriptName}_$i', bmp, bmp.palette, -1);
 					var bm = new h2d.Bitmap(t, this);
-					bm.visible = false;
+					// LoadBackBmp 即场景背景 (KK_Result1/3 底图): 首图立即显示, 后续槽由 cmd10 系命令切换
+					bm.visible = (i == 0);
 					backBmps.push(bm);
 				}
 				onOne();
@@ -360,6 +408,9 @@ class DemoPlayer extends h2d.Object {
 			}
 			if( l.cg != null ) {
 				Kd.load(l.cg, b -> CharGraphic.parse(b), cg -> { lib.cg = cg; onOne(); });
+			}
+			if( l.face != null ) {
+				Kd.load(l.face, b -> Bmp.parse(b), bmp -> { lib.face = bmp; onOne(); });
 			}
 		}
 	}
@@ -393,7 +444,9 @@ class DemoPlayer extends h2d.Object {
 			}
 		}
 		// 空白 320x240 背景槽 (sub_49CB92, LoadBmp 不渲染): cmd10 前的唯一底层画面
+		// 置于最底 — LoadBackBmp 底图 (加载期已入列) 与 cmd10 替换图均盖其上
 		base = new h2d.Bitmap(h2d.Tile.fromColor(0xffffff, 320, 240), this);
+		addChildAt(base, 0);
 		// cmd10 用资源 bmp 整图替换背景槽内容 (OpeningBack01), 绘于所有精灵之下
 		backBitmap = new h2d.Bitmap(null, this);
 		backBitmap.visible = false;
@@ -456,7 +509,7 @@ class DemoPlayer extends h2d.Object {
 			if( lib != null && lib.body != null && lib.tp != null && lib.cg != null ) {
 				var sp = new FighterSprite(this);
 				sp.bodyTile = Bmp2Tile.get('demo_body_${scriptName}_${a.libSlot}', lib.body, lib.body.palette, 0);
-				sp.faceTile = null;
+				sp.faceTile = lib.face != null ? Bmp2Tile.get('demo_face_${scriptName}_${a.libSlot}', lib.face, lib.face.palette, 0) : null;
 				sp.headTile = null;
 				sp.patterns = lib.tp;
 				sp.setFrame(lib.cg[0]);
@@ -474,7 +527,7 @@ class DemoPlayer extends h2d.Object {
 		if( finished || !started ) return;
 
 		// 确认键跳过 (原版 sub_476DC7(0,0) → sub_4571BB)
-		if( kd.core.UiInput.ok() || kd.core.InputEdge.pressed(hxd.Key.ESCAPE) ) {
+		if( allowSkip && (kd.core.UiInput.ok() || kd.core.InputEdge.pressed(hxd.Key.ESCAPE)) ) {
 			finish();
 			return;
 		}

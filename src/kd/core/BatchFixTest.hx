@@ -2849,7 +2849,7 @@ class BatchFixTest {
 		{
 			var saved = {
 				item: kd.core.Config.itemSpawn, wc: kd.core.Config.weaponCount,
-				td: kd.core.Config.terrainDamage, dt: kd.core.Config.deathTerrain,
+				td: kd.core.Config.terrainDamage, dt: kd.core.Config.deathTerrainMode,
 				cm: kd.core.Config.comboMove, ff: kd.core.Config.friendlyFire
 			};
 			var d = new KnockoutData();
@@ -2858,19 +2858,19 @@ class BatchFixTest {
 			kd.core.Config.itemSpawn = d.item;
 			kd.core.Config.weaponCount = d.weaponCount;
 			kd.core.Config.terrainDamage = d.groundDamage;
-			kd.core.Config.deathTerrain = d.deathTerrainMode != 1;
+			kd.core.Config.deathTerrainMode = d.deathTerrainMode;
 			kd.core.Config.comboMove = d.combine;
 			kd.core.Config.friendlyFire = d.friendlyFire;
 			check("かちぬき アイテム OFF 写入 Config.itemSpawn", kd.core.Config.itemSpawn == false);
 			check("かちぬき 武器数 0 写入 Config.weaponCount", kd.core.Config.weaponCount == 0);
 			check("かちぬき ちけいダメージなし", kd.core.Config.terrainDamage == false);
-			check("かちぬき そくしちけいなし", kd.core.Config.deathTerrain == false);
+			check("かちぬき そくしちけいなし → mode 1", kd.core.Config.deathTerrainMode == 1 && !kd.core.Config.deathTerrain);
 			check("かちぬき 合体 OFF", kd.core.Config.comboMove == false);
 			check("かちぬき 友伤 ON", kd.core.Config.friendlyFire == true);
 			kd.core.Config.itemSpawn = saved.item;
 			kd.core.Config.weaponCount = saved.wc;
 			kd.core.Config.terrainDamage = saved.td;
-			kd.core.Config.deathTerrain = saved.dt;
+			kd.core.Config.deathTerrainMode = saved.dt;
 			kd.core.Config.comboMove = saved.cm;
 			kd.core.Config.friendlyFire = saved.ff;
 		}
@@ -2921,6 +2921,201 @@ class BatchFixTest {
 			var conv = stageMap.cellAt(8, 2);
 			check("Opcode 2 rawTerrain 7 → terrain 0 + vx=-30 传送带",
 				conv != null && conv.terrainType == 0 && conv.vx == -30 && conv.damageFloorId == 0 && conv.height == 3);
+		}
+
+		// 83. 模式4计分: C sub_41261C → 攻方+dmg / 守方−dmg (sub_4234E6 桶蓄 ±50→+580/+588, 首段 a2/10 加成, 连击衰减)
+		{
+			var b = new Battle();
+			b.map = map;
+			var atk = new Fighter(); atk.battle = b; atk.hp = 1000;
+			var vic = new Fighter(); vic.battle = b; vic.hp = 1000;
+			vic.scriptDamage(50, atk);
+			// 攻方: 桶 +500 → +580 +10, 首段 +50/10=+5 → 15; 守方镜像 −15
+			check("计分 攻方得分 (50伤害→+15)", atk.score == 15 && atk.scoreDelta == 15);
+			check("计分 守方扣分 (50伤害→−15)", vic.score == -15 && vic.scoreDelta == -15);
+			// 连击衰减: 同向第二击 v9=1000−(50*1+2*50)=850 → +425 → +8 (Δ 本 tick 内累计)
+			vic.scriptDamage(50, atk);
+			check("计分 连击衰减第二击 (+8)", atk.score == 23 && atk.scoreDelta == 23);
+			// 地形伤害无攻方: 只扣守方
+			var before = atk.score;
+			vic.hurtFromStage(30, 0, 0);
+			check("地形伤害不记攻方分", atk.score == before && vic.score < -15);
+		}
+
+		// 84. そくしちけい三态: 0=即死 / 1=净重生 / 2=重生且 score−5 (sub_4259A4)
+		{
+			var b = new Battle();
+			b.map = map;
+			function pitFighter():Fighter {
+				var f = new Fighter();
+				f.battle = b;
+				f.actionId = Aids.FALL; f.airborne = true;
+				f.wx = 1600; f.wy = 0; f.wz = 4000; // wz > PIT_KO_DEPTH 3200
+				f.koDone = false;
+				return f;
+			}
+			var pitCell = map.cellOf(16, 0);
+			var savedDt = kd.core.Config.deathTerrainMode;
+			if( pitCell != null ) {
+				var oldT = pitCell.terrainType, oldH = pitCell.height;
+				pitCell.terrainType = 7; pitCell.height = 255;
+
+				kd.core.Config.deathTerrainMode = 0;
+				var f0 = pitFighter();
+				f0.physics(map, null);
+				check("そくしちけい あり(mode0) 坠坑即死", f0.dead && f0.hp == 0);
+
+				kd.core.Config.deathTerrainMode = 1;
+				var f1 = pitFighter();
+				f1.physics(map, null);
+				check("そくしちけい なし(mode1) 安全重生不扣分", !f1.dead && f1.score == 0 && f1.wz == -17600);
+
+				kd.core.Config.deathTerrainMode = 2;
+				var f2 = pitFighter();
+				f2.physics(map, null);
+				check("そくしちけい げんてん(mode2) 重生且 score/Δ 各−5",
+					!f2.dead && f2.score == -5 && f2.scoreDelta == -5 && f2.wz == -17600);
+
+				pitCell.terrainType = oldT; pitCell.height = oldH;
+			}
+			kd.core.Config.deathTerrainMode = savedDt;
+		}
+
+		// 85. 模式4 控制器映射: tag 每队双槽, 同队可容纳两名人类 (C byte_4B9988 2槽/队); pad 表 4 组截断
+		if( kd.res.Assets.chars != null ) {
+			var d = new KnockoutData();
+			d.isTag = true;
+			d.playerCount = 6;
+			d.configureControllers([0, 0, 1, 1, 0, 1]);
+			check("tag 双人同队: 队0 = P0/P1", d.teams[0].controller == 0 && d.teams[0].controller2 == 1);
+			check("tag 双人同队: 队1 = P2/P3", d.teams[1].controller == 2 && d.teams[1].controller2 == 3);
+			check("超出 pad 表 (4) 的玩家保持 CPU", d.teams[2].controller < 0 && d.teams[3].controller < 0);
+			// 战位映射: 槽0→controller, 槽1→controller2
+			d.randomFill();
+			d.teams[0].active = [0, 1];
+			var roster = d.buildBattleRoster();
+			check("战位映射 槽0=P0 槽1=P1", roster.controllers[0] == 0 && roster.controllers[1] == 1);
+		}
+
+		// 86. CheerGirl 注入: #STATUS + 特技2名次修正 + 特技1得点倍率 + 特技3 中场 ±32 回复 (sub_43EE02/sub_43ED9E)
+		if( kd.res.Assets.chars != null ) {
+			var savedGirls = kd.res.Assets.cheerGirls;
+			var d = new KnockoutData();
+			var def:kd.parsers.CheerGirlData.CheerGirlDef = {
+				name: "テスト", face: 0,
+				status: [10, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+				spMoves: [63],
+				skills: [{ t: 1, v: 0 }, { t: 2, v: 0 }, { t: 3, v: 0 }],
+				mes: new Map(), help: new Map(), biri: "*Biri"
+			};
+			kd.res.Assets.cheerGirls = [def];
+			d.teams[0].cheer = 0;
+			d.teams[1].cheer = -1;
+			d.isTag = false;
+			check("girlHasSkill 得点倍率(1,0)", d.girlHasSkill(0, 1, 0));
+			check("girlHasSkill 回复技(3,0)", d.girlHasSkill(0, 3, 0));
+			// 特技2 类型0: 上轮4位 → b=3*(4-1)=9; 打撃 1+9=10, HP 10+9*5=55
+			d.roundPlacement = [4, 1, 2, 3];
+			check("girlStatus 名次修正 打撃 1+9=10", d.girlStatus(0, 1) == 10);
+			check("girlStatus HP 项 ×5 → 10+45=55", d.girlStatus(0, 0) == 55);
+			// 得点倍率: 名次基础 50*(5-rank); 特技(1,0) → 300*(5-rank)/5
+			for( t in d.teams ) t.score = 0;
+			d.roundPlacement = [1, 2, 3, 4];
+			d.applyPlacement();
+			check("得点×1.2 1位 240pt", d.teams[0].score == 240);
+			check("无 girl 队 2位 150pt", d.teams[1].score == 150);
+			// 中场回复: 基础 32+96=128, 2位+16; 特技(3,0) 再 +32; 上场者(active)不回
+			d.playedCount = 1;
+			d.randomFill();
+			for( t in d.teams ) { t.active = [5]; for( m in t.members ) { m.currentHp = 50; m.maxHp = 500; } }
+			d.recoverMembers();
+			check("特技3 +32: 1位 128+32=160 → 210", d.teams[0].members[0].currentHp == 210);
+			check("无 girl 2位 128+16=144 → 194", d.teams[1].members[0].currentHp == 194);
+			check("上场候补不回复", d.teams[0].members[5].currentHp == 50);
+			kd.res.Assets.cheerGirls = savedGirls;
+		}
+
+		// 87. 人队主动选人: prepareLineup 不代填; CPU 队仍自动
+		if( kd.res.Assets.chars != null ) {
+			var d = new KnockoutData();
+			d.isTag = true;
+			d.playerCount = 1;
+			d.configureControllers([0]);
+			d.randomFill();
+			d.prepareLineup();
+			check("人队 active 留空待交互", d.teams[0].active.length == 0);
+			check("CPU 队自动按 HP 选人", d.teams[1].active.length == 2);
+		}
+
+		// 88. 候补战绩记录 (C L41233-41272): 累计得分/最值/拾取 + 队分吸收运行累计 (L41259)
+		if( kd.res.Assets.chars != null ) {
+			var d = new KnockoutData();
+			d.randomFill();
+			d.teams[0].active = [1];
+			for( t in d.teams ) t.score = 0;
+			var f = new kd.fighter.Fighter();
+			f.hp = 150; f.score = 120; f.pickups = 3;
+			// 手动定位槽位: recordRound 用 roundSlotTeams/Members, 由 buildBattleRoster 填充
+			d.buildBattleRoster();
+			d.recordRound([1, 2, 3, 4], [f]);
+			// 槽0 = 队0 槽0 = active[0]=member1
+			var m = d.teams[0].members[1];
+			check("累计得分 +120", m.cumScore == 120);
+			check("单场最佳 120", m.bestScore == 120);
+			check("最差 min(0,120)=0", m.worstScore == 0);
+			check("拾取 +3", m.pickups == 3);
+			check("队分吸收累计 120", d.teams[0].score == 120);
+			check("出战数 +1", m.matches == 1);
+			// 第二场: score -30 → cum 90; team += 90 (运行累计)
+			f.score = -30; f.pickups = 0; f.hp = 50;
+			d.buildBattleRoster();
+			d.recordRound([2, 1, 3, 4], [f]);
+			check("累计 120-30=90", m.cumScore == 90);
+			check("最差 -30", m.worstScore == -30);
+			check("队分 120+90=210", d.teams[0].score == 210);
+		}
+
+		// 89. 状态25 五项奖惩 (sub_4710B5): 判定/空席/入账字段
+		if( kd.res.Assets.chars != null ) {
+			var d = new KnockoutData();
+			d.randomFill();
+			// 队0 member0: 3 场, cum 500 → 夺 とくてんおう
+			var a = d.teams[0].members[0];
+			a.matches = 3; a.cumScore = 500; a.bestScore = 300; a.worstScore = -50; a.pickups = 7;
+			// 队1 member0: 1 场 cum 5 → |5| 最小 → ざんねん
+			var b = d.teams[1].members[0];
+			b.matches = 1; b.cumScore = 5;
+			var aw = d.computeAwards();
+			check("五奖项", aw.length == 5);
+			check("がんばり(最多出场)=队0", aw[0].team == 0 && aw[0].member == 0 && aw[0].delta == 100);
+			check("とくてんおう(累计)=队0", aw[1].team == 0 && aw[1].delta == 200);
+			check("ざんねん(|最小|)=队1 -100", aw[2].team == 1 && aw[2].delta == -100);
+			check("アイテム(拾取)=队0 +50", aw[3].team == 0 && aw[3].delta == 50);
+			check("レコード(best-2worst)=队0 +100", aw[4].team == 0 && aw[4].delta == 100);
+			// 空席: 全员未上场 → 全部空席
+			var d2 = new KnockoutData();
+			d2.randomFill();
+			var aw2 = d2.computeAwards();
+			check("无人上场: 出场奖空席", aw2[0].member < 0);
+			check("无人上场: 拾取奖空席", aw2[3].member < 0);
+		}
+
+		// 90. +598 拾取计数: pickupWeapon 记 pickups (特技0x88 双倍 — sub_41E5C9 L21056)
+		{
+			var b = new Battle();
+			var f = new Fighter();
+			f.setChar(Assets.chars[0], 0, false);
+			b.addFighter(f, 0);
+			var w = new WeaponEnt(b);
+			w.active = true; w.wtype = 12;
+			b.weapons.push(w);
+			b.pickupWeapon(f, w, false);
+			check("拾取 +1", f.pickups == 1);
+			var w2 = new WeaponEnt(b);
+			w2.active = true; w2.wtype = 12;
+			f.specials = [0x88];
+			b.pickupWeapon(f, w2, false);
+			check("特技0x88 拾取 ×2", f.pickups == 3);
 		}
 
 		Battle.inputLock = false;

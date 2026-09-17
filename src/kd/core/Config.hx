@@ -42,7 +42,12 @@ class Config {
 	public static var friendlyFire:Bool = false;  // みかたどうしのあたりはんてい
 	public static var comboMove:Bool = true;      // がったいわざのしよう (原版默认 ON)
 	public static var terrainDamage:Bool = true;  // ちけいダメージ
-	public static var deathTerrain:Bool = true;   // そくしちけい
+	/** そくしちけい (原版 byte_4B99E0, [Config]BlackHoleType 默认 1): 0=あり(坠坑即死) 1=なし(安全地块重生) 2=げんてん(重生+得分-5) */
+	public static var deathTerrainMode:Int = 1;
+	/** 旧 Bool 接口代理: true ↔ mode 0; 写 false → mode 1 (対戦通用菜单只切 あり/なし) */
+	public static var deathTerrain(get, set):Bool;
+	static function get_deathTerrain():Bool return deathTerrainMode == 0;
+	static function set_deathTerrain(v:Bool):Bool { deathTerrainMode = v ? 0 : 1; return v; }
 
 	public static final SPEEDS:Array<String> = ["100%", " 50%", " 66%", " 75%", " 80%", " 83%", " 85%", " 87%", " 88%", " 90%"];
 

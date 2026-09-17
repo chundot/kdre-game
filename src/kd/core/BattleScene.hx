@@ -56,6 +56,8 @@ class BattleScene {
 	public var rosterControllers:Array<Int> = [];
 	public var rosterHps:Array<Int> = [];
 	public var rosterFriendlyFire:Bool = false;
+	public var rosterShowPoint:Bool = false;   // かちぬき ShowPoint → HUD +2372 %2d 指示
+	public var knockout:kd.core.KnockoutData = null; // mode==3: 应援注入/得点用会话数据
 	public var survivalDifficulty:Int = 0;
 	public var survivalStreak:Int = 0;
 
@@ -229,7 +231,7 @@ class BattleScene {
 
 		// 底部 4x2 战斗 HUD (复刻原版 media_1787820764740.png)
 		hud = new BattleHud(root);
-		if( mode == 3 ) hud.knockoutMode = true;
+		if( mode == 3 ) { hud.knockoutMode = true; hud.showPoint = rosterShowPoint; }
 		hud.setFighters(battle.fighters);
 	}
 
@@ -251,7 +253,14 @@ class BattleScene {
 			var f = makeFighter(charId, pal, s, input);
 			if( isHuman ) f.playerIdx = controller;
 			if( s < rosterTypes.length ) applyFightType(f, rosterTypes[s], pal);
-			if( mode == 3 && s < rosterHps.length ) f.hp = Std.int(Math.min(f.maxHp, Math.max(0, rosterHps[s])));
+			var girlHp = 0;
+			if( mode == 3 && knockout != null ) {
+				// C L38965-39017: mode==4 (かちぬき) sub_41D84A 之后按队桶应援 girl 注入
+				var tIdx = s < rosterTeams.length ? rosterTeams[s] : s;
+				girlHp = applyCheerGirl(f, tIdx);
+			}
+			if( mode == 3 && s < rosterHps.length )
+				f.hp = Std.int(Math.min(f.maxHp, Math.max(0, rosterHps[s] + girlHp)));
 			if( !isHuman ) {
 				f.playerIdx = -1;
 				f.brain = new kd.fighter.CpuBrain(f, 2);
@@ -262,6 +271,34 @@ class BattleScene {
 		}
 		battle.stage = stage;
 	}
+
+	/** C sub_43EE02 链 (L38969-39017): 队桶应援 girl → 十项状态加算 (特技2含上轮名次修正) + SP_MOVE 授技。
+	 *  idx: 0=maxHp(sub_41EBBC), 1..9 = punch/kick/thw/weapon/wt/agl/jmp/rev/defense
+	 *  (setter 钳制 [1,65535], L21238-21263)。返回 HP 修正量供候补残血叠加。 */
+	function applyCheerGirl(f:Fighter, tIdx:Int):Int {
+		var g = knockout != null ? knockout.girlDef(tIdx) : null;
+		if( g == null ) return 0;
+		var hp = knockout.girlStatus(tIdx, 0);
+		f.maxHp = Std.int(Math.max(1, Math.min(0xFFFF, f.maxHp + hp)));
+		var s = knockout.girlStatus;
+		f.punch   = clampStat(f.punch   + s(tIdx, 1));
+		f.kick    = clampStat(f.kick    + s(tIdx, 2));
+		f.thw     = clampStat(f.thw     + s(tIdx, 3));
+		f.weapon  = clampStat(f.weapon  + s(tIdx, 4));
+		f.wt      = clampStat(f.wt      + s(tIdx, 5));
+		f.agl     = clampStat(f.agl     + s(tIdx, 6));
+		f.jmp     = clampStat(f.jmp     + s(tIdx, 7));
+		f.rev     = clampStat(f.rev     + s(tIdx, 8));
+		f.defense = clampStat(f.defense + s(tIdx, 9));
+		// SP_MOVE 授技 (sub_475090 读 +28..30 → +520..522 空槽; 已有同技跳过, 满 3 停)
+		for( m in g.spMoves ) {
+			if( f.specials.length >= 3 ) break;
+			if( m > 0 && f.specials.indexOf(m) < 0 ) f.specials.push(m);
+		}
+		return hp;
+	}
+
+	static inline function clampStat(v:Int):Int return v < 1 ? 1 : (v > 0xFFFF ? 0xFFFF : v);
 
 	function applyFightType(f:Fighter, type:Int, pal:Int) {
 		f.type = type % 5;
@@ -662,6 +699,17 @@ class BattleScene {
 				battle.tickBattle();
 				stage.tickObjs();
 				stepped++;
+			}
+		}
+
+		// かちぬき >4 人得分视图开关 (C L41004-41058: 任一 pad 的 Select 按下沿置 +2500 → +2504 翻转 + 音效)
+		if( mode == 3 && stepped > 0 && hud != null ) {
+			var selEdge = false;
+			for( f in battle.fighters )
+				if( f.playerIdx >= 0 && f.input != null && f.input.pressedSelect ) selEdge = true;
+			if( selEdge ) {
+				hud.scoreView = !hud.scoreView;
+				kd.res.SoundBank.playSe("Cursour");
 			}
 		}
 

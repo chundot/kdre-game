@@ -404,6 +404,7 @@ class Battle {
 		f.catchTimer = 0; // 接击窗口清零 (sub_41F24C L21543)
 		f.heldWeapon = w;
 		f.holdWeapon = true;
+		f.pickups += f.hasSkill(0x88) ? 2 : 1; // +598 拾取计数 (sub_41E5C9 L21056; 特技0x88 双倍)
 		if( aerial ) {
 			f.velX += Std.int(w.vx / 2); // 动量吸收 (L21551-21577 近似)
 			kd.res.SoundBank.playSe("Tsukami");

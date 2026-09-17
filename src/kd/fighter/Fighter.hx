@@ -77,12 +77,54 @@ class Fighter {
 	var shortHopDone:Bool = false;
 
 	public var lastDamage:Int = 0;             // 最近一次实伤 (伤害数字弹出用)
-	inline function recordDamage(d:Int) {
+	public var score:Int = 0;                  // +580: 第四模式比赛得分 (sub_443E80 L38436)
+	public var scoreDelta:Int = 0;             // +588: 本 tick 得分增量 (与 +580 同步写入, 每 tick 清零 L10376; HUD ShowPoint 触发源 L38578)
+	public var pickups:Int = 0;                // +598: 道具拾取计数 (拾取效果 sub_41E5C9 累计; 状态25「道具奖」判定源)
+	var scoreAcc:Int = 0;                      // +584: 50 桶累积分, |满 50| → ±1 点
+	var scoreChain:Int = 0;                    // +593: 连段方向计数 (±, 攻防交替会折减得分效率)
+	var scoreChainSum:Int = 0;                 // +594: 连段伤害累计
+	var scoreChainTimer:Int = 0;               // +592: 每次结算置 60, 每 tick 衰减 (L11918)
+	public var scoreRate:Int = 0;              // +596 = |chain*sum|+30, 每 tick 衰减, 归零 → chain/sum 清零 (L11920-11926)
+
+	/** C sub_4234E6 (L23507-23556): 有符号得分写入 — 攻击方 +d / 受害方 −d。
+	 *  +584 攒桶每 ±50 → +580/+588 ±1; 首段 (chain==0) 追加 v/10 直分;
+	 *  +593/+594 连段方向/伤害衰减器 + +592=60; +596 = |chain*sum|+30。 */
+	function addScore(v:Int) {
+		var sgn = v > 0 ? 1 : (v < 0 ? -1 : 0);
+		var f = 1000 - sgn * (50 * scoreChain + 2 * scoreChainSum);
+		if( f <= 0 ) f = 1;
+		var dv = Std.int(f * v / 100);
+		if( dv == 0 ) dv = v < 0 ? -1 : (v > 0 ? 1 : 0); // C: a2==0 → v10=0 (L23519-23523)
+		scoreAcc += dv;
+		var q = Std.int(scoreAcc / 50);
+		if( q != 0 ) {
+			score += q;
+			scoreDelta += q;
+			if( scoreChain == 0 ) {
+				var b = Std.int(v / 10);
+				score += b;
+				scoreDelta += b;
+			}
+			scoreChain += (v > 0 ? 1 : -1);
+			scoreChainSum += v;
+			scoreAcc %= 50;
+			scoreChainTimer = 60;
+		}
+		var m = scoreChain * scoreChainSum;
+		scoreRate = (m < 0 ? -m : m) + 30;
+		if( scoreRate > 0xFFFF ) scoreRate = 0xFFFF;
+	}
+
+	/** C sub_41261C 记分部: 受害 −d (L16560 sub_4234E6(this,-d)) + 攻击 +d (L16572 sub_4234E6(from,+d));
+	 *  地形/地板伤害 from=null → 仅受害方扣分 (C 传 a3=0)。 */
+	inline function recordDamage(d:Int, ?from:Fighter) {
 		lastDamage = d;
-		if( d > 0 ) score += d; // +580 傷害累计 (sub_474E70 L57362 / 写入 L23538)
+		if( d > 0 ) {
+			addScore(-d);
+			if( from != null && from != this ) from.addScore(d);
+		}
 	}
 	public var rankMarker:Int = 0;             // 个人名次标记 (manager+13052+槽: 0=未定, 1..N=名次; L38448/L40933)
-	public var score:Int = 0;                  // +580: 第四模式比赛得分 (sub_443E80 L38436)
 	public var facing:Int = 1;                 // 1 右 / -1 左 (C +424: 0=左 1=右)
 
 	// ---- 战斗属性 ----
@@ -350,6 +392,10 @@ class Fighter {
 				else if( hasSkill(0x81) ) { armorHits = 8; armorDamage = 50; }
 			}
 		}
+		scoreDelta = 0; // +588 每 tick 清零 (L10376) — 本 tick 内的伤害结算经 addScore 重新写入
+		// 得分链衰减 (sub_402C05 L11918-11926): +592 每tick-1; +596 每tick-1, 归零时 +593/+594 清零
+		if( scoreChainTimer > 0 ) scoreChainTimer--;
+		if( scoreRate > 0 && --scoreRate == 0 ) { scoreChain = 0; scoreChainSum = 0; }
 		if( input == null ) return;
 
 		// 合体技邀请 (10559-10597): UseCombineMove && Select 按住 && A|B|C && +556==0
@@ -3092,10 +3138,14 @@ class Fighter {
 			// 坠坑: 下沉超过 32px 出局 (sub_4259A4 判据 *336 > 3200); koDone 门 = 下沉期逐 tick 只结算一次
 			if( wz > PIT_KO_DEPTH && !koDone ) {
 				koDone = true;
-				if( (battle != null && battle.mode == 1) || !kd.core.Config.deathTerrain ) {
-					// 故事模式或即死地形关闭 (sub_4259A4 L24728-24756): 扣属性并在安全地块上方重生
-					punch = Std.int(Math.max(1, punch - 5));
-					def = Std.int(Math.max(1, def - 5));
+				// そくしちけい byte_4B99E0 三态 (sub_4259A4 L24725-24746, 全模式统一无 mode 分支):
+				// 0=あり 坠坑即死 (Action 80); ≠0 安全地块随机重生; 2=げんてん 重生前 +580/+588 各 −5。
+				// (2026-09 勘误: 旧版故事模式扣 punch/def −5 系误读 +145/+147 = 分数字段, C 无该分支)
+				if( kd.core.Config.deathTerrainMode != 0 ) {
+					if( kd.core.Config.deathTerrainMode == 2 ) {
+						score -= 5;
+						scoreDelta -= 5; // +588 同减 → ShowPoint 指示与 Cursour 音联动 (L24732)
+					}
 					var safe = battle != null ? battle.randomGroundCell() : { x: 16000, y: 10000 };
 					wx = safe.x;
 					wy = safe.y;
@@ -3895,7 +3945,7 @@ class Fighter {
 		if( dmg > 0 ) {
 			addKi(Std.int(dmg / 5) + 1);
 			hp -= dmg;
-			recordDamage(dmg);
+			recordDamage(dmg); // 地形伤害无攻击方 (C a3=0 → 仅受害方 -d)
 			comboMeter += dmg >= 3 ? dmg : 3;
 			if( comboTimer == 0 ) comboTimer = 180;
 			var raTmp = reactionStateOf(type);
@@ -3920,7 +3970,7 @@ class Fighter {
 		addKi(Std.int(dmg / 5) + 1);
 		if( from != null && from != this ) from.addKi(Std.int(dmg / 5) + 1);
 		hp -= dmg;
-		recordDamage(dmg);
+		recordDamage(dmg, from);
 		if( dmg > maxHitDamage ) maxHitDamage = dmg;
 		getupArmed = 1; // 受击时确保武装倒地装填器 (sub_409273 12766-12782)
 		if( se != null ) kd.res.SoundBank.playSe(se);
@@ -3985,7 +4035,6 @@ class Fighter {
 				var chip = Std.int(dmg / 4);
 				if( chip < 1 ) chip = 1;
 				hp -= chip;
-				recordDamage(chip);
 			}
 			// 特技 0x1A 防御取消: 待执行 168 防御反击 (击退/削血已按 C 先行生效, v24 仍为 1)
 			if( cancel168 ) { setState(168); return; }
@@ -4013,7 +4062,7 @@ class Fighter {
 				armorDamage = 0;
 			}
 			hp -= dmg;
-			recordDamage(dmg);
+			recordDamage(dmg, from);
 			if( hp <= 0 ) { hp = 0; ko(); return; }
 			// v26 霸体受害: +474=7 (12619; 美铃自身非连打 → 11, 12614)
 			hitStop = bossType == 1 ? (type == -1 ? 7 : 11) : 7;
@@ -4048,7 +4097,7 @@ class Fighter {
 			c.setStateHard(Aids.GRAB1);
 		}
 		hp -= dmg;
-		recordDamage(dmg);
+		recordDamage(dmg, from);
 		guardHits = 0;
 		// 连击计量 (12085-12095): +216 += 伤害≥3?伤害:3; 窗口 +220==0 时装 180 (字节 0xB4) — 先累加后判分派
 		comboMeter += dmg >= 3 ? dmg : 3;

@@ -470,7 +470,7 @@ class Game {
 
 	public function gotoKnockoutLineup() {
 		transitionTo(() -> {
-			kd.res.SoundBank.playBgm("CharSel");
+			kd.res.SoundBank.playBgm("undoukai_charsel"); // 状态23 init L54653
 			var s = new kd.ui.KnockoutLineupState(this);
 			switchTo(s, () -> s.tick());
 		});
@@ -478,16 +478,14 @@ class Game {
 
 	public function gotoKnockoutRoundResult() {
 		transitionTo(() -> {
-			kd.res.SoundBank.playBgm("Winner");
-			var s = new kd.ui.KnockoutRoundResultState(this);
+			var s = new kd.ui.KnockoutRoundResultState(this); // BGM: CheerGirls (状态24 init L55593)
 			switchTo(s, () -> s.tick());
 		});
 	}
 
 	public function gotoKnockoutFinal() {
 		transitionTo(() -> {
-			kd.res.SoundBank.playBgm("Winner");
-			var s = new kd.ui.KnockoutFinalState(this);
+			var s = new kd.ui.KnockoutFinalState(this); // BGM: 状态25 自管 (帧260 KK_Result1 → 帧500 KK_Result2)
 			switchTo(s, () -> s.tick());
 		});
 	}

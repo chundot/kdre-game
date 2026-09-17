@@ -66,6 +66,8 @@ class BattleState extends h2d.Object {
 		battle.rosterControllers = game.mode == 3 ? game.battleControllers.copy() : [];
 		battle.rosterHps = game.mode == 3 ? game.battleHps.copy() : [];
 		battle.rosterFriendlyFire = game.mode == 3 && game.knockout.friendlyFire;
+		battle.rosterShowPoint = game.mode == 3 && game.knockout.showPoint;
+		battle.knockout = game.mode == 3 ? game.knockout : null;
 		battle.survivalDifficulty = game.survivalDifficulty;
 		if( game.mode == 4 ) battle.extraCpus = 6; // 七面楚歌: 1P + 7 CPU
 		#if js

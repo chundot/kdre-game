@@ -31,6 +31,8 @@ class PlayerInput {
 	public var pressedSelect = false;
 	public var pressedUp = false;
 	public var pressedDown = false;
+	public var pressedLeft = false;
+	public var pressedRight = false;
 
 	// 原版键计数窗 (v59/v53 = 0<+230<5, sub_402C05 L10449-10504): 新按后按住 1..4 tick 内视为「新按」,
 	// 第 5 tick 起饱和失效 — A+C 抓投/拾取等组合键允许先后 1..4 tick 按下 (复刻旧版 1-tick 边沿导致 L→J 永远抓不上)
@@ -95,8 +97,8 @@ class PlayerInput {
 		pressedSelect = sel && !selDown;
 		selDown = sel;
 
-		var lPressed = l && !prevLeft;
-		var rPressed = r && !prevRight;
+		pressedLeft = l && !prevLeft;
+		pressedRight = r && !prevRight;
 		pressedUp = u && !prevUp;
 		pressedDown = d && !prevDown;
 		prevLeft = l;
@@ -109,7 +111,7 @@ class PlayerInput {
 
 		// 双击冲刺: 同一方向键在 14 tick 内连续按下 2 次
 		dashed = false;
-		if( lPressed ) {
+		if( pressedLeft ) {
 			if( lastDirKey == 1 && (tick - lastDirTick) <= 14 ) {
 				dashed = true;
 				dashedDir = 1;
@@ -118,7 +120,7 @@ class PlayerInput {
 				lastDirKey = 1;
 				lastDirTick = tick;
 			}
-		} else if( rPressed ) {
+		} else if( pressedRight ) {
 			if( lastDirKey == 2 && (tick - lastDirTick) <= 14 ) {
 				dashed = true;
 				dashedDir = 2;

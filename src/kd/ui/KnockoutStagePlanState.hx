@@ -155,10 +155,11 @@ class KnockoutStagePlanState extends h2d.Object {
 		var start = kd.core.UiInput.start();
 		var se = kd.res.SoundBank;
 
-		// START：剩余格立刻 rand 实号 1..13 并跳过 END 进 23 (sub_47336A L56686-56694)
+		// START：剩余格立刻 rand 填入并跳过 END 进 23 (sub_47336A L56686-56694:
+		// rand() % (stageCount+1) → 0..13, 含 0=ランダム — 战斗中再当场抽实号)
 		if( start && locked < rounds ) {
 			while( d.stagePlan.length < rounds ) {
-				d.stagePlan.push(Std.random(13) + 1);
+				d.stagePlan.push(Std.random(14));
 			}
 			locked = rounds;
 			se.playSe("Click");

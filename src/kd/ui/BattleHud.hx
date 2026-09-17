@@ -83,8 +83,16 @@ class BattleHud extends h2d.Object {
 
 	/** 第四模式 (かちぬきかくとう): 底部绘制各槽积分 (L38434-38446) */
 	public var knockoutMode:Bool = false;
+	/** +2372 ShowPoint: 得点值 %2d 指示 (≤4 @(xLeft+48,v28+34) / >4 @(xLeft,v28+16), L38582-38605) */
+	public var showPoint:Bool = false;
+	/** +2504: >4 人时得分视图 — 战斗内 Select 键切换; 置位时得分顶替名次/血条块 (L38441) */
+	public var scoreView:Bool = false;
 	var scoreTexts:Array<h2d.Object> = [];
 	var scoreShown:Array<Int> = [];
+	var pointTexts:Array<h2d.Object> = [];
+	var pointShown:Array<Int> = [];
+	var pointBytes:Array<Int> = [];      // +16120 槽位: 最近得分增量低字节
+	var pointTimers:Array<Int> = [];     // +16128 槽位: 60 帧显示计时
 
 	public function new(?parent:h2d.Object) {
 		super(parent);
@@ -296,29 +304,43 @@ class BattleHud extends h2d.Object {
 			if( slotIdx >= hpFills.length ) break;
 			var f = fighters[i];
 
-			// 名次显示 (L38448-38465): 标记非 0 且非生存 → 「N位」代替血条 (数字 @ xLeft+30 / 位 @
-			// xLeft+38, y=v28+12); 该分支不画血条与库存数字 (C else-if 链)
-			var showRank = !survivalMode && f.rankMarker > 0;
-			while( rankTexts.length <= slotIdx ) { rankTexts.push(null); rankShown.push(-1); }
+			// 名次显示 (L38448-38465): 标记非 0 且非生存 → 「N位」代替血条; 该分支不画血条与库存数字
+			// (C else-if 链)。>4 人 mode4 且 scoreView(+2504) 时得分顶替本行 → 名次/血条都不画。
+			var many = knockoutMode && fighters.length > 4;
+			var scoreBar = many && scoreView;
+			var showRank = !survivalMode && !scoreBar && f.rankMarker > 0;
+			var xLeft = 79 * (i % 4) + 8;
+			var v28 = 28 * Std.int(i / 4) + 182;
+			while( rankTexts.length <= slotIdx ) { rankTexts.push(null); rankShown.push(-9999999); }
 			if( showRank ) {
-				if( rankTexts[slotIdx] == null || rankShown[slotIdx] != f.rankMarker ) {
+				var rankKey = f.rankMarker * 1000000 + (f.score & 0xFFFFF);
+				if( rankTexts[slotIdx] == null || rankShown[slotIdx] != rankKey ) {
 					if( rankTexts[slotIdx] != null ) rankTexts[slotIdx].remove();
-					// 名次代替血条画在同一 HUD 行 (L38461-38464): 数字 @ xLeft+30 (xLeft=79*(槽%4)+8)、y = v28+12 (v28=28*(槽/4)+182)
-					rankTexts[slotIdx] = KFont.drawText(hudRoot, 79 * (slotIdx % 4) + 38, 28 * Std.int(slotIdx / 4) + 194, Std.string(f.rankMarker) + "位");
-					rankShown[slotIdx] = f.rankMarker;
+					var robj = new h2d.Object(hudRoot);
+					if( many ) {
+						// >4 名次分支 (L38455-38461): %d@xLeft+20 + 位@+28 + %3d@+40 + 点@+64 (y=v28+12)
+						KFont.drawText(robj, xLeft + 20, v28 + 12, Std.string(f.rankMarker) + "位");
+						KFont.drawText(robj, xLeft + 40, v28 + 12,
+							StringTools.lpad(Std.string(f.score), " ", 3) + "点");
+					} else {
+						// ≤4 (L38461-38464): %d@xLeft+30 + 位@+38
+						KFont.drawText(robj, xLeft + 30, v28 + 12, Std.string(f.rankMarker) + "位");
+					}
+					rankTexts[slotIdx] = robj;
+					rankShown[slotIdx] = rankKey;
 				}
 				rankTexts[slotIdx].visible = true;
 			} else if( rankTexts[slotIdx] != null ) {
 				rankTexts[slotIdx].visible = false;
 			}
 
-			// HP 条三分支 (L38469-38496; 名次分支 L38448 时整块不画):
+			// HP 条三分支 (L38469-38496; 名次分支/scoreView 时整块不画):
 			//   v26>=128: 橙底全宽 (v26==255 免) + 紫条宽 48*(v26-128)/128;
 			//   v26<128: 底 = v25<=0?白:紫 全宽 + 橙条宽 48*v26/128
 			var value = f.packedHp();
 			var v25 = value >> 8;
 			var v26 = value & 0xFF;
-			if( showRank ) {
+			if( showRank || scoreBar ) {
 				hpBgs[slotIdx].visible = false;
 				hpFills[slotIdx].visible = false;
 			} else if( sys2 != null ) {
@@ -419,22 +441,22 @@ class BattleHud extends h2d.Object {
 				}
 			}
 
-			// 第四模式得分 (C mode==4, sub_443E80 L38434-38446): char+580。
-			// ≤4 人 %3d@(xLeft+14,v28+34) +「点」@(xLeft+38)；>4 人点数 @(xLeft+40, v28+18)
+			// 第四模式得分 (C mode==4, sub_443E80 L38434-38465):
+			//   ≤4: %3d@(xLeft+14,v28+34)+点@+38 — 独立恒显, 不挤占名次/血条;
+			//   >4: scoreView(+2504) 时 %3d@(xLeft+33,v28+14)+点@+57 顶替名次/血条; 否则得分随名次分支。
 			while( scoreTexts.length <= slotIdx ) { scoreTexts.push(null); scoreShown.push(-9999); }
-			if( knockoutMode ) {
+			if( knockoutMode && (!many || scoreView) ) {
 				var sc = f.score;
 				if( scoreTexts[slotIdx] == null || scoreShown[slotIdx] != sc ) {
 					if( scoreTexts[slotIdx] != null ) scoreTexts[slotIdx].remove();
-					var xLeft = 79 * (i % 4) + 8;
-					var v28 = 28 * Std.int(i / 4) + 182;
 					var sobj = new h2d.Object(hudRoot);
 					var scStr = StringTools.lpad(Std.string(sc), " ", 3);
-					if( fighters.length <= 4 ) {
+					if( !many ) {
 						KFont.drawText(sobj, xLeft + 14, v28 + 34, scStr);
 						KFont.drawText(sobj, xLeft + 38, v28 + 34, "点");
 					} else {
-						KFont.drawText(sobj, xLeft + 40, v28 + 18, scStr);
+						KFont.drawText(sobj, xLeft + 33, v28 + 14, scStr);
+						KFont.drawText(sobj, xLeft + 57, v28 + 14, "点");
 					}
 					scoreTexts[slotIdx] = sobj;
 					scoreShown[slotIdx] = sc;
@@ -442,6 +464,45 @@ class BattleHud extends h2d.Object {
 				scoreTexts[slotIdx].visible = true;
 			} else if( scoreTexts[slotIdx] != null ) {
 				scoreTexts[slotIdx].visible = false;
+			}
+
+			// ShowPoint (+2372, L38578-38605): +588 本tick得分增量非 0 → 存低字节(+16120)并复位 60 帧计时(+16128),
+			//   计时内每帧 %2d 显示该增量 (≤4 @xLeft+48,v28+34 / >4 @xLeft,v28+16, 先清底 16×10 rect);
+			//   变动 tick 且 !+2504 && +2372 → Cursour 音 (dword_4B99FC[0]=Sound\Cursour.wav L61495)。
+			while( pointTexts.length <= slotIdx ) { pointTexts.push(null); pointShown.push(-9999); pointBytes.push(0); pointTimers.push(0); }
+			if( knockoutMode ) {
+				if( f.scoreDelta != 0 ) {
+					var db = f.scoreDelta & 0xFF;
+					if( db > 127 ) db -= 256;
+					pointBytes[slotIdx] = db;
+					pointTimers[slotIdx] = 60;
+					if( showPoint && !scoreView ) kd.res.SoundBank.playSe("Cursour");
+				}
+				if( pointTimers[slotIdx] > 0 ) {
+					pointTimers[slotIdx]--;
+					var pb = pointBytes[slotIdx];
+					if( showPoint ) {
+						if( pointTexts[slotIdx] == null || pointShown[slotIdx] != pb ) {
+							if( pointTexts[slotIdx] != null ) pointTexts[slotIdx].remove();
+							var pobj = new h2d.Object(hudRoot);
+							if( many ) {
+								// >4: 先 sub_49EF70 半透明黑底 (xLeft,v28+14,16×10, alpha 0x20) 再画字
+								var dim = new h2d.Bitmap(h2d.Tile.fromColor(0x000000, 16, 10, 0.2), pobj);
+								dim.x = xLeft; dim.y = v28 + 14;
+								KFont.drawText(pobj, xLeft, v28 + 16, StringTools.lpad(Std.string(pb), " ", 2));
+							} else {
+								KFont.drawText(pobj, xLeft + 48, v28 + 34, StringTools.lpad(Std.string(pb), " ", 2));
+							}
+							pointTexts[slotIdx] = pobj;
+							pointShown[slotIdx] = pb;
+						}
+						pointTexts[slotIdx].visible = true;
+					} else if( pointTexts[slotIdx] != null ) {
+						pointTexts[slotIdx].visible = false;
+					}
+				} else if( pointTexts[slotIdx] != null ) {
+					pointTexts[slotIdx].visible = false;
+				}
 			}
 
 			slotIdx++;

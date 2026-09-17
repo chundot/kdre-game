@@ -6,6 +6,7 @@ import kd.parsers.Palette;
 import kd.parsers.Types.CharacterDef;
 import kd.res.Assets;
 import kd.core.KnockoutData;
+import kd.core.KnockoutData.KnockoutTeam;
 
 /**
  * 状态 23：かちぬきかくとう 出战选手选择与跑动离场动画 (严格复刻 KD.exe.c sub_46E35A / sub_46F18C 与原版图 3)。
@@ -22,9 +23,11 @@ class KnockoutLineupState extends h2d.Object {
 
 	var game:kd.core.Game;
 	var built = false;
-	var memberCursor:Int = 0;
 
-	// 各队独立跑动与完成状态
+	// 各队独立选人/跑动状态 (C +2612 每队已选槽数 / +2616 pad 号 / +2580 正在填的槽)
+	var cursor:Array<Int> = [0, 0, 0, 0];          // 当前槽的候补光标
+	var pickPos:Array<Int> = [0, 0, 0, 0];         // 正在填的槽号 (team.active.length 同义)
+	var pads:Array<Null<kd.core.PlayerInput>> = [null, null, null, null];
 	var teamRunning:Array<Bool> = [false, false, false, false];
 	var runFinished:Array<Bool> = [false, false, false, false];
 	var cpuStartDelay:Array<Int> = [0, 45, 75, 105];
@@ -35,25 +38,26 @@ class KnockoutLineupState extends h2d.Object {
 	var dyn:h2d.Object;
 	var charLayer:h2d.Object;
 
+	/** 队 pad = 第一人类槽 (controller; controller2 仅战斗内接管第二出战位, 选人由第一槽完成 — C 同)。 */
+	static inline function teamPad(team:KnockoutTeam):Int return team.controller;
+
 	public function new(game:kd.core.Game) {
 		super();
 		this.game = game;
-		game.knockout.prepareLineup();
 		var d = game.knockout;
-		var need = d.isTag ? 2 : 1;
+		d.prepareLineup(); // CPU 队预填 active; 人类队留空逐槽手选
 		for( t in 0...4 ) {
 			var team = d.teams[t];
-			if( team.controller >= 0 ) {
-				team.active = [0];
-				if( need > 1 && team.members.length > 1 ) team.active.push(1);
+			if( teamPad(team) >= 0 ) {
+				pads[t] = new kd.core.PlayerInput(teamPad(team));
+				cursor[t] = 0;
+				pickPos[t] = 0;
 			}
-			// CPU: prepareLineup 已按 HP 填 IsTag+1 人
 			teamRunning[t] = false;
 			runFinished[t] = false;
 			teamRunTick[t] = 0;
 			sprites[t] = null;
 		}
-		memberCursor = 0;
 		KFont.ensure(() -> build());
 	}
 
@@ -93,9 +97,10 @@ class KnockoutLineupState extends h2d.Object {
 		var x0 = o.x;
 		var y0 = o.y;
 		var team = game.knockout.teams[t];
-		var is1P = (team.controller >= 0);
-		var chosenIdx = is1P ? memberCursor : (team.active.length > 0 ? team.active[0] : getBestMemberIdx(t));
+		var isHuman = teamPad(team) >= 0;
 		var isRunningOrOut = teamRunning[t] || runFinished[t];
+		var picking = isHuman && !isRunningOrOut;
+		var chosenIdx = picking ? cursor[t] : (team.active.length > 0 ? team.active[0] : getBestMemberIdx(t));
 
 		// 1. 上方标题栏 (152×16 实心黑底)
 		var titleBg = new h2d.Bitmap(h2d.Tile.fromColor(0xFF000000, 152, 16), dyn);
@@ -111,14 +116,16 @@ class KnockoutLineupState extends h2d.Object {
 			var by = y0;
 			var abg = new h2d.Bitmap(h2d.Tile.fromColor(0xFFC67100, 18, 16), dyn);
 			abg.x = bx; abg.y = by;
-			var idx = m == 0 ? chosenIdx : (m < team.active.length ? team.active[m] : -1);
+			// 已确认槽 → active[m]; 正在填的槽 → 光标候补; 其余空槽
+			var idx = m < team.active.length ? team.active[m]
+				: (picking && m == pickPos[t] ? cursor[t] : -1);
 			if( idx >= 0 && idx < team.members.length ) {
 				var mem = team.members[idx];
 				var cDef = Assets.chars[mem.charId % Assets.chars.length];
 				drawFaceIcon(dyn, cDef.faceId, bx + 1, by + 1);
 				drawSelBodyCollar(dyn, bx + 1, by + 9, mem.type, team.palette, mem.charId);
 			}
-			if( is1P && !isRunningOrOut && m == 0 ) {
+			if( picking && m == pickPos[t] ) {
 				drawBoxOutline(dyn, bx - 1, by - 1, 20, 18, 0xFFFFFFFF);
 			}
 		}
@@ -186,8 +193,8 @@ class KnockoutLineupState extends h2d.Object {
 
 	function updateFighterSprite(t:Int) {
 		var team = game.knockout.teams[t];
-		var is1P = (team.controller >= 0);
-		var chosenIdx = is1P ? memberCursor : (team.active.length > 0 ? team.active[0] : getBestMemberIdx(t));
+		var picking = teamPad(team) >= 0 && !teamRunning[t] && !runFinished[t];
+		var chosenIdx = picking ? cursor[t] : (team.active.length > 0 ? team.active[0] : getBestMemberIdx(t));
 		if( chosenIdx >= team.members.length ) return;
 		var mem = team.members[chosenIdx];
 		var o = quadrantOrigin(t);
@@ -224,19 +231,6 @@ class KnockoutLineupState extends h2d.Object {
 		if( teamRunning[t] || runFinished[t] ) return;
 		teamRunning[t] = true;
 		teamRunTick[t] = 0;
-
-		var team = game.knockout.teams[t];
-		var need = game.knockout.isTag ? 2 : 1;
-		if( team.controller >= 0 ) {
-			var chosen = memberCursor;
-			team.active = [chosen];
-			if( need > 1 ) {
-				for( i in 0...team.members.length ) {
-					if( i != chosen && team.active.length < need ) team.active.push(i);
-				}
-			}
-		}
-
 		var sp = sprites[t];
 		if( sp != null ) {
 			sp.setFrame(Assets.baseCg[7], false);
@@ -322,33 +316,60 @@ class KnockoutLineupState extends h2d.Object {
 			return;
 		}
 
-		// 4. 人类选人：跟 team.controller 走，不写死队 0 (C +2616)
-		var myTeam = -1;
-		for( t in 0...4 ) if( game.knockout.teams[t].controller == 0 ) { myTeam = t; break; }
-		if( myTeam >= 0 && !teamRunning[myTeam] && !runFinished[myTeam] ) {
-			var left = kd.core.UiInput.left();
-			var right = kd.core.UiInput.right();
-			var ok = kd.core.UiInput.ok();
-			var cancel = kd.core.UiInput.cancel();
-			var start = kd.core.UiInput.start();
-			var se = kd.res.SoundBank;
+		// 4. 人类选人: 各人类队独立 pad (C +2616 每队槽0的手柄), tag 由同一 pad 逐槽选满 need 人
+		if( kd.core.InputEdge.pressed(hxd.Key.ESCAPE) ) {
+			kd.res.SoundBank.playSe("Click");
+			game.gotoKnockoutStagePlan();
+			return;
+		}
+		var need = game.knockout.isTag ? 2 : 1;
+		var se = kd.res.SoundBank;
+		for( t in 0...4 ) {
+			var pad = pads[t];
+			if( pad == null || teamRunning[t] || runFinished[t] ) continue;
+			pad.sample();
+			var team = game.knockout.teams[t];
+			var mCount = team.members.length > 0 ? team.members.length : 6;
 
-			if( left || right ) {
-				var dir = right ? 1 : -1;
-				var team = game.knockout.teams[myTeam];
-				var mCount = team.members.length > 0 ? team.members.length : 6;
-				memberCursor = (memberCursor + dir + mCount) % mCount;
-				team.active[0] = memberCursor;
+			if( pad.pressedLeft || pad.pressedRight ) {
+				var dir = pad.pressedRight ? 1 : -1;
+				// 跳过本队已选中的候补 (C sub_46E35A: 槽位 k != +2580 已选成员)
+				var c = cursor[t];
+				for( i in 0...mCount ) {
+					c = (c + dir + mCount) % mCount;
+					if( team.active.indexOf(c) < 0 ) break;
+				}
+				cursor[t] = c;
 				se.playSe("Cursour");
 				refresh();
 			}
 
-			if( ok || start ) {
+			if( pad.pressedA || pad.pressedStart ) {
 				se.playSe("Click");
-				startTeamRun(myTeam);
-			} else if( cancel ) {
+				team.active.push(cursor[t]);
+				if( team.active.length >= need ) {
+					startTeamRun(t);
+				} else {
+					// 下一槽: 光标落到首个未选候补
+					var c = cursor[t];
+					for( i in 0...mCount ) {
+						c = (c + 1) % mCount;
+						if( team.active.indexOf(c) < 0 ) break;
+					}
+					cursor[t] = c;
+					pickPos[t] = team.active.length;
+					refresh();
+				}
+			} else if( pad.pressedB ) {
 				se.playSe("Click");
-				game.gotoKnockoutStagePlan();
+				if( team.active.length > 0 ) {
+					// 撤销上一槽 (C +2612-1 回到上一选槽)
+					cursor[t] = team.active.pop();
+					pickPos[t] = team.active.length;
+					refresh();
+				} else {
+					game.gotoKnockoutStagePlan();
+				}
 			}
 		}
 	}

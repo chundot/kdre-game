@@ -214,7 +214,8 @@ class StatePhysicsTest {
 		defender.maxHp = 10;
 		defender.setStateHard(Aids.GUARD);
 		defender.hurt(1, attacker, 0);
-		var ok = defender.hp == 9 && defender.lastDamage == 1
+		// C 12062-12071: 削血直写 +214, 不经 sub_41261C → lastDamage 不写 (不弹字/不记分)
+		var ok = defender.hp == 9 && defender.lastDamage == 0
 			&& defender.guardHits == 1 && defender.actionId == Aids.GUARD
 			&& defender.actionId != Aids.HIT_GUARD;
 		return report('格挡 chip 至少 1 且保持 AID77、不进入 AID61', ok);

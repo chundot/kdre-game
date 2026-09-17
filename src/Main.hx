@@ -143,6 +143,26 @@ class Main extends hxd.App {
 				game.gotoBattle();
 				return;
 			}
+			if( q.indexOf("knockout_result=1") >= 0 ) {
+				// 调试: 直进状态 24 (KK_Result1 名次发表) — 预设四队 + 伪造名次
+				game.mode = 3;
+				game.knockout.resetDefaults();
+				for( t in 0...4 ) game.knockout.loadPresetTeam(t, t, null);
+				game.knockout.roundPlacement = [1, 2, 3, 4];
+				game.knockout.playedCount = 1;
+				game.gotoKnockoutRoundResult();
+				return;
+			}
+			if( q.indexOf("knockout_final=1") >= 0 ) {
+				// 调试: 直进状态 25/26 (KK_Result3 领奖台) — 预设四队 + 伪造总分
+				game.mode = 3;
+				game.knockout.resetDefaults();
+				for( t in 0...4 ) game.knockout.loadPresetTeam(t, t, null);
+				for( t in 0...4 ) game.knockout.teams[t].score = (4 - t) * 200;
+				game.knockout.playedCount = game.knockout.gameCount;
+				game.gotoKnockoutFinal();
+				return;
+			}
 			if( q.indexOf("test_victory=1") >= 0 ) {
 				game.mode = 3;
 				game.knockout.resetDefaults();

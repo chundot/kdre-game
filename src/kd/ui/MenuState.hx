@@ -123,7 +123,7 @@ class MenuState extends h2d.Object {
 	var knockoutScroll = 0;
 	var knockoutAdvancedSel = 0;
 	var knockoutAssignSel = 0;
-	var knockoutPlayerTeams:Array<Int> = [0, 1, 2, 3];
+	var knockoutPlayerTeams:Array<Int> = [0, 1, 2, 3, 0, 1, 2, 3];
 
 	var tickCount = 0;
 
@@ -560,7 +560,7 @@ class MenuState extends h2d.Object {
 		Config.itemSpawn = d.item;
 		Config.weaponCount = d.weaponCount;
 		Config.terrainDamage = d.groundDamage;
-		Config.deathTerrain = d.deathTerrainMode != 1;
+		Config.deathTerrainMode = d.deathTerrainMode;
 		Config.comboMove = d.combine;
 		Config.friendlyFire = d.friendlyFire;
 	}
@@ -629,7 +629,7 @@ class MenuState extends h2d.Object {
 							// 原版相位 10/11/12 → 状态 22，不再借用故事选人。
 							game.knockout.resetDefaults();
 							knockoutSel = knockoutAdvancedSel = knockoutAssignSel = 0;
-							knockoutPlayerTeams = [0, 1, 2, 3];
+							knockoutPlayerTeams = [for( p in 0...8 ) p % 4];
 							gotoPhase(10);
 						default:
 							closeAll();
@@ -890,7 +890,7 @@ class MenuState extends h2d.Object {
 					else beginKnockout();
 				} else if( cancel ) gotoPhase(0);
 
-			case 11: // かちぬき菜单 (sub_480F30): 0 出发 / 1 合体 / 2 友伤 / 3 所属チーム
+			case 11: // かちぬき菜单 (sub_480F30/sub_44C60C case 0xB): 0 キャラせんたくへ→组队 / 1 合体开关 / 2 友伤开关 / 3 所属チーム
 				if( up || down ) {
 					knockoutAdvancedSel = (knockoutAdvancedSel + (down ? 1 : 3)) % 4;
 					se.playSe("Cursour"); refreshKnockoutAdvanced();
@@ -906,29 +906,41 @@ class MenuState extends h2d.Object {
 						se.playSe("Cursour"); refreshKnockoutAdvanced();
 					}
 				}
+				// 原版 sub_480227: button0 仅响铃返回 1, 不在控件内翻转开关 — 1/2 行确认无动作 (L51520-51530)
 				if( ok ) {
 					se.playSe("Click");
-					if( knockoutAdvancedSel == 3 ) {
-						if( game.knockout.playerCount >= 2 ) gotoPhase(12);
-						else updateDesc();
-					} else beginKnockout();
+					switch( knockoutAdvancedSel ) {
+						case 0: beginKnockout();           // キャラせんたくへ → 状态22 组队
+						case 3:                            // 所属チーム → 相位12 (≥2 玩家)
+							if( game.knockout.playerCount >= 2 ) gotoPhase(12);
+							else updateDesc();
+						default:                           // がったいわざ/みかたあたり 行: 确认无操作
+					}
 				} else if( cancel ) gotoPhase(10);
 
-			case 12: // tag 玩家所属队（每队最多一名人类，移入时交换）
+			case 12: // tag 玩家所属队（同队上限 = tag 槽位 2; C byte_4B9988 双槽制）
 				var pc = game.knockout.playerCount;
+				if( pc > knockoutPlayerTeams.length ) knockoutPlayerTeams = [for( p in 0...pc ) p % 4];
 				if( up || down ) {
 					knockoutAssignSel = (knockoutAssignSel + (down ? 1 : pc - 1)) % pc;
 					se.playSe("Cursour"); refreshKnockoutAssign();
 				}
 				if( left || right ) {
-					var oldTeam = knockoutPlayerTeams[knockoutAssignSel];
-					var newTeam = (oldTeam + (right ? 1 : 3)) % 4;
-					var other = knockoutPlayerTeams.indexOf(newTeam);
-					if( other >= 0 ) knockoutPlayerTeams[other] = oldTeam;
-					knockoutPlayerTeams[knockoutAssignSel] = newTeam;
+					knockoutPlayerTeams[knockoutAssignSel] = (knockoutPlayerTeams[knockoutAssignSel] + (right ? 1 : 3)) % 4;
 					se.playSe("Cursour"); refreshKnockoutAssign();
 				}
-				if( ok ) { se.playSe("Click"); gotoPhase(11); }
+				if( ok ) {
+					// 确认前校验: 单队人类数 ≤ 槽位 (tag 2) — 超出则响错误音留在本屏
+					var need = game.knockout.isTag ? 2 : 1;
+					var counts = [0, 0, 0, 0];
+					var overflow = false;
+					for( p in 0...pc ) {
+						var t = knockoutPlayerTeams[p];
+						if( t >= 0 && t < 4 && ++counts[t] > need ) overflow = true;
+					}
+					if( overflow ) se.playSe("Error");
+					else { se.playSe("Click"); gotoPhase(11); }
+				}
 				else if( cancel ) gotoPhase(11);
 		}
 	}

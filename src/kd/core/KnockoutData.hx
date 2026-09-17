@@ -14,6 +14,11 @@ class KnockoutMember {
 	public var damage:Int = 0;
 	public var kos:Int = 0;
 	public var type:Int = 0;
+	// C 候补记录 +1392+28m: +6 累计得分(可负), +22/+24 单场最佳/最差, +26 道具拾取数 — 状态25 五项奖惩的判定源
+	public var cumScore:Int = 0;
+	public var bestScore:Int = 0;
+	public var worstScore:Int = 0;
+	public var pickups:Int = 0;
 
 	public function new() {}
 }
@@ -24,8 +29,9 @@ class KnockoutTeam {
 	public var cheer:Int = 0;
 	public var members:Array<KnockoutMember> = [];
 	public var active:Array<Int> = [];
-	/** -1=CPU, 0..3=PlayerInput index。tag 第一槽由玩家控制，第二槽为 CPU。 */
+	/** -1=CPU, 0..N=PlayerInput index。tag 双槽: controller=第一槽, controller2=第二槽 (C byte_4B9988 2槽/队)。 */
 	public var controller:Int = -1;
+	public var controller2:Int = -1;
 	public var score:Int = 0;
 
 	public function new() {}
@@ -43,7 +49,6 @@ class KnockoutData {
 	public var weaponCount:Int = 1;
 	public var showPoint:Bool = true;
 	public var groundDamage:Bool = true;
-	public var deathTerrain:Bool = true;
 	public var deathTerrainMode:Int = 0; // 0=あり, 1=なし, 2=げんてん
 	public var combine:Bool = true;
 	public var friendlyFire:Bool = false;
@@ -91,7 +96,6 @@ class KnockoutData {
 		weaponCount = 4;
 		showPoint = false;
 		groundDamage = true;
-		deathTerrain = true;
 		deathTerrainMode = 0;
 		combine = true;
 		friendlyFire = false;
@@ -141,6 +145,7 @@ class KnockoutData {
 			team.palette = t;
 			team.cheer = -1;
 			team.controller = t < playerCount ? t : -1;
+			team.controller2 = -1;
 			teams.push(team);
 		}
 		stagePlan = [];
@@ -151,12 +156,19 @@ class KnockoutData {
 		roundPointsApplied = false;
 	}
 
+	/** 玩家→队槽分配 (C byte_4B9988[2*(i%4)+(i>=4)]): tag 每队双槽, 同队可容纳两名人类。
+	 *  键位表仅 keyBindings.length 组 — 超出槽位保持 CPU (不覆盖已分配槽)。 */
 	public function configureControllers(playerTeams:Array<Int>) {
-		for( team in teams ) team.controller = -1;
+		for( team in teams ) { team.controller = -1; team.controller2 = -1; }
+		var maxPad = Config.keyBindings.length;
+		var cap = isTag ? 2 : 1;
 		for( p in 0...playerCount ) {
-			var t = p < playerTeams.length ? playerTeams[p] : p;
-			if( t < 0 || t >= 4 ) t = p % 4;
-			teams[t].controller = p;
+			if( p >= maxPad ) break;
+			var t = p < playerTeams.length ? playerTeams[p] : (p % 4);
+			if( t < 0 || t >= teams.length ) continue;
+			var team = teams[t];
+			if( team.controller < 0 ) team.controller = p;
+			else if( cap > 1 && team.controller2 < 0 ) team.controller2 = p;
 		}
 	}
 
@@ -219,17 +231,75 @@ class KnockoutData {
 		}
 	}
 
-	/** 每队按当前 HP 选本场 1/2 人；同队绝不重复。 */
+	/** 队应援 girl 定义 (team.cheer: -1=＊＊＊＊无 girl) */
+	public function girlDef(t:Int):Null<kd.parsers.CheerGirlData.CheerGirlDef> {
+		if( t < 0 || t >= teams.length ) return null;
+		var c = teams[t].cheer;
+		return (c >= 0 && c < Assets.cheerGirls.length) ? Assets.cheerGirls[c] : null;
+	}
+
+	/** C sub_43ED9E: girl 是否持有 (type,detail) 特技对 (+31..36) */
+	public function girlHasSkill(t:Int, type:Int, detail:Int):Bool {
+		var g = girlDef(t);
+		if( g == null ) return false;
+		for( s in g.skills ) if( s.t == type && s.v == detail ) return true;
+		return false;
+	}
+
+	/** C sub_43EE02: 读 +18..27 状态位, 带特技 2 的名次修正 — 上轮名次 (roundPlacement, 0=无) 加成
+	 *  仅作用非 0 项: 类型0 → 1位+0/2位+3/3位+6/4位+9; 类型1 → 1位-9/2位-6/3位-3/4位±0; HP 项 ×5。 */
+	public function girlStatus(t:Int, idx:Int):Int {
+		var g = girlDef(t);
+		if( g == null || idx < 0 || idx >= g.status.length ) return 0;
+		var v = g.status[idx];
+		var prevRank = t < roundPlacement.length ? roundPlacement[t] : 0;
+		if( v != 0 && prevRank > 0 ) {
+			for( s in g.skills ) if( s.t == 2 ) {
+				var b = 3 * (prevRank - 1) - (s.v == 1 ? 9 : 0);
+				v += idx == 0 ? b * 5 : b;
+				break;
+			}
+		}
+		return v;
+	}
+
+	/** C sub_470596/sub_4705D7 (L54595/L55433-55510): 轮间候补回复 — 上场成员(28字节行 +16)不回,
+	 *  未上场: 基础 32(单)/64(组) +96, 上轮名次 2位+16/3位+32/4位+64, 应援特技3 ±32,
+	 *  下限 32/64, 上限 maxHp。首轮 (+2476==0 → a2) 全员满血。 */
+	public function recoverMembers() {
+		var first = playedCount == 0;
+		for( t in 0...teams.length ) {
+			var team = teams[t];
+			var prevRank = t < roundPlacement.length ? roundPlacement[t] : 0;
+			for( mi in 0...team.members.length ) {
+				var m = team.members[mi];
+				if( m.currentHp > m.maxHp ) continue;
+				if( first ) { m.currentHp = m.maxHp; continue; }
+				if( team.active.indexOf(mi) >= 0 ) continue; // 上场者战后血量不回 (+16 旗)
+				var rec = (isTag ? 64 : 32) + 96;
+				rec += prevRank == 2 ? 16 : (prevRank == 3 ? 32 : (prevRank == 4 ? 64 : 0));
+				if( girlHasSkill(t, 3, 0) ) rec += 32;
+				if( girlHasSkill(t, 3, 1) ) rec -= 32;
+				var floor = isTag ? 64 : 32;
+				if( rec < floor ) rec = floor;
+				m.currentHp = Std.int(Math.min(m.maxHp, m.currentHp + rec));
+			}
+		}
+	}
+
+	/** CPU 队按当前 HP 预选出场 1/2 人；人类队 active 留空由选人权逐槽填入 (C +2616 人类队全程 pad 手选)。 */
 	public function prepareLineup() {
+		recoverMembers(); // 先按上轮 active 回复未上场者, 再重建 active
 		var need = isTag ? 2 : 1;
 		for( team in teams ) {
+			if( team.controller >= 0 ) { team.active = []; continue; }
 			var ids = [for( i in 0...team.members.length ) i];
 			ids.sort(function(a, b) return team.members[b].currentHp - team.members[a].currentHp);
 			team.active = ids.slice(0, need);
 		}
 	}
 
-	/** 生成 Game/Battle 使用的平坦槽；tag 每支人类队仅第一槽由其玩家控制。 */
+	/** 生成 Game/Battle 使用的平坦槽；tag 槽位 0/1 分别映射 controller/controller2 (无该玩家 → CPU)。 */
 	public function buildBattleRoster():{
 		chars:Array<Int>, pals:Array<Int>, types:Array<Int>, teamIds:Array<Int>,
 		controllers:Array<Int>, memberIds:Array<Int>, hps:Array<Int>
@@ -245,7 +315,7 @@ class KnockoutData {
 				if( mi < 0 || mi >= team.members.length ) mi = 0;
 				var m = team.members[mi];
 				chars.push(m.charId); pals.push(m.palette); types.push(m.type); teamIds.push(t);
-				controllers.push(pos == 0 ? team.controller : -1);
+				controllers.push(pos == 0 ? team.controller : (pos == 1 ? team.controller2 : -1));
 				// TODO: 第二阶段按原版候补回复公式恢复；骨架至少保证 KO 候补能以 1 HP 再出场。
 				memberIds.push(mi); hps.push(m.currentHp > 0 ? m.currentHp : 1); roundSlotTeams.push(t); roundSlotMembers.push(mi);
 			}
@@ -278,22 +348,86 @@ class KnockoutData {
 			if( t < 0 || t >= teams.length || mi < 0 || mi >= teams[t].members.length ) continue;
 			var m = teams[t].members[mi];
 			m.currentHp = fighters[s].hp < 0 ? 0 : fighters[s].hp;
+			if( m.currentHp > m.maxHp ) m.currentHp = m.maxHp; // 应援 HP 上限提升不落库 (每场重算)
 			m.matches++;
+			// C L41233-41272: +6+=fighter+580 净得分; +22/+24 记单场最值; +26+=fighter+598 拾取;
+			// 队总分吸收上场成员的运行累计 (L41259 team+168 += member+6)
+			m.cumScore += fighters[s].score;
+			if( fighters[s].score > m.bestScore ) m.bestScore = fighters[s].score;
+			if( fighters[s].score < m.worstScore ) m.worstScore = fighters[s].score;
+			m.pickups += fighters[s].pickups;
+			teams[t].score += m.cumScore;
 			// TODO: 第二阶段从真实击倒归属累计 m.kos / m.damage。
 		}
 		playedCount++;
 		roundPointsApplied = false;
 	}
 
+	/** C sub_470968 (L55613-55634): 名次行奖分 = 50*(5-名次); 应援特技 1 → ×1.2 (300*(5-r)/5) / ×0.8 (200*(5-r)/5)。 */
 	public function applyPlacement() {
 		if( roundPointsApplied ) return;
-		var points = [200, 150, 100, 50];
 		for( t in 0...4 ) {
 			var rank = t < roundPlacement.length ? roundPlacement[t] : 4;
 			if( rank < 1 || rank > 4 ) rank = 4;
-			teams[t].score += points[rank - 1];
+			var base = 4 - (rank - 1); // 4/3/2/1
+			var pts = girlHasSkill(t, 1, 0) ? Std.int(300 * base / 5)
+				: (girlHasSkill(t, 1, 1) ? Std.int(200 * base / 5) : 50 * base);
+			teams[t].score += pts;
 		}
 		roundPointsApplied = true;
+	}
+
+	/**
+	 * 状态 25 五项奖惩 (sub_4710B5 L55828-55911): 每项选获胜候补, 胜者编码 member+10*team (100=空)。
+	 * 判定值先 + 当前队名次 (1..4) — 同分时名次差的队胜; 平手 rand 取一。
+	 * 奖名/台词字符串仅存于 exe 数据段 (byte_4B38E4..4B3944), 反编译不可读 — 此处为近似文案。
+	 * 返回 {name, delta, team, member}, member<0 = 该项空席。
+	 */
+	public function computeAwards():Array<{name:String, delta:Int, team:Int, member:Int}> {
+		var rank = overallRank(); // rank[i] = 队号, 位次 = index+1
+		var teamRank = [0, 0, 0, 0];
+		for( i in 0...rank.length ) teamRank[rank[i]] = i + 1;
+		// 候选: (t, m, 判定值) — 判定值已含名次 tiebreak
+		function pick(cands:Array<{t:Int, m:Int, v:Int}>, maximize:Bool):{t:Int, m:Int} {
+			var best:Array<{t:Int, m:Int}> = [], bv = 0, has = false;
+			for( c in cands ) {
+				if( !has || (maximize ? c.v > bv : c.v < bv) ) { bv = c.v; best = [c]; has = true; }
+				else if( c.v == bv ) best.push(c);
+			}
+			if( !has ) return { t: -1, m: -1 };
+			var w = best[Std.random(best.length)];
+			return { t: w.t, m: w.m };
+		}
+		function eachMember(f:Int->Int->KnockoutMember->Bool, val:Int->Int->KnockoutMember->Int):Array<{t:Int, m:Int, v:Int}> {
+			var out:Array<{t:Int, m:Int, v:Int}> = [];
+			for( t in 0...teams.length ) {
+				var ms = teams[t].members;
+				for( mi in 0...ms.length ) if( f(t, mi, ms[mi]) ) out.push({ t: t, m: mi, v: val(t, mi, ms[mi]) });
+			}
+			return out;
+		}
+		var played = (t, mi, m) -> m.matches > 0;
+		var awards = [];
+		// 1. がんばりしょう +100: 最多出场 (胜场数<2 空席 — C L55857)
+		var w = pick(eachMember(played, (t, mi, m) -> m.matches + teamRank[t]), true);
+		var wM = w.m >= 0 ? teams[w.t].members[w.m] : null;
+		if( wM == null || wM.matches < 2 ) w = { t: -1, m: -1 };
+		awards.push({ name: "がんばりしょう", delta: 100, team: w.t, member: w.m });
+		// 2. とくてんおうしょう +200: 累计得分最大 (上场过才有资格)
+		w = pick(eachMember(played, (t, mi, m) -> m.cumScore + teamRank[t]), true);
+		awards.push({ name: "とくてんおうしょう", delta: 200, team: w.t, member: w.m });
+		// 3. ざんねんしょう -100: |累计得分| 最小 (无 whistle SE — C L56019)
+		w = pick(eachMember(played, (t, mi, m) -> (m.cumScore < 0 ? -m.cumScore : m.cumScore) + teamRank[t]), false);
+		awards.push({ name: "ざんねんしょう", delta: -100, team: w.t, member: w.m });
+		// 4. アイテムおうしょう +50: 拾取最多 (0 拾取 → 空席)
+		w = pick(eachMember(played, (t, mi, m) -> m.pickups + teamRank[t]), true);
+		wM = w.m >= 0 ? teams[w.t].members[w.m] : null;
+		if( wM == null || wM.pickups < 1 ) w = { t: -1, m: -1 };
+		awards.push({ name: "アイテムおうしょう", delta: 50, team: w.t, member: w.m });
+		// 5. レコードしょう +100: best − 2×worst 最大 (无门槛 — C L55873)
+		w = pick(eachMember((t, mi, m) -> true, (t, mi, m) -> m.bestScore - 2 * m.worstScore + teamRank[t]), true);
+		awards.push({ name: "レコードしょう", delta: 100, team: w.t, member: w.m });
+		return awards;
 	}
 
 	/** 总分降序；同分保持低队号优先，第二阶段再对照原版 tie-break。 */

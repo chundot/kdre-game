@@ -61,6 +61,11 @@ class Assets {
 	public static var charSelBody:Null<BMPImage> = null;        // 120x24 候补身体 (5职业x24宽)
 	public static var cheerGirlSelect:Null<h2d.Tile> = null;    // 80x48 队伍选人红叉与啦啦队贴图 (CheerGirl_Select.bmp)
 	public static var cheerGirlFace:Null<h2d.Tile> = null;      // 224x96 啦啦队头像贴图 (CheerGirl_Face.bmp)
+	public static var cheerGirlBody:Null<BMPImage> = null;      // CheerGirl_Body.bmp (KK_Result1 演出体)
+	public static var cheerGirls:Array<kd.parsers.CheerGirlData.CheerGirlDef> = []; // Data/CheerGirlData.txt
+	public static var cheerGirlPalettes:Array<ColorPalette> = [];  // [0..3] = CheerGirl_Palette01..04 (按队桶)
+	public static var kkResult3Bodies:Array<Null<BMPImage>> = [null, null, null, null, null];
+	public static var kkResult2:Null<h2d.Tile> = null;          // 320x240 个人表彰式绿板 (KK_Result2.bmp, 状态25 底图)
 	public static var stageSelectTile:Null<h2d.Tile> = null;    // 64x32 地图选择与问号贴图 (StageSelect.bmp)
 
 	public static var onLoaded:Void->Void = null;
@@ -143,6 +148,20 @@ class Assets {
 		Kd.load("Graphic/CharSelBody.bmp", b -> Bmp.parse(b), bmp -> { charSelBody = bmp; log('CharSelBody.bmp ${bmp.width}x${bmp.height}'); });
 		Kd.load("Graphic/CheerGirl_Select.bmp", b -> Bmp.parse(b), bmp -> { cheerGirlSelect = kd.gfx.Bmp2Tile.get("cheergirl_sel", bmp, bmp.palette, 0); log('CheerGirl_Select.bmp'); });
 		Kd.load("Graphic/CheerGirl_Face.bmp", b -> Bmp.parse(b), bmp -> { cheerGirlFace = kd.gfx.Bmp2Tile.get("cheergirl_face", bmp, bmp.palette, 0); log('CheerGirl_Face.bmp'); });
+		Kd.load("Graphic/CheerGirl_Body.bmp", b -> Bmp.parse(b), bmp -> { cheerGirlBody = bmp; log('CheerGirl_Body.bmp'); });
+		Kd.loadText("Data/CheerGirlData.txt", t -> { cheerGirls = kd.parsers.CheerGirlData.parse(t); log('CheerGirlData ${cheerGirls.length} 应援'); });
+		// 队桶应援调色板 (C L55713: Graphic\CheerGirl_Palette%02d.bin 按队号加载, 结果演示/战斗共用)
+		for( i in 0...4 ) {
+			var idx = i;
+			Kd.load('Graphic/CheerGirl_Palette${p2(idx + 1)}.bin', b -> Palette.parse(b), pal -> { cheerGirlPalettes[idx] = pal; log('CheerGirl_Palette${p2(idx + 1)}.bin'); });
+		}
+		// 状态25 表彰式背景板 (sub_4710B5 L55809 → word_4BDC60)
+		Kd.load("Graphic/KK_Result2.bmp", b -> Bmp.parse(b), bmp -> { kkResult2 = kd.gfx.Bmp2Tile.get("kk_result2", bmp, bmp.palette, -1); log('KK_Result2.bmp'); });
+		// KK_Result3 领奖台身体库 (C sub_471F33 L56143-56153: 5 个 Body 槽)
+		for( i in 0...5 ) {
+			var idx = i;
+			Kd.load('Graphic/KK_Result3_Body${p2(idx + 1)}.bmp', b -> Bmp.parse(b), bmp -> { kkResult3Bodies[idx] = bmp; log('KK_Result3_Body${p2(idx + 1)}.bmp'); });
+		}
 		Kd.load("Graphic/StageSelect.bmp", b -> Bmp.parse(b), bmp -> { stageSelectTile = kd.gfx.Bmp2Tile.get("stageselect", bmp, bmp.palette, 0); log('StageSelect.bmp'); });
 
 		Kd.load("Graphic/Weapon.bmp", b -> Bmp.parse(b), bmp -> { weaponBmp = bmp; log('Weapon.bmp'); });
