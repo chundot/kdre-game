@@ -562,6 +562,13 @@ class Fighter {
 				}
 			case Aids.HIT2: // 13 落地硬直/蹲姿 (持续 6 ticks; L13395-13413, L11108-11140, L11389-11404)
 				if( !airborne ) {
+					// C sub_402C05 L10626-10637: AID 12/13 提交置 +412=1 (sub_409273 L12820-12828) →
+					// 朝向镜像 — 按住方向即改 +424 (不改移动), v61==0 保持; 先于取消门 (L10911)
+					// 使落地取消 A/B 特技按此时朝向发射 (+340=±spd×(+424−(+424==0)))
+					if( input != null ) {
+						var mdx = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+						if( mdx != 0 ) facing = mdx;
+					}
 					if( animTick >= 1 && input != null ) {
 						var pressA = input.pressedA || input.recentA;
 						var pressB = input.pressedB || input.recentB;

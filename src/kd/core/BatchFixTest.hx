@@ -1051,6 +1051,27 @@ class BatchFixTest {
 			check("落地 HIT2 在 tick 2 即使按着方向键也不会被截断为 WALK，而是优先响应攻击", f.actionId != Aids.WALK);
 		}
 
+		// 36b. 落地取消朝向镜像 (C sub_402C05 L10626-10637: AID 12/13 提交置 +412=1 → 摇杆改朝向不改移动):
+		//   落地硬直中按住 ← 再按 A — 必杀按此时朝向发射 (+340=±spd×(+424−(+424==0)))，连续使用可换向
+		{
+			var b = new Battle();
+			b.map = map;
+			var f = new Fighter();
+			f.battle = b;
+			f.specials = [0x0F]; // 0x0F BOMB_PUNCH (158, velX=460×facing)
+			f.actionId = Aids.HIT2;
+			f.subActionId = Aids.HIT2;
+			f.animTick = 3; // 取消窗 +444≥2
+			f.airborne = false;
+			f.facing = 1; // 落地时朝右
+			f.input = new PlayerInput(0);
+			f.input.left = true; // 硬直中按住 ←
+			f.input.pressedA = true;
+			@:privateAccess f.tick();
+			f.commitState();
+			check("落地取消按按住方向翻转朝向并发招", f.facing == -1 && f.actionId == Aids.BOMB_PUNCH && f.velX == -460);
+		}
+
 		// 37. 测试高台跳跃寻路：当目标在高台时，CpuBrain 触发满跳登台且产生跳跃输入沿
 		{
 			var savedCombo = kd.core.Config.comboMove;
