@@ -184,10 +184,22 @@ class KnockoutFinalState extends h2d.Object {
 			var bodyIdx = m0 != null ? m0.type : 0; // member+4 体字节 → Body01..05 (C L56371)
 			var body = bodyIdx >= 0 && bodyIdx < Assets.kkResult3Bodies.length
 				? Assets.kkResult3Bodies[bodyIdx] : null;
+			var cDef = m0 != null && m0.charId < Assets.chars.length ? Assets.chars[m0.charId] : null;
 			if( body != null ) {
-				var pal = t < Assets.cheerGirlPalettes.length && Assets.cheerGirlPalettes[t] != null
-					? Assets.cheerGirlPalettes[t] : body.palette;
+				// 队战士调色板 + SkinColor 覆盖 (C: NNpPalette{team+1631} + SkinColor[member0+19],
+				// sub_4784EA/sub_485DFD L56378-56388) — 非啦啦队调色板
+				var pal = m0 != null && m0.palette < Assets.palettes.length
+					? Assets.palettes[m0.palette] : body.palette;
+				var skin = cDef != null ? Assets.skinColors.get(cDef.skinId) : null;
+				if( skin != null && pal != null ) pal = kd.parsers.Palette.applySkin(pal, skin);
 				demo.setActorBody(podActor, body, pal);
+				// 队长头: actor+80 = charId → Face/Head 正常合成 (sub_475DB0)
+				if( cDef != null && Assets.faceBmp != null && Assets.headBmp != null && pal != null ) {
+					demo.setActorHead(podActor, m0.charId,
+						kd.gfx.Bmp2Tile.get('face', Assets.faceBmp, Assets.faceBmp.palette, 0),
+						kd.gfx.Bmp2Tile.get('pod_head_${m0.palette}_${cDef.skinId}', Assets.headBmp, pal, 0),
+						cDef.faceId, cDef.headId);
+				}
 			}
 			// 并列 x 偏移 (+140): n 队同名次居中展开 ±8 步进 (C count2/3/4 各式, 近似)
 			if( tied.length > 1 ) demo.setActorOffset(podActor, 16 * k - 8 * (tied.length - 1));

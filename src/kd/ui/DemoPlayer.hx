@@ -168,6 +168,22 @@ class DemoPlayer extends h2d.Object {
 		return true;
 	}
 
+	/** 领奖台队长头部 (C: actor+80 = member0 charId → CharData head/skin 联动,
+	 *  sub_475DB0/sub_4724BD L56374-56390): 正常角色 Face/Head 合成 — faceId 走
+	 *  FACE_TILE_TABLE 表情格, headId 走 Head.bmp 条 (facePat≥128 帧)。 */
+	public function setActorHead(objIdx:Int, charId:Int, faceTile:h2d.Tile, headTile:h2d.Tile, faceId:Int, headId:Int):Bool {
+		if( objIdx < 0 || objIdx >= actors.length ) return false;
+		var a = actors[objIdx];
+		if( a.sp == null ) return false;
+		a.charIdx = charId;
+		a.sp.cgFace = false;
+		a.sp.faceTile = faceTile;
+		a.sp.headTile = headTile;
+		a.sp.faceId = faceId;
+		a.sp.headId = headId;
+		return true;
+	}
+
 	/** actor+140 锚点偏移 (sub_475E10) — 领奖台同名次并列 x 错位。 */
 	public function setActorOffset(objIdx:Int, dx:Int) {
 		if( objIdx >= 0 && objIdx < actors.length ) actors[objIdx].dx = dx;
