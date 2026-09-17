@@ -52,6 +52,8 @@ class MenuState extends h2d.Object {
 		"ちけいダメージ",
 		"そくしちけい"
 	];
+	// 相位 11 かちぬき菜单 (sub_480F30 L63579, tile(9,10,21,10) 4 项)
+	static final KNOCKOUT_MENU = ["キャラせんたくへ", "がったいわざ", "みかたあたり", "しょぞくチーム"];
 
 	var game:kd.core.Game;
 	var sel = 0;
@@ -218,7 +220,14 @@ class MenuState extends h2d.Object {
 				case 6: "ちけいからの　ダメージを　うけるかどうかを　せっていします";
 				default: "そくしするちけいを　ゆうこうにするかどうかを　せっていします\nげんてんにすると　そくしはしませんが　てんすうが　ひかれます";
 			}
-			case 11: "かちぬきの　ついかルールを　せっていします";
+			case 11: switch( knockoutAdvancedSel ) {
+				case 0: "せんしゅせんたくに　すすみます";
+				case 1: "がったいわざを　しようするか　しないかを　せっていします";
+				case 2: "おなじチームの　キャラに　こうげきが　あたるかどうかを　せっていします";
+				default: game.knockout.playerCount >= 2
+					? "プレイヤーが　たんとうする　チームを　えらんでください"
+					: "プレイヤーが　２にんいじょうのとき　チームを　わりあてできます";
+			}
 			case 12: "プレイヤーが　たんとうする　チームを　えらんでください";
 			default: "";
 		}
@@ -426,10 +435,7 @@ class MenuState extends h2d.Object {
 
 	function openKnockoutBasic() {
 		knockoutRoot = new h2d.Object(this);
-		// 顶部独立标题窗 (tile(14,2,11,4)): モードセレクト
-		UiKit.menuWindowTiles(knockoutRoot, 14, 2, 11, 4, true);
-		KFont.drawText(knockoutRoot, 128, 28, "モードセレクト");
-		// 下方规则窗 (tile(10,8,19,14))
+		// C: 主 5 项列表关掉、标题窗保留；只亮数值窗 tile(10,8,19,14)
 		UiKit.menuWindowTiles(knockoutRoot, 10, 8, 19, 14, true);
 		knockoutDyn = new h2d.Object(knockoutRoot);
 		knockoutUpArrow = new h2d.Bitmap(KFont.glyphTile(199), knockoutRoot);
@@ -461,41 +467,44 @@ class MenuState extends h2d.Object {
 
 	function openKnockoutAdvanced() {
 		knockoutRoot = new h2d.Object(this);
-		UiKit.menuWindowTiles(knockoutRoot, 7, 6, 27, 12, true);
+		UiKit.menuWindowTiles(knockoutRoot, 9, 10, 21, 10, true);
 		refreshKnockoutAdvanced();
 	}
 
 	function refreshKnockoutAdvanced() {
 		knockoutRoot.removeChildren();
-		UiKit.menuWindowTiles(knockoutRoot, 7, 6, 27, 12, true);
+		UiKit.menuWindowTiles(knockoutRoot, 9, 10, 21, 10, true);
 		var d = game.knockout;
-		var labels = [
-			"ちけいダメージ　　" + onOff(d.groundDamage),
-			"そくしちけい　　　" + onOff(d.deathTerrain),
-			"がったいわざ　　　" + onOff(d.combine),
-			"みかたあたり　　　" + onOff(d.friendlyFire)
+		var vals = [
+			"",
+			d.combine ? "あり" : "なし",
+			d.friendlyFire ? "あたる" : "あたらない",
+			""
 		];
-		for( i in 0...labels.length ) KFont.drawText(knockoutRoot, 76, 72 + i * 16, labels[i]);
+		for( i in 0...KNOCKOUT_MENU.length ) {
+			KFont.drawText(knockoutRoot, 88, 92 + i * 16, KNOCKOUT_MENU[i]);
+			if( vals[i] != "" ) KFont.drawText(knockoutRoot, 184, 92 + i * 16, vals[i]);
+		}
 		knockoutCursor = new h2d.Bitmap(cursorTile(), knockoutRoot);
-		knockoutCursor.x = 64;
-		knockoutCursor.y = 72 + knockoutAdvancedSel * 16;
+		knockoutCursor.x = 76;
+		knockoutCursor.y = 92 + knockoutAdvancedSel * 16;
 	}
 
 	function openKnockoutAssign() {
 		knockoutRoot = new h2d.Object(this);
-		UiKit.menuWindowTiles(knockoutRoot, 9, 7, 23, 11, true);
+		UiKit.menuWindowTiles(knockoutRoot, 3, 13, 32, 9, true);
 		refreshKnockoutAssign();
 	}
 
 	function refreshKnockoutAssign() {
 		knockoutRoot.removeChildren();
-		UiKit.menuWindowTiles(knockoutRoot, 9, 7, 23, 11, true);
-		KFont.drawText(knockoutRoot, 160, 68, "プレイヤー　チーム", 4);
+		UiKit.menuWindowTiles(knockoutRoot, 3, 13, 32, 9, true);
+		KFont.drawText(knockoutRoot, 160, 112, "プレイヤー　チーム", 4);
 		for( p in 0...game.knockout.playerCount )
-			KFont.drawText(knockoutRoot, 104, 88 + p * 16, KFont.fw(p + 1) + "Ｐ　　　　" + KFont.fw(knockoutPlayerTeams[p] + 1));
+			KFont.drawText(knockoutRoot, 48, 136 + p * 8, KFont.fw(p + 1) + "Ｐ　　　　" + KFont.fw(knockoutPlayerTeams[p] + 1));
 		knockoutCursor = new h2d.Bitmap(cursorTile(), knockoutRoot);
-		knockoutCursor.x = 92;
-		knockoutCursor.y = 88 + knockoutAssignSel * 16;
+		knockoutCursor.x = 36;
+		knockoutCursor.y = 136 + knockoutAssignSel * 8;
 	}
 
 	// ---------- 相位切换 ----------
@@ -546,8 +555,19 @@ class MenuState extends h2d.Object {
 		updateDesc();
 	}
 
+	function applyKnockoutConfig() {
+		var d = game.knockout;
+		Config.itemSpawn = d.item;
+		Config.weaponCount = d.weaponCount;
+		Config.terrainDamage = d.groundDamage;
+		Config.deathTerrain = d.deathTerrainMode != 1;
+		Config.comboMove = d.combine;
+		Config.friendlyFire = d.friendlyFire;
+	}
+
 	function beginKnockout() {
 		var d = game.knockout;
+		applyKnockoutConfig();
 		d.resetSession();
 		d.configureControllers(knockoutPlayerTeams);
 		game.mode = 3;
@@ -866,11 +886,11 @@ class MenuState extends h2d.Object {
 				}
 				if( ok ) {
 					se.playSe("Click");
-					if( game.knockout.isTag ) gotoPhase(12);
+					if( game.knockout.isTag ) gotoPhase(11);
 					else beginKnockout();
 				} else if( cancel ) gotoPhase(0);
 
-			case 11: // 勝抜き追加规则
+			case 11: // かちぬき菜单 (sub_480F30): 0 出发 / 1 合体 / 2 友伤 / 3 所属チーム
 				if( up || down ) {
 					knockoutAdvancedSel = (knockoutAdvancedSel + (down ? 1 : 3)) % 4;
 					se.playSe("Cursour"); refreshKnockoutAdvanced();
@@ -878,16 +898,20 @@ class MenuState extends h2d.Object {
 				if( left || right ) {
 					var d = game.knockout;
 					switch( knockoutAdvancedSel ) {
-						case 0: d.groundDamage = !d.groundDamage;
-						case 1: d.deathTerrain = !d.deathTerrain;
-						case 2: d.combine = !d.combine;
-						case 3: d.friendlyFire = !d.friendlyFire;
+						case 1: d.combine = !d.combine;
+						case 2: d.friendlyFire = !d.friendlyFire;
+						default:
 					}
-					se.playSe("Cursour"); refreshKnockoutAdvanced();
+					if( knockoutAdvancedSel == 1 || knockoutAdvancedSel == 2 ) {
+						se.playSe("Cursour"); refreshKnockoutAdvanced();
+					}
 				}
 				if( ok ) {
 					se.playSe("Click");
-					if( game.knockout.isTag ) gotoPhase(12); else beginKnockout();
+					if( knockoutAdvancedSel == 3 ) {
+						if( game.knockout.playerCount >= 2 ) gotoPhase(12);
+						else updateDesc();
+					} else beginKnockout();
 				} else if( cancel ) gotoPhase(10);
 
 			case 12: // tag 玩家所属队（每队最多一名人类，移入时交换）
@@ -904,7 +928,7 @@ class MenuState extends h2d.Object {
 					knockoutPlayerTeams[knockoutAssignSel] = newTeam;
 					se.playSe("Cursour"); refreshKnockoutAssign();
 				}
-				if( ok ) { se.playSe("Click"); beginKnockout(); }
+				if( ok ) { se.playSe("Click"); gotoPhase(11); }
 				else if( cancel ) gotoPhase(11);
 		}
 	}

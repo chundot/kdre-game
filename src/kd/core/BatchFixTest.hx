@@ -2760,6 +2760,86 @@ class BatchFixTest {
 			kd.core.Config.comboMove = savedCombo;
 		}
 
+		// 80. Stage04 地雷: flags&0xC 条带清 damageFloorId + 藏 type=1 + 白闪，不再反复触发
+		{
+			var cells = [];
+			for( cy in 0...4 ) for( cx in 0...8 ) {
+				var dfid = 0;
+				if( cy == 1 && cx == 2 ) dfid = 2;
+				if( cy == 1 && cx == 3 ) dfid = 3;
+				cells.push({
+					x: cx, y: cy, height: 0, terrainType: 0, drawOmit: 0, vx: 0, vy: 0, slope: 0,
+					flags: 0, frictionA: 50, frictionB: 100, damageFloorId: dfid, hazardType: 0
+				});
+			}
+			var stMap = new StageMap({
+				version: 0, headerByte13: 0, widthInTiles: 8, heightInTiles: 4,
+				cells: cells, damageFloors: StageData.DEFAULT_V0_DAMAGE_FLOORS
+			}, 64);
+			var b = new Battle();
+			b.map = stMap;
+			b.onHurt = function(_) {};
+			var f = new Fighter();
+			f.battle = b;
+			f.wx = 20 * 100; // tx=2
+			f.wy = 8 * 100;  // ty=1
+			f.wz = 0;
+			f.hp = 200;
+			f.actionId = Aids.IDLE;
+			var df = stMap.damageFloorAt(20, 8);
+			check("地雷格解析为 DF2 flags bit2", df != null && df.id == 2 && (df.flags & 0xC) == 4);
+			var okApply = f.applyDamageFloor(df);
+			check("踩地雷结算成功", okApply);
+			check("左格 damageFloorId 已清", stMap.cellAt(2, 1) != null && stMap.cellAt(2, 1).damageFloorId == 0);
+			check("右格 (bit3 延展) damageFloorId 已清", stMap.cellAt(3, 1) != null && stMap.cellAt(3, 1).damageFloorId == 0);
+			check("白闪启动", b.floorFlash == 1 && b.floorFlashTick == 0);
+			check("同格不再有伤害线", stMap.damageFloorAt(20, 8) == null);
+			f.damageCooldown = 0;
+			var df2 = stMap.damageFloorAt(28, 8);
+			check("右格查询亦为空", df2 == null);
+
+			var objData:kd.parsers.Types.StageObjData = {
+				startPos: 0, startLine: null, bgmFileName: null, soundPath: null,
+				bmpPath: null, patterns: [],
+				instances: [{ type: 1, x: 8, y: 120, z: 0, animName: "BOMB", extra: [] }],
+				anims: new Map(), instructions: [], labelPCs: new Map(),
+				etcData: { triggers: [], targets: [] }
+			};
+			var vm = new kd.stage.StageVm(objData, stMap);
+			vm.hideType1InStrip(2, 4, 1, 112);
+			check("同排 type=1 BOMB 隐藏 (+12=0)", vm.objects.length == 1 && !vm.objects[0].alive && vm.objects[0].currentPat < 0);
+		}
+
+		// 81. かちぬき规则写入全局 Config；调色板按队伍桶
+		{
+			var saved = {
+				item: kd.core.Config.itemSpawn, wc: kd.core.Config.weaponCount,
+				td: kd.core.Config.terrainDamage, dt: kd.core.Config.deathTerrain,
+				cm: kd.core.Config.comboMove, ff: kd.core.Config.friendlyFire
+			};
+			var d = new KnockoutData();
+			d.item = false; d.weaponCount = 0; d.groundDamage = false;
+			d.deathTerrainMode = 1; d.combine = false; d.friendlyFire = true;
+			kd.core.Config.itemSpawn = d.item;
+			kd.core.Config.weaponCount = d.weaponCount;
+			kd.core.Config.terrainDamage = d.groundDamage;
+			kd.core.Config.deathTerrain = d.deathTerrainMode != 1;
+			kd.core.Config.comboMove = d.combine;
+			kd.core.Config.friendlyFire = d.friendlyFire;
+			check("かちぬき アイテム OFF 写入 Config.itemSpawn", kd.core.Config.itemSpawn == false);
+			check("かちぬき 武器数 0 写入 Config.weaponCount", kd.core.Config.weaponCount == 0);
+			check("かちぬき ちけいダメージなし", kd.core.Config.terrainDamage == false);
+			check("かちぬき そくしちけいなし", kd.core.Config.deathTerrain == false);
+			check("かちぬき 合体 OFF", kd.core.Config.comboMove == false);
+			check("かちぬき 友伤 ON", kd.core.Config.friendlyFire == true);
+			kd.core.Config.itemSpawn = saved.item;
+			kd.core.Config.weaponCount = saved.wc;
+			kd.core.Config.terrainDamage = saved.td;
+			kd.core.Config.deathTerrain = saved.dt;
+			kd.core.Config.comboMove = saved.cm;
+			kd.core.Config.friendlyFire = saved.ff;
+		}
+
 		Battle.inputLock = false;
 
 		var ok = failed == 0;

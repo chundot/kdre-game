@@ -372,6 +372,38 @@ class DeathDownProbe {
 		check(hitCnt > 0 && f18.hp < hp8, '182 段击命中 ${hitCnt} 次 (hp ${hp8}→${f18.hp})');
 		check(machEnd, '182 ≤37 tick 正常退出 (TY 阈值 36/33/36/36)');
 
+		// ---- 10b. 182 持械变体 (35127-35219: 0x2F+武器类型1 → 182, SO0 轻拳 194..196 + 重击 208..211, 退≥32→3) ----
+		var b10b = new Battle();
+		var f17b = makeF(machF, 0), f18b = makeF(0, 1);
+		ready(b10b, f17b, f18b, w);
+		var kn = new WeaponEnt(b10b);
+		kn.active = true; kn.wtype = 1; kn.power = 200; kn.x = f17b.wx; kn.y = f17b.wy;
+		b10b.pickupWeapon(f17b, kn, false);
+		for( t in 0...16 ) b10b.tickBattle(); // SA=28 拾取 12t → 回 IDLE
+		f18b.wx = f17b.wx + 600; f18b.wy = f17b.wy; f18b.wz = f17b.wz;
+		f17b.input.pressedA = true;
+		b10b.tickBattle();
+		f17b.input.pressedA = false;
+		var armedOk = f17b.holdWeapon && f17b.actionId == Aids.MACH_PUNCH;
+		var frMap = new Map<Int, Int>();
+		var hp8b = f18b.hp;
+		var hitCntB = 0;
+		var armedEnd = false;
+		for( t in 0...90 ) {
+			b10b.tickBattle();
+			if( !frMap.exists(f17b.animTick) ) frMap.set(f17b.animTick, f17b.frameId);
+			if( f18b.hitThisTick ) hitCntB++;
+			if( f17b.actionId == Aids.IDLE && !f17b.airborne ) { armedEnd = true; break; }
+		}
+		check(armedOk, 'りき持拳扣 按 A → 182 持械变体 (非 142)');
+		check(frMap.get(2) == 195 && frMap.get(3) == 195 && frMap.get(5) == 196 && frMap.get(8) == 195
+			&& frMap.get(11) == 196 && frMap.get(14) == 208 && frMap.get(18) == 209 && frMap.get(21) == 210
+			&& frMap.get(25) == 211
+			&& kd.fighter.SeqTable.pickOf(kd.fighter.SeqTable.defOf(182, 100), 1).frame == 194,
+			'182 持械帧梯 194/195/196×2+208..211 (got ${frMap.get(2)}/${frMap.get(3)}/${frMap.get(5)}/${frMap.get(8)}/${frMap.get(11)}/${frMap.get(14)}/${frMap.get(18)}/${frMap.get(21)}/${frMap.get(25)})');
+		check(hitCntB > 0 && f18b.hp < hp8b, '182 持械段击命中 ${hitCntB} 次 (hp ${hp8b}→${f18b.hp})');
+		check(armedEnd, '182 持械 tick≥32 退出 → SA=3');
+
 		// ---- 11. 格挡削血不弹字 (12062-12071 直写 +214, 不经 sub_41261C) ----
 		var b11 = new Battle();
 		var f19 = makeF(0, 0), f20 = makeF(1, 1);
@@ -413,6 +445,7 @@ class DeathDownProbe {
 			if( wd.state == WeaponEnt.LIE ) { fell = true; break; }
 		}
 		check(fell, '开局武器直接躺地 (state=${wd.state}, type=${wd.wtype}, power=${wd.power})');
+		wd.wtype = 11; // 布槽类型随机 — type12 球按 A 本就转 143 投掷 (原版行为), 固定 11 使本节假设成立
 		// 拾取: 行走按住 A, 武器放脚边 (人类拾取门 = 按压窗 recentA/pressedA; 直接注入需自带边沿)
 		wd.x = f21.wx; wd.y = f21.wy; wd.z = 0;
 		f21.input.right = true;

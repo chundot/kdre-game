@@ -98,7 +98,7 @@ class KnockoutStagePlanState extends h2d.Object {
 			var y = 16 * i + 40;
 			if( i == locked ) {
 				// 当前待选轮次显示光标 (KD.exe.c L56733 asc_4B3D68 = ">>" -> glyph 54)
-				KFont.drawText(dyn, 16, y, "▸");
+				KFont.drawText(dyn, 16, y, ">>");
 			} else {
 				KFont.drawText(dyn, 16, y, Std.string(i + 1));
 			}
@@ -155,10 +155,10 @@ class KnockoutStagePlanState extends h2d.Object {
 		var start = kd.core.UiInput.start();
 		var se = kd.res.SoundBank;
 
-		// START 键：一键随机并进入出战人员选择 (KD.exe.c sub_47336A)
+		// START：剩余格立刻 rand 实号 1..13 并跳过 END 进 23 (sub_47336A L56686-56694)
 		if( start && locked < rounds ) {
 			while( d.stagePlan.length < rounds ) {
-				d.stagePlan.push(0); // 0 = 随机
+				d.stagePlan.push(Std.random(13) + 1);
 			}
 			locked = rounds;
 			se.playSe("Click");
@@ -167,12 +167,20 @@ class KnockoutStagePlanState extends h2d.Object {
 		}
 
 		if( locked < rounds ) {
-			if( left || up ) {
+			if( left ) {
 				stageIdx = (stageIdx - 1 + ITEMS) % ITEMS;
 				se.playSe("Cursour");
 				refresh();
-			} else if( right || down ) {
+			} else if( right ) {
 				stageIdx = (stageIdx + 1) % ITEMS;
+				se.playSe("Cursour");
+				refresh();
+			} else if( up ) {
+				stageIdx = (stageIdx - 10 + ITEMS * 2) % ITEMS;
+				se.playSe("Cursour");
+				refresh();
+			} else if( down ) {
+				stageIdx = (stageIdx + 10) % ITEMS;
 				se.playSe("Cursour");
 				refresh();
 			}
@@ -188,9 +196,8 @@ class KnockoutStagePlanState extends h2d.Object {
 					locked--;
 					stageIdx = d.stagePlan.pop();
 					refresh();
-				} else {
-					game.gotoKnockoutTeamSelect();
 				}
+				// C: locked==0 时 cancel 不回状态 22
 			}
 		} else {
 			// 全部轮次已选满，处于 END 确认阶段

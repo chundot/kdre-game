@@ -169,6 +169,9 @@ class Battle {
 	public var items:Array<{ x:Float, y:Float, z:Int, type:Int, age:Int }> = [];
 	/** 拾取文字条特效 (特效池 manager+9608 36B×32, sub_4561A5; 只实现拾取消息 type2..16): 属主跟随, 60tick 上浮 */
 	public var fx:Array<{ owner:Fighter, type:Int, age:Int }> = [];
+	/** 伤害线 flags&0xC 白闪 (sub_451A0A: +2544=1, +2545 计数, 绘 320×176 白/黑) */
+	public var floorFlash:Int = 0;
+	public var floorFlashTick:Int = 0;
 
 	/**
 	 * 战士消滅 (AID 80 tick==1, sub_4097FE 16257-16298): UseItem + 非空中 → 22 类均匀随机掉落。
@@ -199,7 +202,7 @@ class Battle {
 
 		if( mode != 0 && mode != 1 && mode != 3 ) return;
 		if( !kd.core.Config.itemSpawn || f.airborne ) return;
-		var noHeavy = false; // C mode4=勝抜き 半数剔 8..14 — 勝抜き未实现
+		var noHeavy = mode == 3; // C +116==4 勝抜き: rand%2 剔类型 8..14
 		var noWeapon = kd.core.Config.weaponCount <= 0;
 		var hasDuo = false;
 		for( t in fighters ) {
@@ -210,7 +213,7 @@ class Battle {
 		var cand:Array<Int> = [];
 		for( k in 0...22 ) {
 			var type = k + 1;
-			if( noHeavy && k >= 7 && k <= 13 ) continue;
+			if( noHeavy && k >= 7 && k <= 13 && Std.random(2) == 0 ) continue;
 			if( noWeapon && (type == 16 || type == 17) ) continue;
 			if( !hasDuo && type == 21 ) continue;
 			cand.push(type);
@@ -310,6 +313,16 @@ class Battle {
 			if( fx[i].age >= 60 ) fx.splice(i, 1);
 			i--;
 		}
+		if( floorFlash != 0 ) {
+			floorFlashTick++;
+			if( floorFlashTick >= 8 ) { floorFlash = 0; floorFlashTick = 0; }
+		}
+	}
+
+	/** 伤害线火花条带白闪起算 (sub_451A0A L43162: +2544=1, +2545=0) */
+	public function startFloorFlash() {
+		floorFlash = 1;
+		floorFlashTick = 0;
 	}
 
 	/** 道具逐 tick: 寿命 480, ≥300 起闪烁 (sub_47F04A 62563-62577) */
@@ -970,10 +983,14 @@ class Battle {
 			case 132, 139: Std.int(f.kickVal() * 12 / 10) + Std.int(f.kickVal() * f.jmpVal() / 200);
 			case 133: Std.int(f.punchVal() * 12 / 10) + Std.int(f.punchVal() * f.jmpVal() / 200);
 			// 181/182 连打: tick1 +240=stat×75% (空中 + stat×跳力/200), 收尾重击窗起 ×85% 覆写
-			// (181 case 0xB5 末窗 22/25/23/25; 182 哨兵块 34737-35217 终结 tick 20/20/23/23, L34839/34924/35012)
+			// (181 case 0xB5 末窗 22/25/23/25; 182 哨兵块 34737-35217 终结 tick 20/20/23/23, L34839/34924/35012;
+			//  182 持械支 35127-35219: tick1 拳×威力词/200, tick17 拳×威力词/150)
 			case 181: f.animTick >= [22, 25, 23, 25, 22][f.type] && !air ? Std.int(f.kickVal() * 85 / 100)
 				: air ? Std.int(f.kickVal() * f.jmpVal() / 200) + Std.int(f.kickVal() * 3 / 4) : Std.int(f.kickVal() * 3 / 4);
-			case 182: f.animTick >= [20, 20, 23, 23, 20][f.type] ? Std.int(f.punchVal() * 85 / 100)
+			case 182: f.holdWeapon && f.heldWeapon != null
+				? (f.animTick >= 17 ? Std.int(f.punchVal() * f.heldWeapon.power / 150)
+					: (air ? Std.int(f.punchVal() * f.jmpVal() / 200) : 0) + Std.int(f.punchVal() * f.heldWeapon.power / 200))
+				: f.animTick >= [20, 20, 23, 23, 20][f.type] ? Std.int(f.punchVal() * 85 / 100)
 				: air ? Std.int(f.punchVal() * f.jmpVal() / 200) + Std.int(f.punchVal() * 3 / 4) : Std.int(f.punchVal() * 3 / 4);
 			// 135 痉挛体撞人自带攻击数据 (28011-28016): +240=10, +248=2 (hitType 已映射); 89 无此块 → 4×0/def
 			case 135: 10;
@@ -1145,8 +1162,9 @@ class Battle {
 			case 177: (t - 1) % 6 == 0; // 0xB1 31574-31578
 			case 178, 179: (t - 1) % 8 == 0;
 			case 181: atk.type == 2 ? (t == 4 || t == 11 || t == 18) : t % 4 == 0;
-			// 182 memset 实测 (34779/34864/34952/35039): TY0 {4,12,22}, TY1 {4,11,18}, TY2/3 {4,12,23}
-			case 182: switch( atk.type ) { case 0: t == 4 || t == 12 || t == 22; case 1: t == 4 || t == 11 || t == 18; default: t == 4 || t == 12 || t == 23; };
+			// 182 memset 实测 (34779/34864/34952/35039): TY0 {4,12,22}, TY1 {4,11,18}, TY2/3 {4,12,23}; 持械支 {4,10,17} (35127)
+			case 182: atk.holdWeapon ? (t == 4 || t == 10 || t == 17)
+				: switch( atk.type ) { case 0: t == 4 || t == 12 || t == 22; case 1: t == 4 || t == 11 || t == 18; default: t == 4 || t == 12 || t == 23; };
 			default: false;
 		};
 	}
@@ -1206,9 +1224,10 @@ class Battle {
 			case 143, 171, 172, 173, 180, 183, 184, 185, 186, 189, 190, 191, 192, 193, 194, 195, 196, 197: 1;
 			case 166: atk.animTick >= 22 ? 2 : -1;
 			// 连打: tick1 写 +248=255(连打) → 前段无停顿/轻击分级; 收尾重击相位起写 0
-			// (181 末窗 22/25/23/25; 182 +248=0 相位: TY0 F21@22, TY1 F25@20, TY2 F25@23, TY3 F28@23)
+			// (181 末窗 22/25/23/25; 182 +248=0 相位: TY0 F21@22, TY1 F25@20, TY2 F25@23, TY3 F28@23; 持械 F209@17, 35159)
 			case 181: atk.animTick >= [22, 25, 23, 25, 22][atk.type] ? 0 : -1;
-			case 182: atk.animTick >= [22, 20, 23, 23, 22][atk.type] ? 0 : -1;
+			case 182: atk.holdWeapon ? (atk.animTick >= 17 ? 0 : -1)
+				: atk.animTick >= [22, 20, 23, 23, 22][atk.type] ? 0 : -1;
 			case 91: atk.animTick >= 113 ? 1 : atk.animTick >= 75 ? 3 : 2;
 			default: 0;
 		}

@@ -20,6 +20,7 @@ class BattleScene {
 	var itemSprites:Array<h2d.Bitmap> = [];
 	var weaponSprites:Array<kd.gfx.WeaponSprite> = [];
 	var fxRoot:h2d.Object = null;
+	var floorFlashGfx:h2d.Graphics = null;
 	public var battle:Battle;
 	public var stage:kd.stage.StageView;
 	public var hud:BattleHud;
@@ -244,8 +245,9 @@ class BattleScene {
 			// 是 1 基文件号, 20337 直接拼 NNpPalette.bin — 2026-09 勘误: 旧代码把文件号当索引用 → 玩家队错穿 02p);
 			// 対戦 (C mode0) 队伍字节 = 0 基桶 (39156); 勝抜き (C mode2) = nn>=人类数 ? 人类数 : 0 (38959-38962)。
 			// Skin 列只作 +498 SkinColor 覆盖键 (spObject 内 applySkin), 与底色调色板文件无关
-			var pal = mode == 3 ? (isHuman ? 0 : rosterPlayers)
-				: (s < rosterTeams.length ? rosterTeams[s] : s);
+			// C +116==4 勝抜き: sub_4575B4 队伍桶 → 01p..04p (L38916-38921)。
+			// L38957-38962 人类0/CPU 桶是 mode 2/3 快速対战/生存，不是かちぬき。
+			var pal = s < rosterTeams.length ? rosterTeams[s] : s;
 			var f = makeFighter(charId, pal, s, input);
 			if( isHuman ) f.playerIdx = controller;
 			if( s < rosterTypes.length ) applyFightType(f, rosterTypes[s], pal);
@@ -934,6 +936,19 @@ class BattleScene {
 					}
 				}
 			}
+		}
+		// 伤害线白闪 (sub_451A0A / 绘 L41011-41028): 320×176, (tick/2) 奇偶白/黑, 约 8 tick
+		if( battle.floorFlash != 0 ) {
+			if( floorFlashGfx == null ) floorFlashGfx = new h2d.Graphics(root);
+			root.addChild(floorFlashGfx);
+			floorFlashGfx.clear();
+			var on = Std.int(battle.floorFlashTick / 2) % 2 == 0;
+			floorFlashGfx.beginFill(on ? 0xFFFFFF : 0x000000, 1);
+			floorFlashGfx.drawRect(0, 0, 320, 176);
+			floorFlashGfx.endFill();
+			floorFlashGfx.visible = true;
+		} else if( floorFlashGfx != null ) {
+			floorFlashGfx.visible = false;
 		}
 		hud.survivalCur = battle.survivalStreak; // 生存统计块 (C mode==3, HUD L38610-38619)
 		hud.refresh(battle.fighters, null);

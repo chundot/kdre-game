@@ -34,6 +34,8 @@ class StageObjRuntime {
 	public var dx : Int = 0;
 	public var dy : Int = 0;
 	public var attackBox : Null<StageAttackBox>;
+	/** 物件 +12 存活旗 (opcode 254 / sub_489F60 写 0 = 失效停绘停 VM) */
+	public var alive : Bool = true;
 	/** Opcode 42 subCmd1/3 写入物件 +238/+284/+313/+304/+344，可早于判定盒创建 */
 	public var hitType : Int = 15;
 	public var hitDamage : Int = 14;
@@ -66,6 +68,7 @@ class StageObjRuntime {
 		this.cooldowns = [for( _ in 0...8 ) 0];
 		this.collisionSlots = [for( _ in 0...7 ) -1];
 		this.shadowOn = false;
+		this.alive = true;
 	}
 
 	/** 2.5D 混排键 = live PosY 像素截断后再 ×100 (sub_474DD0 L57338 / sub_44325C L38172) */
@@ -222,11 +225,31 @@ class StageVm {
 		return any;
 	}
 
+	/**
+	 * 地雷条带隐藏同排 type=1 物件 (sub_488A07 L67241-67248)。
+	 * obj.x/8 ∈ [leftTx-1, rightTx) 且 (objY−baseline)/8 == 行 → +12=0。
+	 * -1 是为了左对齐 32px 贴图（伤害格从物件格+1 起）。
+	 */
+	public function hideType1InStrip(leftTx:Int, rightTx:Int, ty:Int, baseline:Int) {
+		for( obj in objects ) {
+			if( !obj.alive ) continue;
+			if( obj.inst == null || obj.inst.type != 1 ) continue;
+			var otx = Std.int(Math.floor(obj.x / 8));
+			var oty = Std.int(Math.floor((obj.y - baseline) / 8));
+			if( oty != ty ) continue;
+			if( otx >= leftTx - 1 && otx < rightTx ) {
+				obj.alive = false;
+				obj.currentPat = -1;
+			}
+		}
+	}
+
 	/** 单逻辑 tick 更新 */
 	public function update() {
 		if( instructions.length == 0 || objects.length == 0 ) return;
 
 		for( obj in objects ) {
+			if( !obj.alive ) continue;
 			for( i in 0...obj.cooldowns.length ) {
 				if( obj.cooldowns[i] > 0 ) obj.cooldowns[i]--;
 			}

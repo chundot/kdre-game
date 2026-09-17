@@ -40,13 +40,14 @@ class KnockoutLineupState extends h2d.Object {
 		this.game = game;
 		game.knockout.prepareLineup();
 		var d = game.knockout;
+		var need = d.isTag ? 2 : 1;
 		for( t in 0...4 ) {
 			var team = d.teams[t];
 			if( team.controller >= 0 ) {
 				team.active = [0];
-			} else {
-				team.active = [getBestMemberIdx(t)];
+				if( need > 1 && team.members.length > 1 ) team.active.push(1);
 			}
+			// CPU: prepareLineup 已按 HP 填 IsTag+1 人
 			teamRunning[t] = false;
 			runFinished[t] = false;
 			teamRunTick[t] = 0;
@@ -57,9 +58,8 @@ class KnockoutLineupState extends h2d.Object {
 	}
 
 	static function quadrantOrigin(t:Int):{ x:Int, y:Int } {
-		var qx = (t >= 2) ? 164 : 4;
-		var qy = (t % 2 == 0) ? 24 : 128;
-		return { x: qx, y: qy };
+		// C sub_46F18C L55108: x=160*(t/2)+4, y=112*(t%2)+20
+		return { x: 160 * Std.int(t / 2) + 4, y: 112 * (t % 2) + 20 };
 	}
 
 	function build() {
@@ -104,21 +104,23 @@ class KnockoutLineupState extends h2d.Object {
 		// 左侧队名 (原版无 1P/CPU 前缀)
 		KFont.drawText(dyn, x0 + 8, y0 + 4, team.name);
 
-		// 右侧选定出战队员头像槽 (18×14 橙底)
-		var bx = x0 + 130;
-		var by = y0 + 1;
-		var abg = new h2d.Bitmap(h2d.Tile.fromColor(0xFFC67100, 18, 14), dyn);
-		abg.x = bx; abg.y = by;
-
-		if( chosenIdx < team.members.length ) {
-			var m = team.members[chosenIdx];
-			var cDef = Assets.chars[m.charId % Assets.chars.length];
-			drawFaceIcon(dyn, cDef.faceId, bx + 1, by + 1);
-			drawSelBodyCollar(dyn, bx + 1, by + 8, m.type, team.palette, m.charId);
-		}
-
-		if( is1P && !isRunningOrOut ) {
-			drawBoxOutline(dyn, bx - 1, by - 1, 20, 16, 0xFFFFFFFF);
+		// 右侧出战头像: Single 1 槽 / Tag 2 槽 18×16 @ x+114+19m (sub_46F18C L55114-55141)
+		var slots = game.knockout.isTag ? 2 : 1;
+		for( m in 0...slots ) {
+			var bx = x0 + 114 + 19 * m;
+			var by = y0;
+			var abg = new h2d.Bitmap(h2d.Tile.fromColor(0xFFC67100, 18, 16), dyn);
+			abg.x = bx; abg.y = by;
+			var idx = m == 0 ? chosenIdx : (m < team.active.length ? team.active[m] : -1);
+			if( idx >= 0 && idx < team.members.length ) {
+				var mem = team.members[idx];
+				var cDef = Assets.chars[mem.charId % Assets.chars.length];
+				drawFaceIcon(dyn, cDef.faceId, bx + 1, by + 1);
+				drawSelBodyCollar(dyn, bx + 1, by + 9, mem.type, team.palette, mem.charId);
+			}
+			if( is1P && !isRunningOrOut && m == 0 ) {
+				drawBoxOutline(dyn, bx - 1, by - 1, 20, 18, 0xFFFFFFFF);
+			}
 		}
 
 		// 2. 下方资料窗 (152×80 带边框黑底窗口) — 基于 x0 对齐
@@ -224,8 +226,16 @@ class KnockoutLineupState extends h2d.Object {
 		teamRunTick[t] = 0;
 
 		var team = game.knockout.teams[t];
-		var chosen = (team.controller >= 0) ? memberCursor : (team.active.length > 0 ? team.active[0] : getBestMemberIdx(t));
-		team.active = [chosen];
+		var need = game.knockout.isTag ? 2 : 1;
+		if( team.controller >= 0 ) {
+			var chosen = memberCursor;
+			team.active = [chosen];
+			if( need > 1 ) {
+				for( i in 0...team.members.length ) {
+					if( i != chosen && team.active.length < need ) team.active.push(i);
+				}
+			}
+		}
 
 		var sp = sprites[t];
 		if( sp != null ) {
@@ -312,8 +322,10 @@ class KnockoutLineupState extends h2d.Object {
 			return;
 		}
 
-		// 4. 人类玩家 1P 控制 (未起跑时可左右选人，A键确认起跑)
-		if( !teamRunning[0] && !runFinished[0] ) {
+		// 4. 人类选人：跟 team.controller 走，不写死队 0 (C +2616)
+		var myTeam = -1;
+		for( t in 0...4 ) if( game.knockout.teams[t].controller == 0 ) { myTeam = t; break; }
+		if( myTeam >= 0 && !teamRunning[myTeam] && !runFinished[myTeam] ) {
 			var left = kd.core.UiInput.left();
 			var right = kd.core.UiInput.right();
 			var ok = kd.core.UiInput.ok();
@@ -323,17 +335,17 @@ class KnockoutLineupState extends h2d.Object {
 
 			if( left || right ) {
 				var dir = right ? 1 : -1;
-				var team0 = game.knockout.teams[0];
-				var mCount = team0.members.length > 0 ? team0.members.length : 6;
+				var team = game.knockout.teams[myTeam];
+				var mCount = team.members.length > 0 ? team.members.length : 6;
 				memberCursor = (memberCursor + dir + mCount) % mCount;
-				team0.active = [memberCursor];
+				team.active[0] = memberCursor;
 				se.playSe("Cursour");
 				refresh();
 			}
 
 			if( ok || start ) {
 				se.playSe("Click");
-				startTeamRun(0);
+				startTeamRun(myTeam);
 			} else if( cancel ) {
 				se.playSe("Click");
 				game.gotoKnockoutStagePlan();

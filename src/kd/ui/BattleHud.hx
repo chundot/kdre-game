@@ -419,17 +419,23 @@ class BattleHud extends h2d.Object {
 				}
 			}
 
-			// 第四模式得分显示 (KD.exe.c sub_443E80 L38434-38440)
+			// 第四模式得分 (C mode==4, sub_443E80 L38434-38446): char+580。
+			// ≤4 人 %3d@(xLeft+14,v28+34) +「点」@(xLeft+38)；>4 人点数 @(xLeft+40, v28+18)
 			while( scoreTexts.length <= slotIdx ) { scoreTexts.push(null); scoreShown.push(-9999); }
-			if( knockoutMode && fighters.length <= 4 ) {
+			if( knockoutMode ) {
 				var sc = f.score;
 				if( scoreTexts[slotIdx] == null || scoreShown[slotIdx] != sc ) {
 					if( scoreTexts[slotIdx] != null ) scoreTexts[slotIdx].remove();
 					var xLeft = 79 * (i % 4) + 8;
 					var v28 = 28 * Std.int(i / 4) + 182;
 					var sobj = new h2d.Object(hudRoot);
-					var scStr = Std.string(sc) + "点";
-					KFont.drawText(sobj, xLeft + 14, v28 + 34, scStr);
+					var scStr = StringTools.lpad(Std.string(sc), " ", 3);
+					if( fighters.length <= 4 ) {
+						KFont.drawText(sobj, xLeft + 14, v28 + 34, scStr);
+						KFont.drawText(sobj, xLeft + 38, v28 + 34, "点");
+					} else {
+						KFont.drawText(sobj, xLeft + 40, v28 + 18, scStr);
+					}
 					scoreTexts[slotIdx] = sobj;
 					scoreShown[slotIdx] = sc;
 				}

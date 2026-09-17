@@ -77,6 +77,10 @@ class Fighter {
 	var shortHopDone:Bool = false;
 
 	public var lastDamage:Int = 0;             // 最近一次实伤 (伤害数字弹出用)
+	inline function recordDamage(d:Int) {
+		lastDamage = d;
+		if( d > 0 ) score += d; // +580 傷害累计 (sub_474E70 L57362 / 写入 L23538)
+	}
 	public var rankMarker:Int = 0;             // 个人名次标记 (manager+13052+槽: 0=未定, 1..N=名次; L38448/L40933)
 	public var score:Int = 0;                  // +580: 第四模式比赛得分 (sub_443E80 L38436)
 	public var facing:Int = 1;                 // 1 右 / -1 左 (C +424: 0=左 1=右)
@@ -1598,16 +1602,22 @@ class Fighter {
 				}
 			// 182 マッハパンチII: 真实实现在 sub_426990 哨兵块 34737-35217 (2026-09 再勘 — sub_4097FE 无 case 0xB6
 			// 仅指招中无输入处理, 非软锁; 退出/伤害/帧全在此块)。SE Karaburi 于出拳 tick
-			// (TY0 4/12/20, TY1 4/11/20, TY2/3 4/12/23 — L34836/34921/35009/35096, 与命中无关)。
+			// (徒手 TY0 4/12/20, TY1 4/11/20, TY2/3 4/12/23 — L34836/34921/35009/35096, 与命中无关;
+			// 持械支 35127-35219: 音效 2/8/14 (35202 (t-2)%6), 退≥32 → air?50:3)。
 			case Aids.MACH_PUNCH:
-				if( animTick == 4 || animTick == 12
-					|| (animTick == 11 && type == 1)
-					|| (animTick == 20 && type <= 1)
-					|| (animTick == 23 && type >= 2) ) kd.res.SoundBank.playSe("Karaburi");
-				{
-					var end = SeqTable.transitionTick(actionId, type, bossType);
-					if( end > 0 && animTick >= end )
-						setState(SeqTable.transitionNext(actionId, airborne, bossType));
+				if( holdWeapon && heldWeapon != null ) {
+					if( animTick == 2 || animTick == 8 || animTick == 14 ) kd.res.SoundBank.playSe("Karaburi");
+					if( animTick >= 32 ) setState(airborne ? Aids.GRAB1 : Aids.IDLE);
+				} else {
+					if( animTick == 4 || animTick == 12
+						|| (animTick == 11 && type == 1)
+						|| (animTick == 20 && type <= 1)
+						|| (animTick == 23 && type >= 2) ) kd.res.SoundBank.playSe("Karaburi");
+					{
+						var end = SeqTable.transitionTick(actionId, type, bossType);
+						if( end > 0 && animTick >= end )
+							setState(SeqTable.transitionNext(actionId, airborne, bossType));
+					}
 				}
 			case Aids.PICKUP_ITEM, Aids.PICKUP_WEAPON: // 27/28 捡道具/武器 (13414-13428): tick≥12 → SA=+237?10:3
 				if( animTick >= 12 ) {
@@ -3833,7 +3843,7 @@ class Fighter {
 			}
 			if( dmg > 0 ) {
 				hp -= dmg;
-				lastDamage = dmg;
+				recordDamage(dmg);
 				if( hp <= 0 ) { hp = 0; ko(); }
 				if( battle != null ) battle.onHurt(this);
 			}
@@ -3868,7 +3878,7 @@ class Fighter {
 		if( dmg > 0 ) {
 			addKi(Std.int(dmg / 5) + 1);
 			hp -= dmg;
-			lastDamage = dmg;
+			recordDamage(dmg);
 			comboMeter += dmg >= 3 ? dmg : 3;
 			if( comboTimer == 0 ) comboTimer = 180;
 			var raTmp = reactionStateOf(type);
@@ -3893,7 +3903,7 @@ class Fighter {
 		addKi(Std.int(dmg / 5) + 1);
 		if( from != null && from != this ) from.addKi(Std.int(dmg / 5) + 1);
 		hp -= dmg;
-		lastDamage = dmg;
+		recordDamage(dmg);
 		if( dmg > maxHitDamage ) maxHitDamage = dmg;
 		getupArmed = 1; // 受击时确保武装倒地装填器 (sub_409273 12766-12782)
 		if( se != null ) kd.res.SoundBank.playSe(se);
@@ -3958,7 +3968,7 @@ class Fighter {
 				var chip = Std.int(dmg / 4);
 				if( chip < 1 ) chip = 1;
 				hp -= chip;
-				lastDamage = chip;
+				recordDamage(chip);
 			}
 			// 特技 0x1A 防御取消: 待执行 168 防御反击 (击退/削血已按 C 先行生效, v24 仍为 1)
 			if( cancel168 ) { setState(168); return; }
@@ -3986,7 +3996,7 @@ class Fighter {
 				armorDamage = 0;
 			}
 			hp -= dmg;
-			lastDamage = dmg;
+			recordDamage(dmg);
 			if( hp <= 0 ) { hp = 0; ko(); return; }
 			// v26 霸体受害: +474=7 (12619; 美铃自身非连打 → 11, 12614)
 			hitStop = bossType == 1 ? (type == -1 ? 7 : 11) : 7;
@@ -4021,7 +4031,7 @@ class Fighter {
 			c.setStateHard(Aids.GRAB1);
 		}
 		hp -= dmg;
-		lastDamage = dmg;
+		recordDamage(dmg);
 		guardHits = 0;
 		// 连击计量 (12085-12095): +216 += 伤害≥3?伤害:3; 窗口 +220==0 时装 180 (字节 0xB4) — 先累加后判分派
 		comboMeter += dmg >= 3 ? dmg : 3;
@@ -4215,7 +4225,7 @@ class Fighter {
 		var dmg = kd.core.Config.terrainDamage ? def.damageBase : 0;
 		if( dmg > 0 ) {
 			hp -= dmg;
-			lastDamage = dmg;
+			recordDamage(dmg);
 			if( hp <= 0 ) {
 				hp = 0;
 				ko();
@@ -4276,6 +4286,15 @@ class Fighter {
 			airborne = true; // +392=1 (reactTo 已置, 兜底; type 0 仅物理推力不打断)
 			kd.res.SoundBank.playSe(seNameFor(def.seNo));
 			battle.onHurt(this);
+		}
+		// flags&0xC → sub_451A0A：清条带 damageFloorId + 藏 type=1 物件 + 白闪 (地雷一次性)
+		if( (def.flags & 0xC) != 0 && battle != null && battle.map != null ) {
+			var strip = battle.map.consumeSparkStrip(Std.int(wx / 100), Std.int(wy / 100));
+			if( strip != null ) {
+				battle.startFloorFlash();
+				if( battle.stage != null && battle.stage.vm != null )
+					battle.stage.vm.hideType1InStrip(strip.left, strip.right, strip.ty, battle.map.anchorY());
+			}
 		}
 		return true;
 	}
@@ -4494,7 +4513,7 @@ class Fighter {
 		} else if( holdWeapon && heldWeapon != null ) {
 			// 武器招帧梯按武器类分套: 变体键 = 100 + weaponFrameKey() (SeqTable ty 100..104)
 			if( aid == Aids.WEAPON_PUNCH || aid == Aids.WEAPON_THROW ) variant = 100 + weaponFrameKey();
-			else if( aid == Aids.GRAB_STRIKE || aid == Aids.KICK_RUSH ) variant = 100; // 持械 208..211 / 194..196 梯
+			else if( aid == Aids.GRAB_STRIKE || aid == Aids.KICK_RUSH || aid == Aids.MACH_PUNCH ) variant = 100; // 持械 208..211 / 194..196 梯 (134/145 泛用, 182 马赫拳II 35127)
 		}
 		var pk = SeqTable.pick(lookupAid, tick, variant);
 		if( pk != null && pk.frame >= 0 ) {

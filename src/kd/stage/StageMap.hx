@@ -186,4 +186,44 @@ class StageMap {
 		if( idx < data.damageFloors.length ) return data.damageFloors[idx];
 		return null;
 	}
+
+	/** 格伤害线触发掩码；无伤害线为 0。 */
+	public function sparkFlagsAt(tx:Int, ty:Int):Int {
+		var c = cellAt(tx, ty);
+		if( c == null || c.damageFloorId <= 0 || data == null ) return 0;
+		var idx = c.damageFloorId - 1;
+		if( idx < 0 || idx >= data.damageFloors.length ) return 0;
+		return data.damageFloors[idx].flags;
+	}
+
+	/**
+	 * 伤害线 flags&0xC 火花条带一次性消费 (sub_451A0A → sub_488A07 L67188-67253)。
+	 * 从踩中格向左走到 (flags&0xC)==4 或 x=0，再向右清格，下一格 flags&8 则继续。
+	 * 只清 damageFloorId，不改 terrain（5/6 是编辑器标签，引擎无消费）。
+	 * 返回条带 [left, right) 与行号，供隐藏同排 type=1 物件。
+	 */
+	public function consumeSparkStrip(xPx:Int, yPx:Int):Null<{ left:Int, right:Int, ty:Int }> {
+		var tx = floorDiv(xPx, TILE);
+		var ty = floorDiv(yPx, TILE);
+		if( (sparkFlagsAt(tx, ty) & 0xC) == 0 ) return null;
+		var left = tx;
+		while( left > 0 ) {
+			if( (sparkFlagsAt(left, ty) & 0xC) == 4 ) break;
+			left--;
+		}
+		var x = left;
+		clearDamageFloor(x, ty);
+		while( true ) {
+			var nx = x + 1;
+			if( (sparkFlagsAt(nx, ty) & 8) == 0 ) break;
+			x = nx;
+			clearDamageFloor(x, ty);
+		}
+		return { left: left, right: x + 1, ty: ty };
+	}
+
+	function clearDamageFloor(tx:Int, ty:Int) {
+		var c = cellAt(tx, ty);
+		if( c != null ) c.damageFloorId = 0;
+	}
 }
