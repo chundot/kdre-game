@@ -28,6 +28,19 @@ class StageData {
 		8 => "波動(攻撃有)", 9 => "波動(攻撃無)", 10 => "竜巻"
 	];
 
+	/** UI 危险分类标签 (与 viewer 一致); parseMap 与 StageMap.rewriteCell 共用 */
+	public static function deriveHazard(terrainType:Int, vx:Int, slope:Int, damageFloorId:Int):Int {
+		if( damageFloorId == 1 || terrainType == 11 || terrainType == 12 ) return 2;
+		if( vx != 0 || slope > 0 ) return 1;
+		if( terrainType == 13 || damageFloorId == 4 || damageFloorId == 5 ) return 3;
+		if( damageFloorId == 6 || damageFloorId == 7 ) return 4;
+		if( terrainType == 10 || damageFloorId == 10 ) return 5;
+		if( terrainType == 255 || terrainType == 7 ) return 6;
+		if( terrainType == 16 || terrainType == 1 ) return 7;
+		if( terrainType > 0 || damageFloorId > 0 ) return 8;
+		return 0;
+	}
+
 	/** v0/v1 地图自动挂载的 6 条默认伤害线 (sub_482427:64147-64291; 实测与 Stage09-13 v2 内嵌表逐字节一致) */
 	public static final DEFAULT_V0_DAMAGE_FLOORS:Array<DamageFloorEntry> = [
 		{ id:1, damageType:2, seType:0, seNo:19, damageBase:14, damageLvFactor:0, damageLvDivisor:1, flags:2, modes:[21,0,11,11,0,11], maxVx:0,   maxVy:0,   vx:300, vy:0,   vh:-550, gx:0, gy:0, gh:30 },
@@ -115,15 +128,7 @@ class StageData {
 				}
 
 				// UI 危险分类标签 (与 viewer 一致)
-				var hazardType = 0;
-				if( damageFloorId == 1 || terrainType == 11 || terrainType == 12 ) hazardType = 2;
-				else if( vx != 0 || slope > 0 ) hazardType = 1;
-				else if( terrainType == 13 || damageFloorId == 4 || damageFloorId == 5 ) hazardType = 3;
-				else if( damageFloorId == 6 || damageFloorId == 7 ) hazardType = 4;
-				else if( terrainType == 10 || damageFloorId == 10 ) hazardType = 5;
-				else if( terrainType == 255 || terrainType == 7 ) hazardType = 6;
-				else if( terrainType == 16 || terrainType == 1 ) hazardType = 7;
-				else if( terrainType > 0 || damageFloorId > 0 ) hazardType = 8;
+				var hazardType = deriveHazard(terrainType, vx, slope, damageFloorId);
 
 				cells.push({
 					x: cx, y: cy, height: height, terrainType: terrainType, drawOmit: drawOmit,

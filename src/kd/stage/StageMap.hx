@@ -114,6 +114,50 @@ class StageMap {
 		return code <= 2 ? 1 : (code <= 4 ? 2 : 4);
 	}
 
+	/**
+	 * 单格运行时属性重推导写回 (关卡脚本 Opcode 2 → sub_45612D 44929 → sub_488FA2 67345-67437)。
+	 * rawTerrain >= 0 时整组重置再按 v0 同套推导覆盖 (terrain/伤害线/传送带 vx/摩擦/drawOmit/flags bit1-3);
+	 * rawTerrain < 0 跳过整组; height/slope 仅在 != -1 时写入 (sub_489FA0/sub_489FC0 前置判断)。
+	 * 格越界整体跳过 (sub_4816F5 返回 0)。Stage07 滚木可见相 (rawTerrain 0, height 6) 清刺抬地,
+	 * 隐身相 (rawTerrain 14, height 0) 装回伤害线 5 (刺) 并落回 0 高。
+	 */
+	public function rewriteCell(col:Int, row:Int, rawTerrain:Int, height:Int, slope:Int):Void {
+		var c = cellAt(col, row);
+		if( c == null ) return;
+		if( rawTerrain >= 0 ) {
+			var terrain = rawTerrain;
+			var dmgFloor = 0;
+			var vx = 0;
+			var drawOmit = 0;
+			var slopeCat = 1;
+			var flagsBit3 = 0;
+			var fricA = 50;
+			var fricB = 100;
+			switch( rawTerrain ) {
+				case 2 | 3 | 4 | 9 | 14 | 15:
+					terrain = 0;
+					dmgFloor = rawTerrain == 2 ? 1 : rawTerrain == 3 ? 2 : rawTerrain == 4 ? 3 : rawTerrain == 9 ? 4 : rawTerrain == 14 ? 5 : 6;
+				case 7: terrain = 0; vx = -30;
+				case 8: terrain = 0; vx = 30;
+				case 11 | 12:
+					terrain = 11; vx = (rawTerrain == 12) ? 30 : -30; drawOmit = 8; slopeCat = 2; flagsBit3 = 1;
+				case 13: fricA = 90; fricB = 10;
+				default:
+			}
+			c.terrainType = terrain;
+			c.damageFloorId = dmgFloor;
+			c.vx = vx;
+			c.vy = 0;
+			c.drawOmit = drawOmit;
+			c.frictionA = fricA;
+			c.frictionB = fricB;
+			c.flags = (c.flags & ~0x0E) | (slopeCat << 1) | (flagsBit3 << 3);
+		}
+		if( height != -1 ) c.height = height;
+		if( slope != -1 ) c.slope = slope;
+		c.hazardType = StageData.deriveHazard(c.terrainType, c.vx, c.slope, c.damageFloorId);
+	}
+
 	// =====================================================================
 	// 单元格属性查询 (传送带 / 摩擦 / 伤害线)
 	// =====================================================================

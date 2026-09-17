@@ -294,6 +294,18 @@ class StageVm {
 				var ins = instructions[obj.pc];
 
 				switch( ins.opcode ) {
+					case 2: // 2, col, row, rawTerrain, height, slope (sub_48A94C case 2u → sub_45612D → sub_488FA2 单格重推导; -1=跳过对应字段)
+						if( map != null && map.data != null ) {
+							map.rewriteCell(
+								getArg(ins, 0),
+								(ins.args.length > 1) ? getArg(ins, 1) : 0,
+								(ins.args.length > 2) ? getArg(ins, 2) : -1,
+								(ins.args.length > 3) ? getArg(ins, 3) : -1,
+								(ins.args.length > 4) ? getArg(ins, 4) : -1
+							);
+						}
+						obj.pc++;
+
 					case 1: // 1, patIndex, waitTicks
 						obj.currentPat = getArg(ins, 0);
 						var dur = (ins.args.length > 1) ? getArg(ins, 1) : 1;
