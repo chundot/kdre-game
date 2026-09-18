@@ -163,19 +163,26 @@ class FighterSprite extends h2d.Object {
 		var hi = 0;
 
 		// 1. 准备头部位图切片
-		var headBitmaps:Array<{ t:h2d.Tile, x:Float, y:Float }> = [];
-		renderHeadFace(f, (tile:h2d.Tile, x:Float, y:Float) -> {
-			headBitmaps.push({ t: tile, x: x, y: y });
+		var headBitmaps:Array<{ t:h2d.Tile, x:Float, y:Float, fl:Int }> = [];
+		renderHeadFace(f, (tile:h2d.Tile, x:Float, y:Float, fl:Int) -> {
+			headBitmaps.push({ t: tile, x: x, y: y, fl: fl });
 		});
 
 		inline function emitHead() {
 			for( hb in headBitmaps ) {
+				var ht = hb.t;
+				var hh = Std.int(ht.height);
+				// 水面浸入截断同 emitPart (sub_48FB00: 颜面/头部瓦片同样从底部削去
+				// drawOmit 像素 — 卧倒姿势颜面近水线时不再浮在水面上)
+				var cutFromBottom = (drawOmit > 0) ? Std.int(hb.y + hh - (-drawOmit)) : 0;
+				if( cutFromBottom >= hh ) continue; // 完全没入水中
+				if( cutFromBottom > 0 ) ht = cropTileBottom(ht, cutFromBottom, hb.fl);
 				while( hi >= headPool.length ) {
 					var nb = new h2d.Bitmap(null, this);
 					headPool.push(nb);
 				}
 				var b = headPool[hi++];
-				b.tile = hb.t;
+				b.tile = ht;
 				b.x = hb.x;
 				b.y = hb.y;
 				b.visible = true;
@@ -265,6 +272,19 @@ class FighterSprite extends h2d.Object {
 		frameId = -1;
 	}
 
+	/** 水面截断: 从瓦片绘制底边削去 cutPx (fl: 1=flipX, 2=flipY — flipY 时底边=源顶行) */
+	public static function cropTileBottom(ht:h2d.Tile, cutPx:Int, fl:Int):h2d.Tile {
+		var tfx = (fl & 1) != 0, tfy = (fl & 2) != 0;
+		var nt = tfy ? ht.sub(0, cutPx, ht.width, Std.int(ht.height) - cutPx)
+			: ht.sub(0, 0, ht.width, Std.int(ht.height) - cutPx);
+		if( tfx ) nt.flipX();
+		if( tfy ) nt.flipY();
+		// flipX/flipY 已把 dx/dy 写成 -(h−c) — 按原偏移还原 (原码 flip 后 +=height 同理归零)
+		nt.dx = ht.dx;
+		nt.dy = ht.dy;
+		return nt;
+	}
+
 	inline function getPartBitmap(i:Int):h2d.Bitmap {
 		while( i >= partPool.length ) {
 			var b = new h2d.Bitmap(null, this);
@@ -274,8 +294,8 @@ class FighterSprite extends h2d.Object {
 		return partPool[i];
 	}
 
-	/** 头部/五官合成 (忠实移植 characterRenderer.ts) */
-	function renderHeadFace(f:CharGraphicFrame, emit:(h2d.Tile, Float, Float)->Void) {
+	/** 头部/五官合成 (忠实移植 characterRenderer.ts); emit 末参 = 翻转标志位 (1=flipX, 2=flipY) */
+	function renderHeadFace(f:CharGraphicFrame, emit:(h2d.Tile, Float, Float, Int)->Void) {
 		if( f.parts.length == 0 ) return;
 		var p0 = f.parts[0];
 		var flagByte3 = f.flags.length > 3 ? f.flags[3] : 0;
@@ -302,7 +322,7 @@ class FighterSprite extends h2d.Object {
 				t.flipY();
 				t.dy += t.height;
 			}
-			emit(t, headBaseX, rawHeadY);
+			emit(t, headBaseX, rawHeadY, (effHeadFlipX ? 1 : 0) | (effHeadFlipY ? 2 : 0));
 			return;
 		}
 		// CASE A: 普通表情 (Face.bmp 内嵌调色板)
@@ -333,7 +353,7 @@ class FighterSprite extends h2d.Object {
 						t.flipY();
 						t.dy += t.height;
 					}
-					emit(t, headBaseX + destCol * 8, headBaseY + destRow * 8);
+					emit(t, headBaseX + destCol * 8, headBaseY + destRow * 8, (effHeadFlipX ? 1 : 0) | (effHeadFlipY ? 2 : 0));
 				}
 			}
 		}
@@ -369,7 +389,7 @@ class FighterSprite extends h2d.Object {
 						t.flipY();
 						t.dy += t.height;
 					}
-					emit(t, headBaseX + destCol * 8, headBaseY + destRow * 8);
+					emit(t, headBaseX + destCol * 8, headBaseY + destRow * 8, (effHeadFlipX ? 1 : 0) | (effHeadFlipY ? 2 : 0));
 				}
 			}
 		}

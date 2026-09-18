@@ -85,10 +85,6 @@ class CpuBrain {
 		return Math.abs(dy) <= 5 || Math.abs(dx) > 24;
 	}
 
-	inline function steerX(inp:PlayerInput, toward:Int, dx:Float, dy:Float) {
-		if( toward != 0 && shouldSteerX(dx, dy) ) setJoystickToward(inp, toward);
-	}
-
 	/** 模式 3 目标仍可捡: 躺地、未持、type12 须 0x85 */
 	inline function weaponIntentValid(w:WeaponEnt):Bool {
 		return w != null && w.active && w.state == WeaponEnt.LIE
@@ -227,7 +223,7 @@ class CpuBrain {
 			var gz = goalZ();
 			// 卡住脱困按寻路转向点 (非目标直线) — 跳链/绕行方向解困
 			var swp = pathStep(gx, goalY());
-			var stoward = swp != null ? (swp.x > fighter.x ? 1 : (swp.x < fighter.x ? -1 : 0))
+			var stoward = swp != null ? (swp.cx > pfSrcCx ? 1 : (swp.cx < pfSrcCx ? -1 : 0))
 				: (gx > fighter.x ? 1 : (gx < fighter.x ? -1 : 0));
 			if( stoward == 0 ) stoward = fighter.facing > 0 ? 1 : -1;
 			var stuckLedge = swp != null
@@ -239,7 +235,7 @@ class CpuBrain {
 				if( swp != null ) markPathJump(swp.cell);
 				startClimbJump(inp, swp != null && swp.jump != 0 ? swp.jump : stoward);
 			} else if( target != null || (mode == 3 && targetWeapon != null) || (mode == 4 && targetItem != null) ) {
-				var vdy = (swp != null ? swp.y : goalY()) - fighter.y;
+				var vdy = swp != null ? (swp.cy - pfSrcCy) * 8 : goalY() - fighter.y;
 				if( vdy < -5 ) { inp.up = true; stuckYDir = -1; }
 				else if( vdy > 5 ) { inp.down = true; stuckYDir = 1; }
 				else {
@@ -474,19 +470,24 @@ class CpuBrain {
 				var idy = targetItem.y - f.y;
 				var idist = Math.abs(idx);
 				var itoward = idx > 0 ? 1 : (idx < 0 ? -1 : 0);
-				// 寻路首步 (同主接近): 道具被高墙/沟壑挡时沿出口位绕行
+				// 寻路转向点 (同主接近): 道具被高墙/沟壑挡时沿出口位绕行;
+				// 转向轴格粒度 — 转向点同列不写 X、同行不写 Y
 				var wpi = pathStep(targetItem.x, targetItem.y);
-				var sidx = wpi != null ? wpi.x - f.x : idx;
-				var sidy = wpi != null ? wpi.y - f.y : idy;
-				var siToward = sidx > 0 ? 1 : (sidx < 0 ? -1 : 0);
-				if( Math.abs(idy) <= 5 || idist > 24 ) faceToward(siToward);
-
-				if( Math.abs(sidy) > 4 ) {
-					if( sidy > 0 ) inp.down = true else inp.up = true;
+				var axI = 0, ayI = 0;
+				if( wpi != null ) {
+					axI = wpi.cx > pfSrcCx ? 1 : (wpi.cx < pfSrcCx ? -1 : 0);
+					ayI = wpi.cy > pfSrcCy ? 1 : (wpi.cy < pfSrcCy ? -1 : 0);
+				} else {
+					ayI = Math.abs(idy) > 4 ? (idy > 0 ? 1 : -1) : 0;
+					axI = (Math.abs(idy) <= 5 || idist > 24) ? itoward : 0;
+				}
+				if( axI != 0 ) faceToward(axI);
+				if( ayI != 0 ) {
+					if( ayI > 0 ) inp.down = true else inp.up = true;
 				}
 				var itemHigher = targetItem.z < f.wz - 300;
-				var itemLedge = ledgeStepVec(sidx, sidy, wpi != null ? Std.int(pfApex) : 32) >= 8
-					|| hazardAheadVec(sidx, sidy);
+				var itemLedge = ledgeStepVec(axI * 8.0, ayI * 8.0, wpi != null ? Std.int(pfApex) : 32) >= 8
+					|| hazardAheadVec(axI * 8.0, ayI * 8.0);
 				if( wpi != null && wpi.jump != 0 && holdABLeft == 0 && dashCooldown == 0 && jumpLandsOk() ) {
 					markPathJump(wpi.cell);
 					startClimbJump(inp, wpi.jump);
@@ -494,12 +495,11 @@ class CpuBrain {
 				}
 				if( (itemLedge || (wpi == null && itemHigher)) && (wpi != null || idist > 10) && holdABLeft == 0 && dashCooldown == 0 && jumpLandsOk() ) {
 					if( wpi != null ) markPathJump(wpi.cell);
-					startClimbJump(inp, siToward != 0 ? siToward : f.facing);
+					startClimbJump(inp, axI != 0 ? axI : f.facing);
 					return;
 				}
 				if( idist > 10 ) {
-					if( Math.abs(sidy) <= 5 || idist > 24 )
-						setJoystickToward(inp, siToward);
+					setJoystickToward(inp, axI);
 					if( !itemHigher && idist > 40 && Math.random() < 0.25 ) inp.dashed = true;
 				} else if( !itemHigher ) {
 					// 到达道具处，输入拾取 (原版: 奔跑按C, 通常按A)
@@ -516,15 +516,23 @@ class CpuBrain {
 		var dist = Math.abs(dx);
 		var toward = dx > 0 ? 1 : (dx < 0 ? -1 : 0);
 		var dy = t.y - f.y;
-		// 寻路首步 (C sub_42142F BFS + sub_4219B1 回溯): 直通被高墙/沟壑挡时沿出口位
+		// 寻路转向点 (C sub_42142F BFS + sub_4219B1 回溯): 直通被高墙/沟壑挡时沿出口位
 		// 绕行 (斜坡走通/跳链跨沟) — 转向点取代直线, 不再对墙连跳
 		var wp = pathStep(t.x, t.y);
-		var sdx = wp != null ? wp.x - f.x : dx;
-		var sdy = wp != null ? wp.y - f.y : dy;
-		var sToward = sdx > 0 ? 1 : (sdx < 0 ? -1 : 0);
-		// 2.5D 纵向对齐 (C 19489-19506: |Δy|>500 = 5px 才写 +142; 无滞回) — 按转向点纵深
-		if( Math.abs(sdy) > 5 ) {
-			if( sdy > 0 ) inp.down = true else inp.up = true;
+		// 转向轴 (C L19151-19159: 有路径时摇杆差 = 转向点格 − 自身格 → 格粒度 sign:
+		//  转向点同列不写 X、同行不写 Y — x 相近的移动目标不再 ±1px 换向微抖,
+		//  行差必写 Y → 纵深收敛不再被水平首步饿死); 无路径回退旧死区语义
+		var axX = 0, axY = 0;
+		if( wp != null ) {
+			axX = wp.cx > pfSrcCx ? 1 : (wp.cx < pfSrcCx ? -1 : 0);
+			axY = wp.cy > pfSrcCy ? 1 : (wp.cy < pfSrcCy ? -1 : 0);
+		} else {
+			// 2.5D 纵向对齐 (C 19489-19506: |Δy|>500 = 5px 才写 +142; 无滞回)
+			if( Math.abs(dy) > 5 ) axY = dy > 0 ? 1 : -1;
+			if( shouldSteerX(dx, dy) ) axX = toward;
+		}
+		if( axY != 0 ) {
+			if( axY > 0 ) inp.down = true else inp.up = true;
 		}
 		// 踩体 69 入口要 v58>0; 贴身倒地 44/45 时按下来上骑
 		if( (t.actionId == Aids.HELD_FRONT || t.actionId == Aids.HELD_SIDE)
@@ -534,8 +542,9 @@ class CpuBrain {
 		// 目标在高台上（wz 高度差 >= 3px / 300 刻度）：主动起跳登台
 		var isTargetHigher = t.wz < f.wz - 300;
 		// 台阶 8..maxRise 或前方危险地形 (rawTerrain 9/14/15 → damageFloorId≥4) 均触发跳
-		var atLedge = ledgeStepVec(sdx, sdy, wp != null ? Std.int(pfApex) : 32) >= 8
-			|| hazardAheadVec(sdx, sdy);
+		// — 探针沿摇杆向量 (C: self+vel+4px×摇杆); 转向点同列时 x 探针分量为 0 → 纯纵向
+		var atLedge = ledgeStepVec(axX * 8.0, axY * 8.0, wp != null ? Std.int(pfApex) : 32) >= 8
+			|| hazardAheadVec(axX * 8.0, axY * 8.0);
 
 		// 首步为跳链 → 满跳跨沟/登台 (C L19362-19378: 路径首边是跳链时 +147=2 满跳)
 		// jumpLandsOk: 预测落点仍属坑/伤害线则本 tick 不起跳 (C sub_4244B5 前置,
@@ -550,8 +559,8 @@ class CpuBrain {
 			// 奔跑中: 维持分支不吃方向 (11421-11437) — 冲过目标/贴身时急停或出冲刺技
 			var runDir = f.velX > 0 ? 1 : -1;
 			var passed = (runDir > 0 && t.x < f.x) || (runDir < 0 && t.x > f.x);
-			// 寻路转向点被冲过也算过头 (路线折返时不再冲过拐点撞墙)
-			var wpassed = wp != null && ((runDir > 0 && wp.x < f.x - 2) || (runDir < 0 && wp.x > f.x + 2));
+			// 寻路转向点被冲过也算过头 (格粒度: runDir 方向上 tp 列已落后 → 急停)
+			var wpassed = wp != null && ((runDir > 0 && wp.cx < pfSrcCx) || (runDir < 0 && wp.cx > pfSrcCx));
 			var runLedge = ledgeStepVec(runDir * 8.0, 0, wp != null ? Std.int(pfApex) : 32) >= 8
 				|| hazardAheadVec(runDir * 8.0, 0);
 			// 冲向高处目标/前方高台时接近直接起跳 (寻路可达时仅按前方实台阶, 不限目标距)
@@ -573,7 +582,7 @@ class CpuBrain {
 
 		if( f.actionId == Aids.GUARD ) {
 			// 对峙按 C 期间只走位 (A 沿会被管线解释为 A+C 抓投)
-			if( dist > 26 ) steerX(inp, sToward, sdx, sdy);
+			if( dist > 26 ) setJoystickToward(inp, axX);
 			return;
 		}
 
@@ -583,7 +592,7 @@ class CpuBrain {
 		if( (atLedge || (wp == null && isTargetHigher)) && (wp != null || dist < 120) ) {
 			if( holdABLeft == 0 && dashCooldown == 0 && jumpLandsOk() ) {
 				if( wp != null ) markPathJump(wp.cell);
-				startClimbJump(inp, sToward != 0 ? sToward : f.facing);
+				startClimbJump(inp, axX != 0 ? axX : f.facing);
 				return;
 			}
 		}
@@ -593,7 +602,7 @@ class CpuBrain {
 			inp.pressedSelect = true;
 			if( Math.random() < 0.5 ) { inp.pressedA = true; inp.aDown = true; }
 			else { inp.pressedB = true; inp.bDown = true; }
-			if( dist >= 10 ) steerX(inp, toward, dx, dy);
+			if( dist >= 10 ) setJoystickToward(inp, axX);
 			return;
 		}
 
@@ -603,17 +612,17 @@ class CpuBrain {
 			// 冲刺方向按寻路转向点 — 直线被高墙/沟壑挡时沿路径冲, 不撞墙/传送格;
 			// jumpLandsOk: 预测落点在坑/伤害线内时不起跳 (场景6 冲刺过早入坑根修)
 			if( holdABLeft == 0 && dashCooldown == 0 && Math.random() < 0.10 && jumpLandsOk() ) {
-				startDashAttack(inp, shouldSteerX(sdx, sdy) ? sToward : 0, Math.random() < 0.5 ? 3 : 8);
+				startDashAttack(inp, axX, Math.random() < 0.5 ? 3 : 8);
 			} else {
-				steerX(inp, sToward, sdx, sdy);
+				setJoystickToward(inp, axX);
 			}
 			return;
 		}
 		if( dist > 20 ) {
 			// 中距离: 接近为主 + 奔跑合成 (双击缓冲 dashed); 严禁高频起跳
-			if( shouldSteerX(sdx, sdy) ) {
-				faceToward(sToward);
-				setJoystickToward(inp, sToward);
+			if( axX != 0 ) {
+				faceToward(axX);
+				setJoystickToward(inp, axX);
 				if( dist > 40 && Math.random() < 0.25 ) {
 					inp.dashed = true; // 奔跑接近
 				} else if( dist <= 36 && Math.random() < 0.15 ) {
@@ -626,9 +635,9 @@ class CpuBrain {
 		// 但寻路活着时"对齐纵深"=沿转向点走 — raw dx≈0 落死区时首步横移不被早退吞掉
 		// (玩家站正上方高台, 路线要求先横走上坡: 旧码 |dy|>5 空转 → 冻结顶墙)
 		if( Math.abs(dy) > 5 ) {
-			if( wp != null && shouldSteerX(sdx, sdy) ) {
-				faceToward(sToward);
-				setJoystickToward(inp, sToward);
+			if( axX != 0 ) {
+				faceToward(axX);
+				setJoystickToward(inp, axX);
 			}
 			return;
 		}
@@ -686,20 +695,26 @@ class CpuBrain {
 		var wdy = w.y - f.wy;
 		var wdz = w.z - f.wz;
 		var wtoward = wdx > 0 ? 1 : (wdx < 0 ? -1 : 0);
-		if( Math.abs(wdy) > 400 ) {
-			if( wdy > 0 ) inp.down = true else inp.up = true;
+		// 寻路转向点 (同主接近): 武器被高墙/沟壑挡时沿出口位绕行; 首步跳链 → 满跳;
+		// 转向轴格粒度 — 转向点同列不写 X、同行不写 Y
+		var wpw = pathStep(w.x / 100, w.y / 100);
+		var axW = 0, ayW = 0;
+		if( wpw != null ) {
+			axW = wpw.cx > pfSrcCx ? 1 : (wpw.cx < pfSrcCx ? -1 : 0);
+			ayW = wpw.cy > pfSrcCy ? 1 : (wpw.cy < pfSrcCy ? -1 : 0);
+		} else {
+			ayW = Math.abs(wdy) > 400 ? (wdy > 0 ? 1 : -1) : 0;
+			axW = pickupShouldSteerX(wdx, wdy) ? wtoward : 0;
+		}
+		if( ayW != 0 ) {
+			if( ayW > 0 ) inp.down = true else inp.up = true;
 		}
 		var inPickup = Math.abs(wdx) <= 800 && Math.abs(wdy) <= 500 && Math.abs(wdz) <= 600;
 		var inApproach = Math.abs(wdx) <= 7 * 800 && Math.abs(wdy) <= 5 * 800 && Math.abs(wdz) <= 3 * 800;
-		var steerX = pickupShouldSteerX(wdx, wdy) && !inPickup;
+		var steerXw = (wpw != null ? axW != 0 : pickupShouldSteerX(wdx, wdy)) && !inPickup;
 		var weaponHigher = w.z < f.wz - 300;
-		// 寻路首步 (同主接近): 武器被高墙/沟壑挡时沿出口位绕行; 首步跳链 → 满跳
-		var wpw = pathStep(w.x / 100, w.y / 100);
-		var swdx = wpw != null ? wpw.x * 100 - f.wx : wdx;
-		var swdy = wpw != null ? wpw.y * 100 - f.wy : wdy;
-		var swToward = swdx > 0 ? 1 : (swdx < 0 ? -1 : 0);
-		var atLedge = ledgeStepVec(swdx, swdy, wpw != null ? Std.int(pfApex) : 32) >= 8
-			|| hazardAheadVec(swdx, swdy);
+		var atLedge = ledgeStepVec(axW * 8.0, ayW * 8.0, wpw != null ? Std.int(pfApex) : 32) >= 8
+			|| hazardAheadVec(axW * 8.0, ayW * 8.0);
 		if( wpw != null && wpw.jump != 0 && holdABLeft == 0 && dashCooldown == 0 && jumpLandsOk() ) {
 			markPathJump(wpw.cell);
 			startClimbJump(inp, wpw.jump);
@@ -709,7 +724,7 @@ class CpuBrain {
 		if( !inPickup && (atLedge || (wpw == null && weaponHigher)) && holdABLeft == 0 && dashCooldown == 0 && jumpLandsOk()
 			&& (atLedge || Math.abs(wdx) <= 12000) ) {
 			if( wpw != null ) markPathJump(wpw.cell);
-			var jdir = swToward != 0 ? swToward : f.facing;
+			var jdir = axW != 0 ? axW : f.facing;
 			if( f.actionId == Aids.RUN ) jdir = f.facing;
 			startClimbJump(inp, jdir);
 			return;
@@ -717,10 +732,10 @@ class CpuBrain {
 		if( f.actionId == Aids.RUN ) {
 			var runDir = f.velX > 0 ? 1 : (f.velX < 0 ? -1 : f.facing);
 			var passed = (runDir > 0 && wdx < 0) || (runDir < 0 && wdx > 0);
-			// 寻路转向点被冲过也算过头
-			var wpassed = wpw != null && ((runDir > 0 && wpw.x * 100 < f.wx - 200) || (runDir < 0 && wpw.x * 100 > f.wx + 200));
-			if( passed || wpassed || inPickup || !steerX ) setJoystickReverse(inp);
-			else setJoystickToward(inp, swToward);
+			// 寻路转向点列被冲过也算过头 (格粒度)
+			var wpassed = wpw != null && ((runDir > 0 && wpw.cx < pfSrcCx) || (runDir < 0 && wpw.cx > pfSrcCx));
+			if( passed || wpassed || inPickup || !steerXw ) setJoystickReverse(inp);
+			else setJoystickToward(inp, axW);
 			if( inApproach && !weaponHigher ) { inp.cDown = true; inp.pressedC = true; }
 			return;
 		}
@@ -728,9 +743,9 @@ class CpuBrain {
 			inp.aDown = true;
 			if( inPickup ) inp.pressedA = true;
 		}
-		if( steerX ) {
-			faceToward(swToward);
-			setJoystickToward(inp, swToward);
+		if( steerXw ) {
+			faceToward(axW);
+			setJoystickToward(inp, axW);
 		}
 	}
 
@@ -859,11 +874,12 @@ class CpuBrain {
 		pfPendAge = 0;
 	}
 
-	/** BFS 首步格 (C sub_42142F 填 +52 代价 / sub_4219B1 回溯首拐点):
-	 *  返回 {x,y,jump,cell} = 首步格中心世界 px + 跳链方向 (0 非跳链 / ±1) + 格索引;
+	/** BFS 转向点 (C sub_42142F 填 +52 代价 / sub_4219B1 回溯):
+	 *  返回 {x,y,cx,cy,jump,cell} = 转向点格中心世界 px + 转向点格 + 首步跳链方向
+	 *  (0 非跳链 / ±1) + 首步格索引。转向点 = 距自身最近的首拐点 (直线路径即目标格);
 	 *  相机外格 (斗士被钳 [camX+8,camX+311]) 与跳失败封禁边不参与扩展;
-	 *  目标不可达/同格/无图 → null (回退直线行为)。 */
-	function pathStep(gxPx:Float, gyPx:Float):{x:Float, y:Float, jump:Int, cell:Int} {
+	 *  目标不可达/同格/无图/链断 → null (回退直线行为)。 */
+	function pathStep(gxPx:Float, gyPx:Float):{x:Float, y:Float, cx:Int, cy:Int, jump:Int, cell:Int} {
 		if( !buildGrid() ) return null;
 		var cols = pfCols, rows = pfRows, n = cols * rows;
 		var b = fighter.battle;
@@ -926,10 +942,61 @@ class CpuBrain {
 			if( l1 != 0 ) push(c + l1, true);
 		}
 		if( pfCost[dst] == 0 ) return null;
-		var c = dst;
-		while( pfCost[c] > 2 ) c = pfFrom[c];
-		var jump = pfViaLink[c] ? (c - src > 0 ? 1 : -1) : 0;
-		return { x: (c % cols) * 8 + 4, y: Std.int(c / cols) * 8 + 4, jump: jump, cell: c };
+		// C sub_4219B1 回溯: 目标格沿 cost-1 递减走回源格。每步候选 = 8 邻格 (反向
+		// 出口位须通) + 跳链来源格, 取 |候选-目标|+|候选-自身| 最小者, 同分按 k 序
+		// (0:L 1:R 2:TL 3:TR 5:BL 6:BR 7:T 8:B, 跳链在后); 方向变化/跳链处记转向点
+		// (+36/+40, 覆盖语义) → 终值 = 距自身最近的首拐点 (直线路径 = 目标格)。
+		// 与我队列 BFS 的 pfFrom 首邻格不同 — C 回溯同分偏向对角, x 相近 y 有差的
+		// 移动目标不再得到水平首步 (不再只推 x 不走 y 的左右微抖)
+		var cx = gcx, cy = gcy, cost = pfCost[dst];
+		var tpCx = gcx, tpCy = gcy;
+		var hop = dst, hopLink = 0;
+		var lastDir = -1, guard = 0;
+		while( (cx != scx || cy != scy) && cost > 1 && guard++ < 512 ) {
+			var cur = cy * cols + cx;
+			var bk = -1, bs = 0x7FFFFFFF, bx = 0, by = 0, bl = 0;
+			for( k in 0...9 ) {
+				if( k == 4 ) continue;
+				var dxk = (k == 1 || k == 3 || k == 6) ? 1 : ((k == 0 || k == 2 || k == 5) ? -1 : 0);
+				var dyk = (k == 5 || k == 6 || k == 8) ? 1 : ((k == 2 || k == 3 || k == 7) ? -1 : 0);
+				var nx = cx + dxk, ny = cy + dyk;
+				if( nx < 0 || ny < 0 || nx >= cols || ny >= rows ) continue;
+				var nc = ny * cols + nx;
+				if( pfCost[nc] != cost - 1 ) continue;
+				// 候选→当前方向的出口位须通 (C v46[k] 反向位映射: L→R, R→L, TL→BR...)
+				var back = switch( k ) {
+					case 0: 2; case 1: 8; case 2: 32; case 3: 64;
+					case 5: 16; case 6: 128; case 7: 4; default: 1;
+				};
+				if( (pfExit[nc] & back) == 0 ) continue;
+				// 封禁边在 trace 同样无效 (填充时已跳过, 回溯不复活)
+				var unban = pfBan.get(nc * n + cur);
+				if( unban != null && unban > pfTick ) continue;
+				var s = Std.int(Math.abs(nx - gcx) + Math.abs(ny - gcy) + Math.abs(nx - scx) + Math.abs(ny - scy));
+				if( bk < 0 || s < bs ) { bk = k; bs = s; bx = nx; by = ny; bl = 0; }
+			}
+			// 跳链候选: 当前格若经跳链入队, 起跳格 (pfFrom) 即 cost-1 前驱 (C 读 +60)
+			if( pfViaLink[cur] ) {
+				var nc = pfFrom[cur];
+				if( pfCost[nc] == cost - 1 ) {
+					var unban = pfBan.get(nc * n + cur);
+					if( unban == null || unban <= pfTick ) {
+						var nx = nc % cols, ny = Std.int(nc / cols);
+						var s = Std.int(Math.abs(nx - gcx) + Math.abs(ny - gcy) + Math.abs(nx - scx) + Math.abs(ny - scy));
+						if( bk < 0 || s < bs ) { bk = 9; bs = s; bx = nx; by = ny; bl = cur - nc; }
+					}
+				}
+			}
+			if( bk < 0 ) break;
+			if( bk != lastDir || bk >= 9 ) { tpCx = cx; tpCy = cy; lastDir = bk; }
+			hop = cur; hopLink = bl; // 覆盖语义 → 循环末次 = 源邻格 = 前向首步
+			cx = bx; cy = by; cost--;
+		}
+		if( cx != scx || cy != scy ) return null; // 链断: 回溯未达源格 (封禁/边界) 按不可达
+		return {
+			x: tpCx * 8 + 4, y: tpCy * 8 + 4, cx: tpCx, cy: tpCy,
+			jump: hopLink != 0 ? (hopLink > 0 ? 1 : -1) : 0, cell: hop
+		};
 	}
 
 	/** 前方地面相对本格的抬升 (px). C 19539-19563: 探测自身+速度+4px×摇杆,

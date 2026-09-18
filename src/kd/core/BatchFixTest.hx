@@ -1161,7 +1161,9 @@ class BatchFixTest {
 			cpu.input = new PlayerInput(0);
 			@:privateAccess brain.target = target;
 			brain.tick();
-			check("高墙目标: 不再起跳 (无 aDown/bDown)", !cpu.input.aDown && !cpu.input.bDown);
+			// 转向点回溯后首步=楼梯首阶 (16px 对角步) → 起跳上阶为正确行为;
+			// 关键是方向朝坡道 (左), 不朝右撞 88px 高墙
+			check("高墙目标: 不向墙侧推杆 (无 right)", !cpu.input.right);
 			check("高墙目标: 按转向点走向路径 (left|up)", cpu.input.left || cpu.input.up);
 			kd.core.Config.comboMove = savedCombo2;
 
@@ -1393,6 +1395,94 @@ class BatchFixTest {
 			brain7.tick();
 			kd.core.Config.comboMove = savedCombo7;
 			check("落点过坑 → A+B 起跳放行", cpu7.input.aDown && cpu7.input.bDown);
+		}
+
+		// 37h. 水面截断覆盖颜面/头部 + 被举者截断清除 + x同列y异行寻路纵深收敛
+		{
+			// cropTileBottom: 颜面/头部瓦片底部截断 (fl: 1=flipX 2=flipY)
+			var ft = h2d.Tile.fromColor(0, 8, 8);
+			var c0 = kd.gfx.FighterSprite.cropTileBottom(ft, 3, 0);
+			check("颜面瓦片截底 3px → 高 5", c0 != null && c0.height == 5);
+			var fy = h2d.Tile.fromColor(0, 8, 8);
+			fy.flipY(); fy.dy += fy.height; // emit 点同款翻转序列
+			var c2 = kd.gfx.FighterSprite.cropTileBottom(fy, 3, 2);
+			check("flipY 颜面瓦片截底 → 高5 且 dy 保持顶对齐", c2 != null && c2.height == 5 && c2.dy == fy.dy);
+			var fx2 = h2d.Tile.fromColor(0, 8, 8);
+			fx2.flipX(); fx2.dx += fx2.width;
+			var c1 = kd.gfx.FighterSprite.cropTileBottom(fx2, 2, 1);
+			check("flipX 颜面瓦片截底 → 高6 且 dx 还原", c1 != null && c1.height == 6 && c1.dx == fx2.dx);
+
+			// 被举者截断清除: 泡水 drawOmit=8 被举到头顶 → 按新位重算归 0
+			var cells8 = [];
+			for( cy8 in 0...2 ) for( cx8 in 0...25 ) cells8.push({
+				x: cx8, y: cy8, height: 0, terrainType: (cx8 == 10 && cy8 == 0) ? 11 : 0,
+				drawOmit: (cx8 == 10 && cy8 == 0) ? 8 : 0,
+				vx: 0, vy: 0, slope: 0, flags: 0, frictionA: 50, frictionB: 100,
+				damageFloorId: 0, hazardType: 0
+			});
+			var stMap8 = new StageMap({
+				version: 0, headerByte13: 0, widthInTiles: 25, heightInTiles: 2,
+				cells: cells8, damageFloors: StageData.DEFAULT_V0_DAMAGE_FLOORS
+			}, 200);
+			var b8 = new Battle();
+			b8.map = stMap8;
+			var carrier8 = new Fighter();
+			carrier8.battle = b8;
+			carrier8.wx = 16400; carrier8.wy = 1200; carrier8.wz = 0; // 干地 (20,1)
+			var victim8 = new Fighter();
+			victim8.battle = b8;
+			victim8.wx = 8400; victim8.wy = 400; victim8.wz = 0; // 水格 (10,0)
+			victim8.drawOmit = 8;
+			victim8.carriedBy = carrier8;
+			victim8.physics(stMap8, null);
+			check("被举者吸到头顶 (wz = 搬运者-24px)", victim8.wz == carrier8.wz - 2400);
+			check("被举者水中残留截断清除 (drawOmit=0)", victim8.drawOmit == 0);
+			victim8.carriedBy = null;
+
+			// x同列y异行: 目标与 CPU 同格列、纵深差 2 行 — 转向点同列不写 X、
+			// 行差必写 Y → 纯纵走收敛, 不再左右微抖 (sub_4219B1 转向点回溯)
+			var cells9 = [];
+			for( cy9 in 0...5 ) for( cx9 in 0...10 ) cells9.push({
+				x: cx9, y: cy9, height: 0, terrainType: 0, drawOmit: 0,
+				vx: 0, vy: 0, slope: 0, flags: 0, frictionA: 50, frictionB: 100,
+				damageFloorId: 0, hazardType: 0
+			});
+			var stMap9 = new StageMap({
+				version: 0, headerByte13: 0, widthInTiles: 10, heightInTiles: 5,
+				cells: cells9, damageFloors: StageData.DEFAULT_V0_DAMAGE_FLOORS
+			}, 80);
+			var b9 = new Battle();
+			b9.map = stMap9;
+			var cpu9 = new Fighter();
+			cpu9.battle = b9;
+			cpu9.jmp = 60;
+			cpu9.wx = 4400; cpu9.wy = 3600; cpu9.wz = 0; // 格 (5,4)
+			cpu9.actionId = Aids.IDLE;
+			cpu9.input = new PlayerInput(0);
+			var target9 = new Fighter();
+			target9.battle = b9;
+			target9.team = 1;
+			target9.actionId = Aids.IDLE;
+			target9.wx = 4400; target9.wy = 2000; target9.wz = 0; // 格 (5,2): dx=0 dy=-16
+			b9.fighters = [cpu9, target9];
+			var brain9 = new kd.fighter.CpuBrain(cpu9, 2);
+			@:privateAccess brain9.target = target9;
+			@:privateAccess brain9.decideTimer = 999;
+			var savedCombo9 = kd.core.Config.comboMove;
+			kd.core.Config.comboMove = false;
+			brain9.tick();
+			check("x同列y异行 → 纵深收敛 (up)", cpu9.input.up);
+			check("x同列y异行 → 不写左右 (不微抖)", !cpu9.input.left && !cpu9.input.right);
+			// 目标在格内左右移动 (±3px, 仍格5) → 转向点不变 → 始终只推 up
+			var wobbled = false;
+			for( i in 0...8 ) {
+				target9.wx = 4400 + (i % 2 == 0 ? 300 : -300);
+				cpu9.input = new PlayerInput(0);
+				brain9.tick();
+				if( cpu9.input.left || cpu9.input.right ) wobbled = true;
+			}
+			check("目标格内移动 → 不左右换向 (始终仅纵深)", !wobbled);
+			kd.core.Config.comboMove = savedCombo9;
 		}
 
 		// 38. 测试场景 12 工厂躲避球：生成在屏幕左外侧 (x < 0) 时不会被第一帧销毁

@@ -2719,7 +2719,7 @@ class Fighter {
 	 * @param fell  坠坑出局回调
 	 */
 	public function physics(st:kd.stage.StageMap, fell:Fighter->Void) {
-		if( carriedBy != null ) { syncCarried(); return; } // 被举: 坐标吸到搬运者头顶, 跳过地形 (sub_4126CE 17321)
+		if( carriedBy != null ) { syncCarried(st); return; } // 被举: 坐标吸到搬运者头顶, 跳过地形 (sub_4126CE 17321)
 		if( heldBy != null && !needsHeldPhysics() ) return; // 抓投锁定: 位置由 syncHeld 强制 (16823); dispX 随攻方
 		if( hitStop > 0 ) {          // +474 硬直: 物理全停 (16670-16671), 本 tick 无位移
 			dispX = 0;
@@ -3785,7 +3785,7 @@ class Fighter {
 	}
 
 	/** 被举同步 (sub_417780 18243-18250): 坐标=搬运者位 (头顶 24px), 速度全清, +388 随搬运者, 跳过地形 */
-	function syncCarried() {
+	function syncCarried(st:kd.stage.StageMap) {
 		var h = carriedBy;
 		wx = h.wx;
 		wy = h.wy;
@@ -3794,6 +3794,13 @@ class Fighter {
 		gravity = 0;
 		airborne = false;
 		dispX = h.dispX; // C +388=搬运者+388 (18243): 镜头贡献随搬运者
+		// +208 按头顶新位重算 — 旧码跳地形连 drawOmit 都不更新, 入水残留的截腿
+		// 会被举到空中还截着 (卧倒被举起悬空露断面); 高 24px 自然算回 0
+		if( st != null ) {
+			var cx = Std.int(wx / 100), cy = Std.int(wy / 100);
+			var g2 = st.groundPx(cx, cy);
+			updateDrawOmit(st, cx, cy, g2);
+		} else drawOmit = 0;
 	}
 
 	/** りばーす(+518) 属性值按 HP 比例放大 (sub_423AC3 23665-23700) */
