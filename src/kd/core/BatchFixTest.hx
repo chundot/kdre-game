@@ -1097,8 +1097,9 @@ class BatchFixTest {
 			var brain = new kd.fighter.CpuBrain(cpu, 2);
 			@:privateAccess brain.target = target;
 			brain.tick();
-			check("CpuBrain 面对高台目标激活跳跃输入 (aDown && bDown)", cpu.input.aDown && cpu.input.bDown);
-			check("CpuBrain 面对高台目标在起跳 tick 产生 pressedA && pressedB 边沿", cpu.input.pressedA && cpu.input.pressedB);
+			// C sub_42142F: 寻路可达 (平地) 时高度差本身不触发跳跃 — 仅实台阶/跳链起跳
+			check("CpuBrain 平地高差目标不空跳 (寻路可达)", !cpu.input.aDown && !cpu.input.bDown);
+			check("CpuBrain 平地高差目标仍走向目标 (right)", cpu.input.right);
 			cpu.input.aDown = cpu.input.bDown = false;
 			cpu.input.pressedA = cpu.input.pressedB = false;
 			cpu.input.left = cpu.input.right = false;
@@ -1110,8 +1111,81 @@ class BatchFixTest {
 			brain.mode = 3; brain.targetWeapon = wHigh;
 			cpu.wx = 10000; cpu.wz = 0; cpu.actionId = Aids.IDLE;
 			brain.navigate(cpu.input);
-			check("CpuBrain 高台躺地武器满跳登台 (A+B 不空挥拳)", cpu.input.aDown && cpu.input.bDown && cpu.input.right);
+			// C sub_42142F: 平地寻路可达 → 高差不触发空跳, 走向目标
+			check("CpuBrain 平地高台武器不空跳 (走向目标)", !cpu.input.aDown && !cpu.input.bDown && cpu.input.right);
 			kd.core.Config.comboMove = savedCombo;
+		}
+
+		// 37b. 寻路网格: 高墙挡路时 BFS 沿斜坡绕行 (C sub_424C9A 出口位 / sub_42142F BFS / sub_4219B1 首步)
+		{
+			var cells = [];
+			// 13列×3行 场景7式布局: 左块 x0-1 = 88px 平台(全纵深); row0 x2-6 = 88px 立面;
+			// row1 = 斜坡 88,88,80,72,...,8,0 (x2起每格 -8px); row2 x2+ = 地面
+			for( cy in 0...3 ) for( cx in 0...13 ) {
+				var hh = 0;
+				if( cx <= 1 ) hh = 22;
+				else if( cy == 0 && cx <= 6 ) hh = 22;
+				else if( cy == 1 ) hh = 22 - 2 * (cx - 1);
+				cells.push({
+					x: cx, y: cy, height: hh, terrainType: 0, drawOmit: 0, vx: 0, vy: 0, slope: 0,
+					flags: 0, frictionA: 50, frictionB: 100, damageFloorId: 0, hazardType: 0
+				});
+			}
+			var stMap = new StageMap({
+				version: 0, headerByte13: 0, widthInTiles: 13, heightInTiles: 3,
+				cells: cells, damageFloors: StageData.DEFAULT_V0_DAMAGE_FLOORS
+			}, 104);
+			var b = new Battle();
+			b.map = stMap;
+			var cpu = new Fighter();
+			cpu.battle = b;
+			cpu.jmp = 60; // 跳高天花板 ~39.6px: 8px 台阶可走, 88px 墙不可跳
+			cpu.wx = 8400; cpu.wy = 2000; // 格 (10,2) 地面
+			cpu.wz = 0;
+			var brain = new kd.fighter.CpuBrain(cpu, 2);
+			var wp = @:privateAccess brain.pathStep(4, 4); // 目标 = 平台格 (0,0) 中心
+			check("寻路高墙后返回首步 (斜坡绕行可达)", wp != null);
+			check("首步为可走边 (非跳链, 沿路径行)", wp != null && wp.jump == 0);
+			check("首步不向墙外越界 (y≤20 且 x≤84)", wp != null && wp.y <= 20 && wp.x <= 84);
+
+			// tick 级: 目标立高台时不再对墙连跳, 改按转向点纵深上坡
+			var savedCombo2 = kd.core.Config.comboMove;
+			kd.core.Config.comboMove = false;
+			var target = new Fighter();
+			target.battle = b;
+			target.team = 1;
+			target.actionId = Aids.IDLE;
+			target.wx = 400; target.wy = 400; target.wz = -8800; // 88px 平台上
+			b.fighters = [cpu, target];
+			cpu.actionId = Aids.IDLE;
+			cpu.input = new PlayerInput(0);
+			@:privateAccess brain.target = target;
+			brain.tick();
+			check("高墙目标: 不再起跳 (无 aDown/bDown)", !cpu.input.aDown && !cpu.input.bDown);
+			check("高墙目标: 按转向点走向路径 (left|up)", cpu.input.left || cpu.input.up);
+			kd.core.Config.comboMove = savedCombo2;
+
+			// 跳链: 单行地图中央一列立面 → 首步为跳链 (jump=+1)
+			var cells2 = [];
+			for( cx in 0...8 ) {
+				cells2.push({
+					x: cx, y: 0, height: cx == 5 ? 255 : 0, terrainType: 0, drawOmit: 0, vx: 0, vy: 0, slope: 0,
+					flags: 0, frictionA: 50, frictionB: 100, damageFloorId: 0, hazardType: 0
+				});
+			}
+			var stMap2 = new StageMap({
+				version: 0, headerByte13: 0, widthInTiles: 8, heightInTiles: 1,
+				cells: cells2, damageFloors: StageData.DEFAULT_V0_DAMAGE_FLOORS
+			}, 64);
+			var b2 = new Battle();
+			b2.map = stMap2;
+			var cpu2 = new Fighter();
+			cpu2.battle = b2;
+			cpu2.jmp = 60;
+			cpu2.wx = 3600; cpu2.wy = 400; // 格 (4,0), 紧邻墙左
+			var brain2 = new kd.fighter.CpuBrain(cpu2, 2);
+			var wp2 = @:privateAccess brain2.pathStep(60, 4); // 目标格 (7,0)
+			check("跳链首步跨墙 (jump=+1 落点格6)", wp2 != null && wp2.jump == 1 && wp2.x == 52);
 		}
 
 		// 38. 测试场景 12 工厂躲避球：生成在屏幕左外侧 (x < 0) 时不会被第一帧销毁

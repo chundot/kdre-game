@@ -48,6 +48,19 @@ class CpuBrain {
 	var stuckTicks:Int = 0;       // 脱困动作剩余 tick (§7.4-6 卡住复位近似: 跳越障/纵向绕行)
 	var stuckYDir:Int = 0;        // 卡住绕行纵向: -1 上 / 1 下, 持续持有避免每 tick 掷骰
 
+	// ---- 寻路网格 (C sub_42132D 分配 / sub_424C9A 出口位 / sub_425617 跳链 / sub_42142F BFS) ----
+	// 格 = 8×8px; 出口位掩码 U=1 R=2 D=4 L=8 UR=16 DR=32 DL=64 UL=128;
+	// 步升容差 = 跳高天花板 vz²/2g, 下坡任意; 对角须两翼基本向均通 (不削角)。
+	var pfCols = 0;
+	var pfRows = 0;
+	var pfExit:Array<Int> = null;      // +56 每格 8 向出口位
+	var pfLink:Array<Int> = null;      // +60 每格 2 条水平跳链 (格索引 delta, 0=无)
+	var pfCost:Array<Int> = null;      // +52 BFS 代价 (0=未达)
+	var pfFrom:Array<Int> = null;      // BFS 前驱
+	var pfViaLink:Array<Bool> = null;  // 该格经跳链抵达
+	var pfMap:kd.stage.StageMap = null;
+	var pfMapVer = -1;
+
 	/** AID 10/11 时 +412=0, 摇杆不改朝向 (sub_409273 12809-12818)。AI 从不写 +424。 */
 	inline function facingLocked():Bool {
 		var a = fighter.actionId;
@@ -430,20 +443,29 @@ class CpuBrain {
 				var idy = targetItem.y - f.y;
 				var idist = Math.abs(idx);
 				var itoward = idx > 0 ? 1 : (idx < 0 ? -1 : 0);
-				if( Math.abs(idy) <= 5 || idist > 24 ) faceToward(itoward);
+				// 寻路首步 (同主接近): 道具被高墙/沟壑挡时沿出口位绕行
+				var wpi = pathStep(targetItem.x, targetItem.y);
+				var sidx = wpi != null ? wpi.x - f.x : idx;
+				var sidy = wpi != null ? wpi.y - f.y : idy;
+				var siToward = sidx > 0 ? 1 : (sidx < 0 ? -1 : 0);
+				if( Math.abs(idy) <= 5 || idist > 24 ) faceToward(siToward);
 
-				if( Math.abs(idy) > 4 ) {
-					if( idy > 0 ) inp.down = true else inp.up = true;
+				if( Math.abs(sidy) > 4 ) {
+					if( sidy > 0 ) inp.down = true else inp.up = true;
 				}
 				var itemHigher = targetItem.z < f.wz - 300;
-				var itemLedge = itoward != 0 && ledgeStepPx(itoward) >= 8;
-				if( (itemHigher || itemLedge) && idist > 10 && holdABLeft == 0 && dashCooldown == 0 ) {
-					startClimbJump(inp, itoward != 0 ? itoward : f.facing);
+				var itemLedge = ledgeStepVec(sidx, sidy) >= 8;
+				if( wpi != null && wpi.jump != 0 && holdABLeft == 0 && dashCooldown == 0 ) {
+					startClimbJump(inp, wpi.jump);
+					return;
+				}
+				if( (itemLedge || (wpi == null && itemHigher)) && idist > 10 && holdABLeft == 0 && dashCooldown == 0 ) {
+					startClimbJump(inp, siToward != 0 ? siToward : f.facing);
 					return;
 				}
 				if( idist > 10 ) {
-					if( Math.abs(idy) <= 5 || idist > 24 )
-						setJoystickToward(inp, itoward);
+					if( Math.abs(sidy) <= 5 || idist > 24 )
+						setJoystickToward(inp, siToward);
 					if( !itemHigher && idist > 40 && Math.random() < 0.25 ) inp.dashed = true;
 				} else if( !itemHigher ) {
 					// 到达道具处，输入拾取 (原版: 奔跑按C, 通常按A)
@@ -460,9 +482,15 @@ class CpuBrain {
 		var dist = Math.abs(dx);
 		var toward = dx > 0 ? 1 : (dx < 0 ? -1 : 0);
 		var dy = t.y - f.y;
-		// 2.5D 纵向对齐 (C 19489-19506: |Δy|>500 = 5px 才写 +142; 无滞回)
-		if( Math.abs(dy) > 5 ) {
-			if( dy > 0 ) inp.down = true else inp.up = true;
+		// 寻路首步 (C sub_42142F BFS + sub_4219B1 回溯): 直通被高墙/沟壑挡时沿出口位
+		// 绕行 (斜坡走通/跳链跨沟) — 转向点取代直线, 不再对墙连跳
+		var wp = pathStep(t.x, t.y);
+		var sdx = wp != null ? wp.x - f.x : dx;
+		var sdy = wp != null ? wp.y - f.y : dy;
+		var sToward = sdx > 0 ? 1 : (sdx < 0 ? -1 : 0);
+		// 2.5D 纵向对齐 (C 19489-19506: |Δy|>500 = 5px 才写 +142; 无滞回) — 按转向点纵深
+		if( Math.abs(sdy) > 5 ) {
+			if( sdy > 0 ) inp.down = true else inp.up = true;
 		}
 		// 踩体 69 入口要 v58>0; 贴身倒地 44/45 时按下来上骑
 		if( (t.actionId == Aids.HELD_FRONT || t.actionId == Aids.HELD_SIDE)
@@ -471,14 +499,21 @@ class CpuBrain {
 
 		// 目标在高台上（wz 高度差 >= 3px / 300 刻度）：主动起跳登台
 		var isTargetHigher = t.wz < f.wz - 300;
-		var atLedge = toward != 0 && ledgeStepPx(toward) >= 8;
+		var atLedge = ledgeStepVec(sdx, sdy) >= 8;
+
+		// 首步为跳链 → 满跳跨沟/登台 (C L19362-19378: 路径首边是跳链时 +147=2 满跳)
+		if( wp != null && wp.jump != 0 && holdABLeft == 0 && dashCooldown == 0 ) {
+			startClimbJump(inp, wp.jump);
+			return;
+		}
 
 		if( f.actionId == Aids.RUN ) {
 			// 奔跑中: 维持分支不吃方向 (11421-11437) — 冲过目标/贴身时急停或出冲刺技
 			var runDir = f.velX > 0 ? 1 : -1;
 			var passed = (runDir > 0 && t.x < f.x) || (runDir < 0 && t.x > f.x);
-			// 冲向高处目标/前方高台时接近直接起跳
-			if( (isTargetHigher || atLedge) && dist < 90 && holdABLeft == 0 && dashCooldown == 0 ) {
+			var runLedge = ledgeStepPx(runDir) >= 8;
+			// 冲向高处目标/前方高台时接近直接起跳 (寻路可达时仅按前方实台阶)
+			if( (runLedge || (wp == null && isTargetHigher)) && dist < 90 && holdABLeft == 0 && dashCooldown == 0 ) {
 				startClimbJump(inp, f.facing);
 				return;
 			}
@@ -494,14 +529,15 @@ class CpuBrain {
 
 		if( f.actionId == Aids.GUARD ) {
 			// 对峙按 C 期间只走位 (A 沿会被管线解释为 A+C 抓投)
-			if( dist > 26 ) steerX(inp, toward, dx, dy);
+			if( dist > 26 ) steerX(inp, sToward, sdx, sdy);
 			return;
 		}
 
 		// 常规行走中接近高台目标/前方 8..32px 台阶起跳登台 (C 19539-19563)
-		if( (isTargetHigher || atLedge) && dist < 120 ) {
+		// 寻路可达 (wp!=null) 时仅按前方实台阶起跳 — 高差本身不再触发对墙连跳
+		if( (atLedge || (wp == null && isTargetHigher)) && dist < 120 ) {
 			if( holdABLeft == 0 && dashCooldown == 0 ) {
-				startClimbJump(inp, toward != 0 ? toward : f.facing);
+				startClimbJump(inp, sToward != 0 ? sToward : f.facing);
 				return;
 			}
 		}
@@ -521,15 +557,15 @@ class CpuBrain {
 			if( holdABLeft == 0 && dashCooldown == 0 && Math.random() < 0.10 ) {
 				startDashAttack(inp, shouldSteerX(dx, dy) ? toward : 0, Math.random() < 0.5 ? 3 : 8);
 			} else {
-				steerX(inp, toward, dx, dy);
+				steerX(inp, sToward, sdx, sdy);
 			}
 			return;
 		}
 		if( dist > 20 ) {
 			// 中距离: 接近为主 + 奔跑合成 (双击缓冲 dashed); 严禁高频起跳
-			if( shouldSteerX(dx, dy) ) {
-				faceToward(toward);
-				setJoystickToward(inp, toward);
+			if( shouldSteerX(sdx, sdy) ) {
+				faceToward(sToward);
+				setJoystickToward(inp, sToward);
 				if( dist > 40 && Math.random() < 0.25 ) {
 					inp.dashed = true; // 奔跑接近
 				} else if( dist <= 36 && Math.random() < 0.15 ) {
@@ -601,11 +637,20 @@ class CpuBrain {
 		var inApproach = Math.abs(wdx) <= 7 * 800 && Math.abs(wdy) <= 5 * 800 && Math.abs(wdz) <= 3 * 800;
 		var steerX = pickupShouldSteerX(wdx, wdy) && !inPickup;
 		var weaponHigher = w.z < f.wz - 300;
-		var atLedge = wtoward != 0 && ledgeStepPx(wtoward) >= 8;
+		// 寻路首步 (同主接近): 武器被高墙/沟壑挡时沿出口位绕行; 首步跳链 → 满跳
+		var wpw = pathStep(w.x / 100, w.y / 100);
+		var swdx = wpw != null ? wpw.x * 100 - f.wx : wdx;
+		var swdy = wpw != null ? wpw.y * 100 - f.wy : wdy;
+		var swToward = swdx > 0 ? 1 : (swdx < 0 ? -1 : 0);
+		var atLedge = ledgeStepVec(swdx, swdy) >= 8;
+		if( wpw != null && wpw.jump != 0 && holdABLeft == 0 && dashCooldown == 0 ) {
+			startClimbJump(inp, wpw.jump);
+			return;
+		}
 		// 高台武器: 先满跳登台, 不能在脚下按 A 对着墙壁出拳 (C 19539 前方高台 A+B)
-		if( !inPickup && (weaponHigher || atLedge) && holdABLeft == 0 && dashCooldown == 0
+		if( !inPickup && (atLedge || (wpw == null && weaponHigher)) && holdABLeft == 0 && dashCooldown == 0
 			&& (atLedge || Math.abs(wdx) <= 12000) ) {
-			var jdir = wtoward != 0 ? wtoward : f.facing;
+			var jdir = swToward != 0 ? swToward : f.facing;
 			if( f.actionId == Aids.RUN ) jdir = f.facing;
 			startClimbJump(inp, jdir);
 			return;
@@ -614,7 +659,7 @@ class CpuBrain {
 			var runDir = f.velX > 0 ? 1 : (f.velX < 0 ? -1 : f.facing);
 			var passed = (runDir > 0 && wdx < 0) || (runDir < 0 && wdx > 0);
 			if( passed || inPickup || !steerX ) setJoystickReverse(inp);
-			else setJoystickToward(inp, wtoward);
+			else setJoystickToward(inp, swToward);
 			if( inApproach && !weaponHigher ) { inp.cDown = true; inp.pressedC = true; }
 			return;
 		}
@@ -623,8 +668,8 @@ class CpuBrain {
 			if( inPickup ) inp.pressedA = true;
 		}
 		if( steerX ) {
-			faceToward(wtoward);
-			setJoystickToward(inp, wtoward);
+			faceToward(swToward);
+			setJoystickToward(inp, swToward);
 		}
 	}
 
@@ -653,18 +698,132 @@ class CpuBrain {
 		return target != null ? target.wz : fighter.wz;
 	}
 
+	/** 寻路网格构建 (C sub_424C9A +56 出口位 / sub_425617 +60 跳链)。
+	 *  步升容差 = 跳高天花板 (vz=405+3*jmp/2, apex=vz*(vz/30)/2 → px); 下坡任意;
+	 *  对角须两翼基本向均通 + 同台阶规则 (不削角)。地图改写 (editVersion) 后重建。 */
+	function buildGrid():Bool {
+		var b = fighter.battle;
+		var map = b != null ? b.map : null;
+		if( map == null || map.data == null ) { pfExit = null; pfMap = null; return false; }
+		if( pfExit != null && pfMap == map && pfMapVer == map.editVersion ) return true;
+		pfMap = map; pfMapVer = map.editVersion;
+		var cols = map.data.widthInTiles, rows = map.data.heightInTiles;
+		pfCols = cols; pfRows = rows;
+		var n = cols * rows;
+		pfExit = [for( i in 0...n ) 0];
+		pfLink = [for( i in 0...n * 2 ) 0];
+		pfCost = [for( i in 0...n ) 0];
+		pfFrom = [for( i in 0...n ) 0];
+		pfViaLink = [for( i in 0...n ) false];
+		var vz = -fighter.jumpVz();
+		var apex = vz * Std.int(vz / 30) / 200; // 跳高天花板 px (C v20)
+		if( apex < 8 ) apex = 8;
+		// 格中心地面高 px; 哨兵 → -1e9 不可走 (C: wall/pit 格无出口位)
+		var h = [for( i in 0...n ) -1e9];
+		for( cy in 0...rows ) for( cx in 0...cols ) {
+			var g = map.groundPx(cx * 8 + 4, cy * 8 + 4);
+			if( g != kd.stage.StageMap.WALL && g != kd.stage.StageMap.PIT ) h[cy * cols + cx] = g;
+		}
+		for( cy in 0...rows ) for( cx in 0...cols ) {
+			var i = cy * cols + cx, hc = h[i];
+			if( hc <= -1e8 ) continue;
+			var m = 0;
+			if( cy > 0 && h[i - cols] > -1e8 && h[i - cols] - hc <= apex ) m |= 1;         // U
+			if( cx + 1 < cols && h[i + 1] > -1e8 && h[i + 1] - hc <= apex ) m |= 2;        // R
+			if( cy + 1 < rows && h[i + cols] > -1e8 && h[i + cols] - hc <= apex ) m |= 4;  // D
+			if( cx > 0 && h[i - 1] > -1e8 && h[i - 1] - hc <= apex ) m |= 8;               // L
+			if( (m & 3) == 3 && h[i - cols + 1] > -1e8 && h[i - cols + 1] - hc <= apex ) m |= 16;  // UR
+			if( (m & 6) == 6 && h[i + cols + 1] > -1e8 && h[i + cols + 1] - hc <= apex ) m |= 32;  // DR
+			if( (m & 12) == 12 && h[i + cols - 1] > -1e8 && h[i + cols - 1] - hc <= apex ) m |= 64; // DL
+			if( (m & 9) == 9 && h[i - cols - 1] > -1e8 && h[i - cols - 1] - hc <= apex ) m |= 128; // UL
+			pfExit[i] = m;
+		}
+		// 跳链 (+60): 基本向不通时, 水平扫 ±8 格取 ±apex 内首个可走落点 (C L19351)
+		for( cy in 0...rows ) for( cx in 0...cols ) {
+			var i = cy * cols + cx, hc = h[i];
+			if( hc <= -1e8 ) continue;
+			for( side in 0...2 ) {
+				var dx = side == 0 ? -1 : 1;
+				var ni = i + dx;
+				var inRow = ni >= cy * cols && ni < cy * cols + cols;
+				if( inRow && h[ni] > -1e8 && (pfExit[ni] & (side == 0 ? 2 : 8)) != 0 ) continue;
+				var found = 0;
+				for( s in 2...9 ) {
+					var nx = cx + dx * s;
+					if( nx < 0 || nx >= cols ) break;
+					var ch = h[cy * cols + nx];
+					if( ch <= -1e8 ) continue;          // 越坑/墙 (C: 越顶即断)
+					if( ch - hc > apex ) break;          // 目标高于跳跃力
+					found = cy * cols + nx - i; break;
+				}
+				pfLink[i * 2 + side] = found;
+			}
+		}
+		return true;
+	}
+
+	/** BFS 首步格 (C sub_42142F 填 +52 代价 / sub_4219B1 回溯首拐点):
+	 *  返回 {x,y,jump} = 首步格中心世界 px + 跳链方向 (0 非跳链 / ±1);
+	 *  目标不可达/同格/无图 → null (回退直线行为)。 */
+	function pathStep(gxPx:Float, gyPx:Float):{x:Float, y:Float, jump:Int} {
+		if( !buildGrid() ) return null;
+		var cols = pfCols, rows = pfRows, n = cols * rows;
+		var scx = Std.int(fighter.wx / 800), scy = Std.int(fighter.wy / 800);
+		if( scx < 0 ) scx = 0 else if( scx >= cols ) scx = cols - 1;
+		if( scy < 0 ) scy = 0 else if( scy >= rows ) scy = rows - 1;
+		var gcx = Std.int(gxPx / 8), gcy = Std.int(gyPx / 8);
+		if( gcx < 0 ) gcx = 0 else if( gcx >= cols ) gcx = cols - 1;
+		if( gcy < 0 ) gcy = 0 else if( gcy >= rows ) gcy = rows - 1;
+		var src = scy * cols + scx, dst = gcy * cols + gcx;
+		if( src == dst ) return null;
+		for( i in 0...n ) { pfCost[i] = 0; pfViaLink[i] = false; }
+		pfCost[src] = 1;
+		var q = [src];
+		var head = 0;
+		while( head < q.length ) {
+			var c = q[head++];
+			if( c == dst ) break;
+			var cc = pfCost[c], m = pfExit[c];
+			if( (m & 1) != 0 && pfCost[c - cols] == 0 ) { pfCost[c - cols] = cc + 1; pfFrom[c - cols] = c; q.push(c - cols); }
+			if( (m & 2) != 0 && pfCost[c + 1] == 0 ) { pfCost[c + 1] = cc + 1; pfFrom[c + 1] = c; q.push(c + 1); }
+			if( (m & 4) != 0 && pfCost[c + cols] == 0 ) { pfCost[c + cols] = cc + 1; pfFrom[c + cols] = c; q.push(c + cols); }
+			if( (m & 8) != 0 && pfCost[c - 1] == 0 ) { pfCost[c - 1] = cc + 1; pfFrom[c - 1] = c; q.push(c - 1); }
+			if( (m & 16) != 0 && pfCost[c - cols + 1] == 0 ) { pfCost[c - cols + 1] = cc + 1; pfFrom[c - cols + 1] = c; q.push(c - cols + 1); }
+			if( (m & 32) != 0 && pfCost[c + cols + 1] == 0 ) { pfCost[c + cols + 1] = cc + 1; pfFrom[c + cols + 1] = c; q.push(c + cols + 1); }
+			if( (m & 64) != 0 && pfCost[c + cols - 1] == 0 ) { pfCost[c + cols - 1] = cc + 1; pfFrom[c + cols - 1] = c; q.push(c + cols - 1); }
+			if( (m & 128) != 0 && pfCost[c - cols - 1] == 0 ) { pfCost[c - cols - 1] = cc + 1; pfFrom[c - cols - 1] = c; q.push(c - cols - 1); }
+			var l0 = pfLink[c * 2], l1 = pfLink[c * 2 + 1];
+			if( l0 != 0 && pfCost[c + l0] == 0 ) { pfCost[c + l0] = cc + 1; pfFrom[c + l0] = c; pfViaLink[c + l0] = true; q.push(c + l0); }
+			if( l1 != 0 && pfCost[c + l1] == 0 ) { pfCost[c + l1] = cc + 1; pfFrom[c + l1] = c; pfViaLink[c + l1] = true; q.push(c + l1); }
+		}
+		if( pfCost[dst] == 0 ) return null;
+		var c = dst;
+		while( pfCost[c] > 2 ) c = pfFrom[c];
+		var jump = pfViaLink[c] ? (c - src > 0 ? 1 : -1) : 0;
+		return { x: (c % cols) * 8 + 4, y: Std.int(c / cols) * 8 + 4, jump: jump };
+	}
+
 	/** 前方地面相对本格的抬升 (px). C 19539-19563: 探测自身+速度+4px×摇杆,
 	 *  v122=selfZ−地面z 落在 800..3200 则满跳; 无速度时查 4px 与下一格 8px. WALL/PIT 不计. */
-	function ledgeStepPx(toward:Int):Int {
+	inline function ledgeStepPx(toward:Int):Int {
+		return ledgeStepVec(toward * 8.0, 0);
+	}
+
+	/** 摇杆向量方向的地面抬升 (px): 探测 (self + 4/8px × 摇杆向量) 落点地面 —
+	 *  对角/纯纵向上台阶也命中 (C 探针取摇杆二维向量, 非仅水平)。8..32px → 满跳。 */
+	function ledgeStepVec(sdx:Float, sdy:Float):Int {
 		var b = fighter.battle;
-		if( b == null || b.map == null || toward == 0 ) return 0;
+		if( b == null || b.map == null ) return 0;
+		var vx = sdx > 0 ? 1 : (sdx < 0 ? -1 : 0);
+		var vy = sdy > 0 ? 1 : (sdy < 0 ? -1 : 0);
+		if( vx == 0 && vy == 0 ) return 0;
 		var xPx = Std.int(fighter.wx / 100);
 		var yPx = Std.int(fighter.wy / 100);
 		var gHere = b.map.groundPx(xPx, yPx);
 		if( gHere == StageMap.WALL || gHere == StageMap.PIT ) return 0;
 		var best = 0;
 		for( step in [4, 8] ) {
-			var gAhead = b.map.groundPx(xPx + toward * step, yPx);
+			var gAhead = b.map.groundPx(xPx + vx * step, yPx + vy * step);
 			if( gAhead == StageMap.WALL || gAhead == StageMap.PIT ) continue;
 			var d = gAhead - gHere;
 			if( d >= 8 && d <= 32 && d > best ) best = d;

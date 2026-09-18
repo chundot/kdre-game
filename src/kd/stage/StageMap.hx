@@ -18,6 +18,9 @@ import kd.parsers.Types;
 class StageMap {
 
 	public var data:StageMapData;
+
+	/** 地形改写版本号 (rewriteCell 自增) — CPU 寻路网格按此失效重建 (C: 地块改写后重建 +56/+60) */
+	public var editVersion:Int = 0;
 	public var stageW:Int;   // 背景宽 (px)
 	public var viewW = 496;
 	public var etcData:Null<StageEtcData>;
@@ -156,6 +159,7 @@ class StageMap {
 		if( height != -1 ) c.height = height;
 		if( slope != -1 ) c.slope = slope;
 		c.hazardType = StageData.deriveHazard(c.terrainType, c.vx, c.slope, c.damageFloorId);
+		editVersion++;
 	}
 
 	// =====================================================================
