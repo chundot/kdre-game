@@ -1485,6 +1485,114 @@ class BatchFixTest {
 			kd.core.Config.comboMove = savedCombo9;
 		}
 
+		// 37i. 场景7 大炮平台来回冲刺根修: RUN 按停止距离提前急停 + 近转向不冲刺
+		//      + 同列纵阶跳 toward=0 不写 X (纯纵跳不侧漂出窄台)
+		{
+			// 20x3 平地, (13-16,0-1) 高墙 (100px > apex 且宽 >跳链扫距) →
+			// (10,1)→(17,1) 只能绕 row2, 转向点 ~col12
+			var cells10 = [];
+			for( cy10 in 0...3 ) for( cx10 in 0...20 ) cells10.push({
+				x: cx10, y: cy10, height: (cx10 >= 13 && cx10 <= 16 && cy10 <= 1) ? 100 : 0,
+				terrainType: 0, drawOmit: 0, vx: 0, vy: 0, slope: 0, flags: 0,
+				frictionA: 50, frictionB: 100, damageFloorId: 0, hazardType: 0
+			});
+			var stMap10 = new StageMap({
+				version: 0, headerByte13: 0, widthInTiles: 20, heightInTiles: 3,
+				cells: cells10, damageFloors: StageData.DEFAULT_V0_DAMAGE_FLOORS
+			}, 160);
+			var b10 = new Battle();
+			b10.map = stMap10;
+			var cpu10 = new Fighter();
+			cpu10.battle = b10;
+			cpu10.jmp = 60;
+			cpu10.wx = 6000; cpu10.wy = 1200; cpu10.wz = 0; // 格 (7,1), 距转向列 ≥28px
+			cpu10.facing = 1;
+			cpu10.input = new PlayerInput(0);
+			var target10 = new Fighter();
+			target10.battle = b10;
+			target10.team = 1;
+			target10.actionId = Aids.IDLE;
+			target10.wx = 14000; target10.wy = 1200; target10.wz = 0; // 格 (17,1)
+			b10.fighters = [cpu10, target10];
+			var brain10 = new kd.fighter.CpuBrain(cpu10, 2);
+			@:privateAccess brain10.target = target10;
+			@:privateAccess brain10.decideTimer = 999;
+			var savedCombo10 = kd.core.Config.comboMove;
+			kd.core.Config.comboMove = false;
+
+			// 转向点确认在 ~col12 (绕墙下行拐点)
+			var wp10 = @:privateAccess brain10.pathStep(140, 12);
+			check("绕墙路径转向点落 col11-13", wp10 != null && wp10.cx >= 11 && wp10.cx <= 13 && wp10.jump == 0);
+
+			// RUN velX=200 → 停止距 60px > 距转向列 ~28-44px → 立即刹 (反向 left)
+			cpu10.actionId = Aids.RUN;
+			cpu10.velX = 200;
+			cpu10.input = new PlayerInput(0);
+			brain10.tick();
+			check("高速RUN近转向列 → 提前急停 (反向摇杆)", cpu10.input.left && !cpu10.input.right);
+			// velX=20 → 停止距 6px < 距转向列 ~28px → 不刹 (继续冲, 不写反向)
+			cpu10.velX = 20;
+			cpu10.input = new PlayerInput(0);
+			brain10.tick();
+			check("低速RUN距转向列 >停止距 → 不急停", !cpu10.input.left);
+
+			// 近转向不冲刺: 行走态转向点 X 距 16px <40 → dashed 永不写 (30 tick 全灭)
+			cpu10.actionId = Aids.IDLE;
+			cpu10.velX = 0;
+			var dashedAny = false;
+			for( i in 0...30 ) {
+				cpu10.input = new PlayerInput(0);
+				brain10.tick();
+				if( cpu10.input.dashed ) dashedAny = true;
+			}
+			check("转向点 <40px → 不触发奔跑 (旧 dist>40 门会空冲过转向点)", !dashedAny);
+
+			// 同列纵阶跳: (5,3) 抬升 16px 台阶, CPU(5,4)→目标(5,2) 同列 —
+			// toward=0 起跳不写 X 摇杆 → velX=0 纯纵跳, 不侧漂出台阶列
+			var cells11 = [];
+			for( cy11 in 0...5 ) for( cx11 in 0...10 ) cells11.push({
+				x: cx11, y: cy11, height: (cx11 == 5 && cy11 == 3) ? 4 : 0,
+				terrainType: 0, drawOmit: 0, vx: 0, vy: 0, slope: 0, flags: 0,
+				frictionA: 50, frictionB: 100, damageFloorId: 0, hazardType: 0
+			});
+			var stMap11 = new StageMap({
+				version: 0, headerByte13: 0, widthInTiles: 10, heightInTiles: 5,
+				cells: cells11, damageFloors: StageData.DEFAULT_V0_DAMAGE_FLOORS
+			}, 80);
+			var b11 = new Battle();
+			b11.map = stMap11;
+			var cpu11 = new Fighter();
+			cpu11.battle = b11;
+			cpu11.jmp = 60;
+			cpu11.wx = 4400; cpu11.wy = 3600; cpu11.wz = 0; // 格 (5,4)
+			cpu11.facing = 1;
+			cpu11.actionId = Aids.IDLE;
+			cpu11.input = new PlayerInput(0);
+			var target11 = new Fighter();
+			target11.battle = b11;
+			target11.team = 1;
+			target11.actionId = Aids.IDLE;
+			target11.wx = 4400; target11.wy = 800; target11.wz = 0; // 格 (5,1)
+			b11.fighters = [cpu11, target11];
+			var brain11 = new kd.fighter.CpuBrain(cpu11, 2);
+			@:privateAccess brain11.target = target11;
+			@:privateAccess brain11.decideTimer = 999;
+			var jumped = false, sideDrift = false;
+			for( i in 0...40 ) {
+				cpu11.input = new PlayerInput(0);
+				cpu11.wx = 4400; cpu11.wy = 3600; cpu11.actionId = Aids.IDLE; // 钉住观察首跳
+				brain11.tick();
+				if( cpu11.input.aDown && cpu11.input.bDown ) {
+					jumped = true;
+					if( cpu11.input.left || cpu11.input.right ) sideDrift = true;
+					break;
+				}
+			}
+			check("同列纵阶 → A+B 起跳", jumped);
+			check("同列纵阶跳 → 不写左右 (纯纵跳)", jumped && !sideDrift);
+			kd.core.Config.comboMove = savedCombo10;
+		}
+
 		// 38. 测试场景 12 工厂躲避球：生成在屏幕左外侧 (x < 0) 时不会被第一帧销毁
 		{
 			var b = new Battle();

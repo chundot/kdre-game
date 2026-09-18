@@ -233,7 +233,10 @@ class CpuBrain {
 				&& (Math.random() < 0.08 || (swp == null && gz < fighter.wz - 300) || stuckLedge
 					|| (swp != null && swp.jump != 0)) ) {
 				if( swp != null ) markPathJump(swp.cell);
-				startClimbJump(inp, swp != null && swp.jump != 0 ? swp.jump : stoward);
+				// 跳链按链方向; 走步首步按格 X 差 (同列=0 纯纵跳不侧漂); 无路径退回 stoward
+				startClimbJump(inp, swp != null
+					? (swp.jump != 0 ? swp.jump : (swp.cx > pfSrcCx ? 1 : (swp.cx < pfSrcCx ? -1 : 0)))
+					: stoward);
 			} else if( target != null || (mode == 3 && targetWeapon != null) || (mode == 4 && targetItem != null) ) {
 				var vdy = swp != null ? (swp.cy - pfSrcCy) * 8 : goalY() - fighter.y;
 				if( vdy < -5 ) { inp.up = true; stuckYDir = -1; }
@@ -495,12 +498,14 @@ class CpuBrain {
 				}
 				if( (itemLedge || (wpi == null && itemHigher)) && (wpi != null || idist > 10) && holdABLeft == 0 && dashCooldown == 0 && jumpLandsOk() ) {
 					if( wpi != null ) markPathJump(wpi.cell);
-					startClimbJump(inp, axI != 0 ? axI : f.facing);
+					startClimbJump(inp, axI); // 同列纵阶 → 纯纵跳
 					return;
 				}
 				if( idist > 10 ) {
 					setJoystickToward(inp, axI);
-					if( !itemHigher && idist > 40 && Math.random() < 0.25 ) inp.dashed = true;
+					// 同主分支: 转向点 X 距离才是可跑直道 — 近转向不冲 (防过冲弹跳)
+					var runRoomI = wpi != null ? Math.abs(wpi.cx - pfSrcCx) * 8 : idist;
+					if( !itemHigher && runRoomI > 40 && Math.random() < 0.25 ) inp.dashed = true;
 				} else if( !itemHigher ) {
 					// 到达道具处，输入拾取 (原版: 奔跑按C, 通常按A)
 					if( f.actionId == Aids.RUN ) { inp.pressedC = true; inp.cDown = true; }
@@ -558,9 +563,15 @@ class CpuBrain {
 		if( f.actionId == Aids.RUN ) {
 			// 奔跑中: 维持分支不吃方向 (11421-11437) — 冲过目标/贴身时急停或出冲刺技
 			var runDir = f.velX > 0 ? 1 : -1;
-			var passed = (runDir > 0 && t.x < f.x) || (runDir < 0 && t.x > f.x);
-			// 寻路转向点被冲过也算过头 (格粒度: runDir 方向上 tp 列已落后 → 急停)
-			var wpassed = wp != null && ((runDir > 0 && wp.cx < pfSrcCx) || (runDir < 0 && wp.cx > pfSrcCx));
+			// passed 按目标直线判过头 — 仅无路径回退时生效; 有路径时绕行方向
+			// 可与目标相反 (绕墙先背向), 过头判定交给转向点 wpassed
+			var passed = wp == null && ((runDir > 0 && t.x < f.x) || (runDir < 0 && t.x > f.x));
+			// 寻路转向点列按停止距离提前急停: 急停减速 decX=-velX/30 指数衰减 →
+			// 停止距 ≈ |v|*30 centi = |v|*0.3 px (C "奔跑刹车距离参与判断"同思路 —
+			// 到列才刹 245 速会滑过 ~9 格, 滑出可走区落坑 → 转向列两侧来回弹跳)
+			var stopPx = Math.abs(f.velX) * 0.3;
+			var wpassed = wp != null && ((runDir > 0 && wp.cx * 8 - f.x <= stopPx)
+				|| (runDir < 0 && f.x - (wp.cx * 8 + 8) <= stopPx));
 			var runLedge = ledgeStepVec(runDir * 8.0, 0, wp != null ? Std.int(pfApex) : 32) >= 8
 				|| hazardAheadVec(runDir * 8.0, 0);
 			// 冲向高处目标/前方高台时接近直接起跳 (寻路可达时仅按前方实台阶, 不限目标距)
@@ -592,7 +603,7 @@ class CpuBrain {
 		if( (atLedge || (wp == null && isTargetHigher)) && (wp != null || dist < 120) ) {
 			if( holdABLeft == 0 && dashCooldown == 0 && jumpLandsOk() ) {
 				if( wp != null ) markPathJump(wp.cell);
-				startClimbJump(inp, axX != 0 ? axX : f.facing);
+				startClimbJump(inp, axX); // axX=0=同列纵阶 → 纯纵跳不侧漂
 				return;
 			}
 		}
@@ -623,7 +634,10 @@ class CpuBrain {
 			if( axX != 0 ) {
 				faceToward(axX);
 				setJoystickToward(inp, axX);
-				if( dist > 40 && Math.random() < 0.25 ) {
+				// 奔跑房间按转向点 X 距离算 (有路径时目标远≠直道远) — 转向列在
+				// 刹车距离内还冲 → 急停滑过转向点 → 两侧来回弹跳 (场景7 根修)
+				var runRoom = wp != null ? Math.abs(wp.cx - pfSrcCx) * 8 : dist;
+				if( runRoom > 40 && Math.random() < 0.25 ) {
 					inp.dashed = true; // 奔跑接近
 				} else if( dist <= 36 && Math.random() < 0.15 ) {
 					inp.pressedB = true; // 远踢试探 (出口可升级 144/181)
@@ -646,7 +660,11 @@ class CpuBrain {
 		// 复刻无角色推挤, 按 sign(Δx) 左右/改朝向会穿过 x=0 乒乓 → 死区内停左右、AI 不写 facing。
 		// 死区取 10px (覆盖 C 内圈 4px + 旧 dist<10 后撤带); 10px 外仍面向目标出拳/踢/A+C。
 		if( dist < 10 ) {
-			// 死区内可出招但不写左右/facing。A+C 窗 4..16px 仍按, 摇杆会经行走改朝向故不推。
+			// 死区内可出招但不写左右摇杆。A+C 窗 4..16px 仍按, 摇杆会经行走改朝向故不推。
+			// facing 校正 (dist 4..10): C 19400 |Δx|<2400 写 +141=sign → 朝向随目标;
+			// 只写 facing 不写摇杆 — 无横移乒乓, 但越过目标 x 后面朝外的死锁
+			// (双方贴身互挥 4000 tick 零命中) 得解: 攻击下一发即接上
+			if( dist >= 4 ) faceToward(toward);
 			if( mode != 3 && dist >= 4 ) {
 				var closeCounter = t.hasSkill(0x14) || t.hasSkill(0x15) || t.hasSkill(0x22);
 				if( (closeCounter && Math.random() < 0.5) || (!closeCounter && r2 * 100 < throwPref) ) {
@@ -724,16 +742,18 @@ class CpuBrain {
 		if( !inPickup && (atLedge || (wpw == null && weaponHigher)) && holdABLeft == 0 && dashCooldown == 0 && jumpLandsOk()
 			&& (atLedge || Math.abs(wdx) <= 12000) ) {
 			if( wpw != null ) markPathJump(wpw.cell);
-			var jdir = axW != 0 ? axW : f.facing;
+			var jdir = axW; // 同列纵阶 → toward=0 纯纵跳
 			if( f.actionId == Aids.RUN ) jdir = f.facing;
 			startClimbJump(inp, jdir);
 			return;
 		}
 		if( f.actionId == Aids.RUN ) {
 			var runDir = f.velX > 0 ? 1 : (f.velX < 0 ? -1 : f.facing);
-			var passed = (runDir > 0 && wdx < 0) || (runDir < 0 && wdx > 0);
-			// 寻路转向点列被冲过也算过头 (格粒度)
-			var wpassed = wpw != null && ((runDir > 0 && wpw.cx < pfSrcCx) || (runDir < 0 && wpw.cx > pfSrcCx));
+			var passed = wpw == null && ((runDir > 0 && wdx < 0) || (runDir < 0 && wdx > 0));
+			// 寻路转向点列按停止距离提前急停 (同主分支 — |v|*0.3px 内即刹, 过冲弹跳根修)
+			var stopPxW = Math.abs(f.velX) * 0.3;
+			var wpassed = wpw != null && ((runDir > 0 && wpw.cx * 8 - f.x <= stopPxW)
+				|| (runDir < 0 && f.x - (wpw.cx * 8 + 8) <= stopPxW));
 			if( passed || wpassed || inPickup || !steerXw ) setJoystickReverse(inp);
 			else setJoystickToward(inp, axW);
 			if( inApproach && !weaponHigher ) { inp.cDown = true; inp.pressedC = true; }
@@ -807,6 +827,17 @@ class CpuBrain {
 			var cell = map.cellAt(cx, cy);
 			if( g != kd.stage.StageMap.WALL && g != kd.stage.StageMap.PIT
 				&& (cell == null || cell.damageFloorId == 0) ) h[cy * cols + cx] = g;
+		}
+		// 大炮/落穴触发格 (etcData, sub_41D580): 踩上即被传送走 — 对寻路等效陷阱,
+		// 标不可走让 BFS 绕行 (跳链仍可跨过); 否则 CPU 循环"进洞→弹出→再进洞"
+		if( map.etcData != null && map.etcData.triggers != null ) {
+			for( trig in map.etcData.triggers ) {
+				for( dxc in 0...2 ) { // 判定带 = trig.tx 与 trig.tx+1 (v5==0||v5==-1)
+					var hx = trig.tx + dxc;
+					if( hx >= 0 && hx < cols && trig.ty >= 0 && trig.ty < rows )
+						h[trig.ty * cols + hx] = -1e9;
+				}
+			}
 		}
 		for( cy in 0...rows ) for( cx in 0...cols ) {
 			var i = cy * cols + cx, hc = h[i];
@@ -1079,7 +1110,9 @@ class CpuBrain {
 		faceToward(toward);
 		inp.pressedA = inp.pressedB = true;
 		inp.aDown = inp.bDown = true;
-		setJoystickToward(inp, toward != 0 ? toward : (fighter.facing > 0 ? 1 : -1));
+		// toward=0 → 纯纵向登阶: 不写 X 摇杆 — tryJump velX=150*dx 否则按朝向侧漂,
+		// 同列上台阶跳成斜跳落出窄台 (C 同列 +141=0 → 原地纵深跳)
+		if( toward != 0 ) setJoystickToward(inp, toward);
 	}
 
 	function startDashAttack(inp:PlayerInput, toward:Int, hold:Int) {
