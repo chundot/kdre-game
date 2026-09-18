@@ -1186,6 +1186,46 @@ class BatchFixTest {
 			var brain2 = new kd.fighter.CpuBrain(cpu2, 2);
 			var wp2 = @:privateAccess brain2.pathStep(60, 4); // 目标格 (7,0)
 			check("跳链首步跨墙 (jump=+1 落点格6)", wp2 != null && wp2.jump == 1 && wp2.x == 52);
+
+			// 路径登阶不限目标距: row1 x0-19 立面 + row0 全 24px 台 — 唯一路径首步为上台阶,
+			// 目标 160px 远 — 旧 dist<120 门拦住 → 顶着台缘空走; 寻路下台阶即跳
+			var cells3 = [];
+			for( cy in 0...2 ) for( cx in 0...25 ) {
+				var hh = 0;
+				if( cy == 0 ) hh = 6;
+				else if( cx < 20 ) hh = 255;
+				cells3.push({
+					x: cx, y: cy, height: hh, terrainType: 0, drawOmit: 0, vx: 0, vy: 0, slope: 0,
+					flags: 0, frictionA: 50, frictionB: 100, damageFloorId: 0, hazardType: 0
+				});
+			}
+			var stMap3 = new StageMap({
+				version: 0, headerByte13: 0, widthInTiles: 25, heightInTiles: 2,
+				cells: cells3, damageFloors: StageData.DEFAULT_V0_DAMAGE_FLOORS
+			}, 200);
+			var b3 = new Battle();
+			b3.map = stMap3;
+			var cpu3 = new Fighter();
+			cpu3.battle = b3;
+			cpu3.jmp = 60;
+			cpu3.wx = 16400; cpu3.wy = 1200; // 格 (20,1) — 左侧唯一出口为上 24px 台
+			cpu3.wz = 0; cpu3.actionId = Aids.IDLE;
+			cpu3.input = new PlayerInput(0);
+			var target3 = new Fighter();
+			target3.battle = b3;
+			target3.team = 1;
+			target3.actionId = Aids.IDLE;
+			target3.wx = 400; target3.wy = 400; target3.wz = -2400; // 24px 台上, 距 160px
+			b3.fighters = [cpu3, target3];
+			var brain3 = new kd.fighter.CpuBrain(cpu3, 2);
+			var wp3 = @:privateAccess brain3.pathStep(4, 4);
+			check("唯一路径首步=上台格 (20,0)", wp3 != null && wp3.x == 164 && wp3.y == 4 && wp3.jump == 0);
+			var savedCombo3 = kd.core.Config.comboMove;
+			kd.core.Config.comboMove = false;
+			@:privateAccess brain3.target = target3;
+			brain3.tick();
+			check("路径首步台阶即跳 (aDown && bDown, 不限目标距)", cpu3.input.aDown && cpu3.input.bDown);
+			kd.core.Config.comboMove = savedCombo3;
 		}
 
 		// 38. 测试场景 12 工厂躲避球：生成在屏幕左外侧 (x < 0) 时不会被第一帧销毁

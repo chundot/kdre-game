@@ -60,6 +60,7 @@ class CpuBrain {
 	var pfViaLink:Array<Bool> = null;  // 该格经跳链抵达
 	var pfMap:kd.stage.StageMap = null;
 	var pfMapVer = -1;
+	var pfApex:Float = 32;           // 跳高天花板 px — 路径可达台阶的探测上限 (C v20)
 
 	/** AID 10/11 时 +412=0, 摇杆不改朝向 (sub_409273 12809-12818)。AI 从不写 +424。 */
 	inline function facingLocked():Bool {
@@ -202,13 +203,20 @@ class CpuBrain {
 			stuckTicks--;
 			var gx = goalX();
 			var gz = goalZ();
-			var stoward = gx > fighter.x ? 1 : (gx < fighter.x ? -1 : 0);
+			// 卡住脱困按寻路转向点 (非目标直线) — 跳链/绕行方向解困
+			var swp = pathStep(gx, goalY());
+			var stoward = swp != null ? (swp.x > fighter.x ? 1 : (swp.x < fighter.x ? -1 : 0))
+				: (gx > fighter.x ? 1 : (gx < fighter.x ? -1 : 0));
 			if( stoward == 0 ) stoward = fighter.facing > 0 ? 1 : -1;
+			var stuckLedge = swp != null
+				? ledgeStepVec(swp.x - fighter.x, swp.y - fighter.y, Std.int(pfApex)) >= 8
+				: ledgeStepPx(stoward) >= 8;
 			if( holdABLeft == 0 && dashCooldown == 0
-				&& (Math.random() < 0.08 || gz < fighter.wz - 300 || ledgeStepPx(stoward) >= 8) ) {
-				startClimbJump(inp, stoward);
+				&& (Math.random() < 0.08 || (swp == null && gz < fighter.wz - 300) || stuckLedge
+					|| (swp != null && swp.jump != 0)) ) {
+				startClimbJump(inp, swp != null && swp.jump != 0 ? swp.jump : stoward);
 			} else if( target != null || (mode == 3 && targetWeapon != null) || (mode == 4 && targetItem != null) ) {
-				var vdy = goalY() - fighter.y;
+				var vdy = (swp != null ? swp.y : goalY()) - fighter.y;
 				if( vdy < -5 ) { inp.up = true; stuckYDir = -1; }
 				else if( vdy > 5 ) { inp.down = true; stuckYDir = 1; }
 				else {
@@ -454,12 +462,12 @@ class CpuBrain {
 					if( sidy > 0 ) inp.down = true else inp.up = true;
 				}
 				var itemHigher = targetItem.z < f.wz - 300;
-				var itemLedge = ledgeStepVec(sidx, sidy) >= 8;
+				var itemLedge = ledgeStepVec(sidx, sidy, wpi != null ? Std.int(pfApex) : 32) >= 8;
 				if( wpi != null && wpi.jump != 0 && holdABLeft == 0 && dashCooldown == 0 ) {
 					startClimbJump(inp, wpi.jump);
 					return;
 				}
-				if( (itemLedge || (wpi == null && itemHigher)) && idist > 10 && holdABLeft == 0 && dashCooldown == 0 ) {
+				if( (itemLedge || (wpi == null && itemHigher)) && (wpi != null || idist > 10) && holdABLeft == 0 && dashCooldown == 0 ) {
 					startClimbJump(inp, siToward != 0 ? siToward : f.facing);
 					return;
 				}
@@ -499,7 +507,7 @@ class CpuBrain {
 
 		// 目标在高台上（wz 高度差 >= 3px / 300 刻度）：主动起跳登台
 		var isTargetHigher = t.wz < f.wz - 300;
-		var atLedge = ledgeStepVec(sdx, sdy) >= 8;
+		var atLedge = ledgeStepVec(sdx, sdy, wp != null ? Std.int(pfApex) : 32) >= 8;
 
 		// 首步为跳链 → 满跳跨沟/登台 (C L19362-19378: 路径首边是跳链时 +147=2 满跳)
 		if( wp != null && wp.jump != 0 && holdABLeft == 0 && dashCooldown == 0 ) {
@@ -511,9 +519,10 @@ class CpuBrain {
 			// 奔跑中: 维持分支不吃方向 (11421-11437) — 冲过目标/贴身时急停或出冲刺技
 			var runDir = f.velX > 0 ? 1 : -1;
 			var passed = (runDir > 0 && t.x < f.x) || (runDir < 0 && t.x > f.x);
-			var runLedge = ledgeStepPx(runDir) >= 8;
-			// 冲向高处目标/前方高台时接近直接起跳 (寻路可达时仅按前方实台阶)
-			if( (runLedge || (wp == null && isTargetHigher)) && dist < 90 && holdABLeft == 0 && dashCooldown == 0 ) {
+			var runLedge = ledgeStepVec(runDir * 8.0, 0, wp != null ? Std.int(pfApex) : 32) >= 8;
+			// 冲向高处目标/前方高台时接近直接起跳 (寻路可达时仅按前方实台阶, 不限目标距)
+			if( (runLedge || (wp == null && isTargetHigher)) && (wp != null || dist < 90)
+				&& holdABLeft == 0 && dashCooldown == 0 ) {
 				startClimbJump(inp, f.facing);
 				return;
 			}
@@ -533,9 +542,10 @@ class CpuBrain {
 			return;
 		}
 
-		// 常规行走中接近高台目标/前方 8..32px 台阶起跳登台 (C 19539-19563)
-		// 寻路可达 (wp!=null) 时仅按前方实台阶起跳 — 高差本身不再触发对墙连跳
-		if( (atLedge || (wp == null && isTargetHigher)) && dist < 120 ) {
+		// 常规行走中接近高台目标/前方实台阶起跳登台 (C 19539-19563)
+		// 寻路可达 (wp!=null): 前方台阶 ≤跳高天花板即跳, 不限目标距 — 路径需要登阶;
+		// 无路径 (wp==null): 回退旧高台判定 (高差或近处台阶且目标 <120px)
+		if( (atLedge || (wp == null && isTargetHigher)) && (wp != null || dist < 120) ) {
 			if( holdABLeft == 0 && dashCooldown == 0 ) {
 				startClimbJump(inp, sToward != 0 ? sToward : f.facing);
 				return;
@@ -554,8 +564,9 @@ class CpuBrain {
 		// 攻击执行 (§7.4-4); 距离阈值 ~20px = 拳框前伸 26.9px − 受击框半宽 8px (无角色推挤, 贴脸会穿框)
 		if( dist > 128 || Math.abs(dy) > 44 ) {
 			// 远距: 10%/tick 冲刺攻击 (相位 1=A+B 3 tick / 2=8 tick; C 19196-19209)
+			// 冲刺方向按寻路转向点 — 直线被高墙/沟壑挡时沿路径冲, 不撞墙/传送格
 			if( holdABLeft == 0 && dashCooldown == 0 && Math.random() < 0.10 ) {
-				startDashAttack(inp, shouldSteerX(dx, dy) ? toward : 0, Math.random() < 0.5 ? 3 : 8);
+				startDashAttack(inp, shouldSteerX(sdx, sdy) ? sToward : 0, Math.random() < 0.5 ? 3 : 8);
 			} else {
 				steerX(inp, sToward, sdx, sdy);
 			}
@@ -642,7 +653,7 @@ class CpuBrain {
 		var swdx = wpw != null ? wpw.x * 100 - f.wx : wdx;
 		var swdy = wpw != null ? wpw.y * 100 - f.wy : wdy;
 		var swToward = swdx > 0 ? 1 : (swdx < 0 ? -1 : 0);
-		var atLedge = ledgeStepVec(swdx, swdy) >= 8;
+		var atLedge = ledgeStepVec(swdx, swdy, wpw != null ? Std.int(pfApex) : 32) >= 8;
 		if( wpw != null && wpw.jump != 0 && holdABLeft == 0 && dashCooldown == 0 ) {
 			startClimbJump(inp, wpw.jump);
 			return;
@@ -718,6 +729,7 @@ class CpuBrain {
 		var vz = -fighter.jumpVz();
 		var apex = vz * Std.int(vz / 30) / 200; // 跳高天花板 px (C v20)
 		if( apex < 8 ) apex = 8;
+		pfApex = apex;
 		// 格中心地面高 px; 哨兵 → -1e9 不可走 (C: wall/pit 格无出口位)
 		var h = [for( i in 0...n ) -1e9];
 		for( cy in 0...rows ) for( cx in 0...cols ) {
@@ -810,8 +822,9 @@ class CpuBrain {
 	}
 
 	/** 摇杆向量方向的地面抬升 (px): 探测 (self + 4/8px × 摇杆向量) 落点地面 —
-	 *  对角/纯纵向上台阶也命中 (C 探针取摇杆二维向量, 非仅水平)。8..32px → 满跳。 */
-	function ledgeStepVec(sdx:Float, sdy:Float):Int {
+	 *  对角/纯纵向上台阶也命中 (C 探针取摇杆二维向量, 非仅水平)。8..maxRise → 满跳
+	 *  (无路径上限 32px; 有路径按跳高天花板 pfApex — 大台阶也是可达边)。 */
+	function ledgeStepVec(sdx:Float, sdy:Float, maxRise:Int = 32):Int {
 		var b = fighter.battle;
 		if( b == null || b.map == null ) return 0;
 		var vx = sdx > 0 ? 1 : (sdx < 0 ? -1 : 0);
@@ -826,7 +839,7 @@ class CpuBrain {
 			var gAhead = b.map.groundPx(xPx + vx * step, yPx + vy * step);
 			if( gAhead == StageMap.WALL || gAhead == StageMap.PIT ) continue;
 			var d = gAhead - gHere;
-			if( d >= 8 && d <= 32 && d > best ) best = d;
+			if( d >= 8 && d <= maxRise && d > best ) best = d;
 		}
 		return best;
 	}
