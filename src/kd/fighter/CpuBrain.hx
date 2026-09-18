@@ -61,6 +61,14 @@ class CpuBrain {
 	var pfMap:kd.stage.StageMap = null;
 	var pfMapVer = -1;
 	var pfApex:Float = 32;           // 跳高天花板 px — 路径可达台阶的探测上限 (C v20)
+	var pfSrcCx = -1;                // 上次 BFS 源格 (格界滞回: 跨边界 <2px 不换格, 防首步抖动)
+	var pfSrcCy = -1;
+	var pfTick = 0;                  // 脑内 tick 计数 (跳边封禁过期比较)
+	var pfBan:haxe.ds.IntMap<Int> = new haxe.ds.IntMap(); // 寻路跳失败封禁: srcIdx*n+hopIdx → 解禁 tick
+	var pfPendFrom = -1;             // 路径驱动起跳时所在格索引
+	var pfPendHop = -1;              // 应抵达的首步格索引
+	var pfPendAir = false;           // 已离地待落地评估
+	var pfPendAge = 0;               // 起跳未离地的超时 (输入被抢时丢弃)
 
 	/** AID 10/11 时 +412=0, 摇杆不改朝向 (sub_409273 12809-12818)。AI 从不写 +424。 */
 	inline function facingLocked():Bool {
@@ -141,6 +149,9 @@ class CpuBrain {
 		inp.left = inp.right = inp.up = inp.down = false;
 		if( dashCooldown > 0 ) dashCooldown--;
 
+		pfTick++;
+		evalPendingJump();
+
 		// 弹性擂台反弹保护: 保持反向跑出擂台，防止 CPU 反复撞绳震荡
 		if( fighter.bounceStunTimer > 0 ) {
 			setJoystickToward(inp, fighter.facing);
@@ -214,6 +225,7 @@ class CpuBrain {
 			if( holdABLeft == 0 && dashCooldown == 0
 				&& (Math.random() < 0.08 || (swp == null && gz < fighter.wz - 300) || stuckLedge
 					|| (swp != null && swp.jump != 0)) ) {
+				if( swp != null ) markPathJump(swp.cell);
 				startClimbJump(inp, swp != null && swp.jump != 0 ? swp.jump : stoward);
 			} else if( target != null || (mode == 3 && targetWeapon != null) || (mode == 4 && targetItem != null) ) {
 				var vdy = (swp != null ? swp.y : goalY()) - fighter.y;
@@ -464,10 +476,12 @@ class CpuBrain {
 				var itemHigher = targetItem.z < f.wz - 300;
 				var itemLedge = ledgeStepVec(sidx, sidy, wpi != null ? Std.int(pfApex) : 32) >= 8;
 				if( wpi != null && wpi.jump != 0 && holdABLeft == 0 && dashCooldown == 0 ) {
+					markPathJump(wpi.cell);
 					startClimbJump(inp, wpi.jump);
 					return;
 				}
 				if( (itemLedge || (wpi == null && itemHigher)) && (wpi != null || idist > 10) && holdABLeft == 0 && dashCooldown == 0 ) {
+					if( wpi != null ) markPathJump(wpi.cell);
 					startClimbJump(inp, siToward != 0 ? siToward : f.facing);
 					return;
 				}
@@ -511,6 +525,7 @@ class CpuBrain {
 
 		// 首步为跳链 → 满跳跨沟/登台 (C L19362-19378: 路径首边是跳链时 +147=2 满跳)
 		if( wp != null && wp.jump != 0 && holdABLeft == 0 && dashCooldown == 0 ) {
+			markPathJump(wp.cell);
 			startClimbJump(inp, wp.jump);
 			return;
 		}
@@ -519,17 +534,20 @@ class CpuBrain {
 			// 奔跑中: 维持分支不吃方向 (11421-11437) — 冲过目标/贴身时急停或出冲刺技
 			var runDir = f.velX > 0 ? 1 : -1;
 			var passed = (runDir > 0 && t.x < f.x) || (runDir < 0 && t.x > f.x);
+			// 寻路转向点被冲过也算过头 (路线折返时不再冲过拐点撞墙)
+			var wpassed = wp != null && ((runDir > 0 && wp.x < f.x - 2) || (runDir < 0 && wp.x > f.x + 2));
 			var runLedge = ledgeStepVec(runDir * 8.0, 0, wp != null ? Std.int(pfApex) : 32) >= 8;
 			// 冲向高处目标/前方高台时接近直接起跳 (寻路可达时仅按前方实台阶, 不限目标距)
 			if( (runLedge || (wp == null && isTargetHigher)) && (wp != null || dist < 90)
 				&& holdABLeft == 0 && dashCooldown == 0 ) {
+				if( wp != null ) markPathJump(wp.cell);
 				startClimbJump(inp, f.facing);
 				return;
 			}
 			if( dist < 30 && Math.random() < 0.30 + aggression / 200 ) {
 				if( Math.random() * 100 < punchPref ) inp.pressedA = true;
 				else inp.pressedB = true;
-			} else if( passed || (dist < 10 && Math.abs(dy) <= 5) ) {
+			} else if( passed || wpassed || (dist < 10 && Math.abs(dy) <= 5) ) {
 				// |Δy|>5 且未冲过: 松开 X 续跑 (11421), 不因贴 X 急停左右横跳
 				setJoystickReverse(inp); // 反向摇杆 → 急停 11 (11415-11420); 禁止改 facing
 			}
@@ -547,6 +565,7 @@ class CpuBrain {
 		// 无路径 (wp==null): 回退旧高台判定 (高差或近处台阶且目标 <120px)
 		if( (atLedge || (wp == null && isTargetHigher)) && (wp != null || dist < 120) ) {
 			if( holdABLeft == 0 && dashCooldown == 0 ) {
+				if( wp != null ) markPathJump(wp.cell);
 				startClimbJump(inp, sToward != 0 ? sToward : f.facing);
 				return;
 			}
@@ -585,8 +604,16 @@ class CpuBrain {
 			}
 			return;
 		}
-		// 贴身 (≤20): |Δy|>5 先对齐纵深 (C 19400 此带不写 +141)
-		if( Math.abs(dy) > 5 ) return;
+		// 贴身 (≤20): |Δy|>5 先对齐纵深 (C 19400 此带不写 +141);
+		// 但寻路活着时"对齐纵深"=沿转向点走 — raw dx≈0 落死区时首步横移不被早退吞掉
+		// (玩家站正上方高台, 路线要求先横走上坡: 旧码 |dy|>5 空转 → 冻结顶墙)
+		if( Math.abs(dy) > 5 ) {
+			if( wp != null && shouldSteerX(sdx, sdy) ) {
+				faceToward(sToward);
+				setJoystickToward(inp, sToward);
+			}
+			return;
+		}
 		var r2 = Math.random();
 		// C 19432: |Δx|<400 写反向挤开; 19400: |Δy|<5 且 |Δx|<24 且 |Δz|<16 写 +141=sign。
 		// 复刻无角色推挤, 按 sign(Δx) 左右/改朝向会穿过 x=0 乒乓 → 死区内停左右、AI 不写 facing。
@@ -655,12 +682,14 @@ class CpuBrain {
 		var swToward = swdx > 0 ? 1 : (swdx < 0 ? -1 : 0);
 		var atLedge = ledgeStepVec(swdx, swdy, wpw != null ? Std.int(pfApex) : 32) >= 8;
 		if( wpw != null && wpw.jump != 0 && holdABLeft == 0 && dashCooldown == 0 ) {
+			markPathJump(wpw.cell);
 			startClimbJump(inp, wpw.jump);
 			return;
 		}
 		// 高台武器: 先满跳登台, 不能在脚下按 A 对着墙壁出拳 (C 19539 前方高台 A+B)
 		if( !inPickup && (atLedge || (wpw == null && weaponHigher)) && holdABLeft == 0 && dashCooldown == 0
 			&& (atLedge || Math.abs(wdx) <= 12000) ) {
+			if( wpw != null ) markPathJump(wpw.cell);
 			var jdir = swToward != 0 ? swToward : f.facing;
 			if( f.actionId == Aids.RUN ) jdir = f.facing;
 			startClimbJump(inp, jdir);
@@ -669,7 +698,9 @@ class CpuBrain {
 		if( f.actionId == Aids.RUN ) {
 			var runDir = f.velX > 0 ? 1 : (f.velX < 0 ? -1 : f.facing);
 			var passed = (runDir > 0 && wdx < 0) || (runDir < 0 && wdx > 0);
-			if( passed || inPickup || !steerX ) setJoystickReverse(inp);
+			// 寻路转向点被冲过也算过头
+			var wpassed = wpw != null && ((runDir > 0 && wpw.x * 100 < f.wx - 200) || (runDir < 0 && wpw.x * 100 > f.wx + 200));
+			if( passed || wpassed || inPickup || !steerX ) setJoystickReverse(inp);
 			else setJoystickToward(inp, swToward);
 			if( inApproach && !weaponHigher ) { inp.cDown = true; inp.pressedC = true; }
 			return;
@@ -718,6 +749,9 @@ class CpuBrain {
 		if( map == null || map.data == null ) { pfExit = null; pfMap = null; return false; }
 		if( pfExit != null && pfMap == map && pfMapVer == map.editVersion ) return true;
 		pfMap = map; pfMapVer = map.editVersion;
+		pfBan = new haxe.ds.IntMap(); // 地形改写后旧封禁边可能已可走 — 清空
+		pfSrcCx = -1; pfSrcCy = -1;
+		pfPendHop = -1;
 		var cols = map.data.widthInTiles, rows = map.data.heightInTiles;
 		pfCols = cols; pfRows = rows;
 		var n = cols * rows;
@@ -774,15 +808,64 @@ class CpuBrain {
 		return true;
 	}
 
+	/** 路径跳落点评估: 起跳→离地→落地仍未脱离原格邻域 (未达首步格) = 该有向边物理不可行
+	 *  (跳弧校验 sub_4244B5 未接的补偿) — 封禁 src→hop ~240 tick, BFS 改走绕行/不可达回退。 */
+	function evalPendingJump() {
+		if( pfPendHop < 0 || pfCols <= 0 ) return;
+		if( fighter.airborne ) { pfPendAir = true; return; }
+		if( !pfPendAir ) { if( ++pfPendAge > 40 ) pfPendHop = -1; return; }
+		var fx = Std.int(fighter.wx / 800), fy = Std.int(fighter.wy / 800);
+		var fromX = pfPendFrom % pfCols, fromY = Std.int(pfPendFrom / pfCols);
+		var reached = fx == pfPendHop % pfCols && fy == Std.int(pfPendHop / pfCols);
+		if( !reached && Math.abs(fx - fromX) <= 1 && Math.abs(fy - fromY) <= 1 )
+			pfBan.set(pfPendFrom * pfCols * pfRows + pfPendHop, pfTick + 240);
+		pfPendHop = -1;
+	}
+
+	/** 路径驱动起跳登记 (跳链/台阶跳): 记录起跳格与应达首步格, 供 evalPendingJump 判失败 */
+	inline function markPathJump(hopCell:Int) {
+		if( fighter.airborne ) return; // 空中再触发不覆盖起跳格
+		var cx = Std.int(fighter.wx / 800), cy = Std.int(fighter.wy / 800);
+		if( cx < 0 ) cx = 0 else if( cx >= pfCols ) cx = pfCols - 1;
+		if( cy < 0 ) cy = 0 else if( cy >= pfRows ) cy = pfRows - 1;
+		pfPendFrom = cy * pfCols + cx;
+		pfPendHop = hopCell;
+		pfPendAir = false;
+		pfPendAge = 0;
+	}
+
 	/** BFS 首步格 (C sub_42142F 填 +52 代价 / sub_4219B1 回溯首拐点):
-	 *  返回 {x,y,jump} = 首步格中心世界 px + 跳链方向 (0 非跳链 / ±1);
+	 *  返回 {x,y,jump,cell} = 首步格中心世界 px + 跳链方向 (0 非跳链 / ±1) + 格索引;
+	 *  相机外格 (斗士被钳 [camX+8,camX+311]) 与跳失败封禁边不参与扩展;
 	 *  目标不可达/同格/无图 → null (回退直线行为)。 */
-	function pathStep(gxPx:Float, gyPx:Float):{x:Float, y:Float, jump:Int} {
+	function pathStep(gxPx:Float, gyPx:Float):{x:Float, y:Float, jump:Int, cell:Int} {
 		if( !buildGrid() ) return null;
 		var cols = pfCols, rows = pfRows, n = cols * rows;
+		var b = fighter.battle;
+		// 相机掩蔽: 斗士被钳在 [cameraX+8, cameraX+311] (mode4 CPU 可从屏外入场不钳) —
+		// 相机外格 BFS 不扩展, 防止寻路把斗士顶在隐形镜头缘上
+		var camMask = b != null && b.mode != 4 && b.stage != null && b.stage.stageW > 0;
+		var camC0 = 0, camC1 = cols - 1;
+		if( camMask ) {
+			camC0 = Std.int((b.cameraX + 8 - 4 + 7) / 8);
+			camC1 = Std.int((b.cameraX + 311 - 4) / 8);
+		}
 		var scx = Std.int(fighter.wx / 800), scy = Std.int(fighter.wy / 800);
 		if( scx < 0 ) scx = 0 else if( scx >= cols ) scx = cols - 1;
 		if( scy < 0 ) scy = 0 else if( scy >= rows ) scy = rows - 1;
+		// 格界滞回: 跨入新格 <2px 仍按旧格 — 边界两侧首步格不抖动
+		if( pfSrcCx >= 0 ) {
+			var rx = fighter.wx / 100, ry = fighter.wy / 100;
+			if( scx != pfSrcCx && (scx - pfSrcCx == 1 || scx - pfSrcCx == -1) ) {
+				var bx = scx > pfSrcCx ? scx * 8 : (scx + 1) * 8;
+				if( Math.abs(rx - bx) < 2 ) scx = pfSrcCx;
+			}
+			if( scy != pfSrcCy && (scy - pfSrcCy == 1 || scy - pfSrcCy == -1) ) {
+				var by = scy > pfSrcCy ? scy * 8 : (scy + 1) * 8;
+				if( Math.abs(ry - by) < 2 ) scy = pfSrcCy;
+			}
+		}
+		pfSrcCx = scx; pfSrcCy = scy;
 		var gcx = Std.int(gxPx / 8), gcy = Std.int(gyPx / 8);
 		if( gcx < 0 ) gcx = 0 else if( gcx >= cols ) gcx = cols - 1;
 		if( gcy < 0 ) gcy = 0 else if( gcy >= rows ) gcy = rows - 1;
@@ -796,23 +879,32 @@ class CpuBrain {
 			var c = q[head++];
 			if( c == dst ) break;
 			var cc = pfCost[c], m = pfExit[c];
-			if( (m & 1) != 0 && pfCost[c - cols] == 0 ) { pfCost[c - cols] = cc + 1; pfFrom[c - cols] = c; q.push(c - cols); }
-			if( (m & 2) != 0 && pfCost[c + 1] == 0 ) { pfCost[c + 1] = cc + 1; pfFrom[c + 1] = c; q.push(c + 1); }
-			if( (m & 4) != 0 && pfCost[c + cols] == 0 ) { pfCost[c + cols] = cc + 1; pfFrom[c + cols] = c; q.push(c + cols); }
-			if( (m & 8) != 0 && pfCost[c - 1] == 0 ) { pfCost[c - 1] = cc + 1; pfFrom[c - 1] = c; q.push(c - 1); }
-			if( (m & 16) != 0 && pfCost[c - cols + 1] == 0 ) { pfCost[c - cols + 1] = cc + 1; pfFrom[c - cols + 1] = c; q.push(c - cols + 1); }
-			if( (m & 32) != 0 && pfCost[c + cols + 1] == 0 ) { pfCost[c + cols + 1] = cc + 1; pfFrom[c + cols + 1] = c; q.push(c + cols + 1); }
-			if( (m & 64) != 0 && pfCost[c + cols - 1] == 0 ) { pfCost[c + cols - 1] = cc + 1; pfFrom[c + cols - 1] = c; q.push(c + cols - 1); }
-			if( (m & 128) != 0 && pfCost[c - cols - 1] == 0 ) { pfCost[c - cols - 1] = cc + 1; pfFrom[c - cols - 1] = c; q.push(c - cols - 1); }
+			// 邻格入队条件: 未达 + 相机内列 + 未封禁
+			var push = function(nb:Int, link:Bool) {
+				if( pfCost[nb] != 0 ) return;
+				var ncol = nb % cols;
+				if( ncol < camC0 || ncol > camC1 ) return;
+				var unban = pfBan.get(c * n + nb);
+				if( unban != null && unban > pfTick ) return;
+				pfCost[nb] = cc + 1; pfFrom[nb] = c; pfViaLink[nb] = link; q.push(nb);
+			};
+			if( (m & 1) != 0 ) push(c - cols, false);
+			if( (m & 2) != 0 ) push(c + 1, false);
+			if( (m & 4) != 0 ) push(c + cols, false);
+			if( (m & 8) != 0 ) push(c - 1, false);
+			if( (m & 16) != 0 ) push(c - cols + 1, false);
+			if( (m & 32) != 0 ) push(c + cols + 1, false);
+			if( (m & 64) != 0 ) push(c + cols - 1, false);
+			if( (m & 128) != 0 ) push(c - cols - 1, false);
 			var l0 = pfLink[c * 2], l1 = pfLink[c * 2 + 1];
-			if( l0 != 0 && pfCost[c + l0] == 0 ) { pfCost[c + l0] = cc + 1; pfFrom[c + l0] = c; pfViaLink[c + l0] = true; q.push(c + l0); }
-			if( l1 != 0 && pfCost[c + l1] == 0 ) { pfCost[c + l1] = cc + 1; pfFrom[c + l1] = c; pfViaLink[c + l1] = true; q.push(c + l1); }
+			if( l0 != 0 ) push(c + l0, true);
+			if( l1 != 0 ) push(c + l1, true);
 		}
 		if( pfCost[dst] == 0 ) return null;
 		var c = dst;
 		while( pfCost[c] > 2 ) c = pfFrom[c];
 		var jump = pfViaLink[c] ? (c - src > 0 ? 1 : -1) : 0;
-		return { x: (c % cols) * 8 + 4, y: Std.int(c / cols) * 8 + 4, jump: jump };
+		return { x: (c % cols) * 8 + 4, y: Std.int(c / cols) * 8 + 4, jump: jump, cell: c };
 	}
 
 	/** 前方地面相对本格的抬升 (px). C 19539-19563: 探测自身+速度+4px×摇杆,

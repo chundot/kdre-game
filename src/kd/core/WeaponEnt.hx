@@ -560,13 +560,8 @@ class WeaponEnt {
 					hitOk = false;
 					thrown = false;
 				}
-				// 传送带与斜坡/水流地面环境推力 (sub_4967E4 L73780-74050)
-				if( battle != null && battle.map != null ) {
-					var pvx = battle.map.pushVx(Std.int(x / 100), Std.int(y / 100));
-					var pvy = battle.map.pushVy(Std.int(x / 100), Std.int(y / 100));
-					if( pvx != 0 ) x += pvx;
-					if( pvy != 0 ) y += pvy;
-				}
+				// 躺地武器无地面环境推力 — C state0 每 tick 清全部速度/加速度, 不读传送带/水流
+				// (sub_495368 只读地面高+坡度; 坡滑是落地时 +120±3*(slope±1) 速度注入, 非位置推)
 			case HELD:
 				// case1 (L73440-73448): 每 tick 重算手部锚点 (+164 朝向随持有者) — 引信递减 (ぼんばーまん 0x8A 冻结)
 				if( holder != null ) {
@@ -675,12 +670,6 @@ class WeaponEnt {
 					vz = az = 0;
 					var dec = wtype == 10 ? 85 : (wtype == 13 ? 95 : 90);
 					vx = Std.int(vx * dec / 100);
-					if( battle != null && battle.map != null ) {
-						var pvx = battle.map.pushVx(Std.int(x / 100), Std.int(y / 100));
-						var pvy = battle.map.pushVy(Std.int(x / 100), Std.int(y / 100));
-						if( pvx != 0 ) x += pvx;
-						if( pvy != 0 ) y += pvy;
-					}
 					if( Math.abs(vx) < 50 ) {
 						// |vx|<50 停转 (L74322-74351)
 						vx = 0;

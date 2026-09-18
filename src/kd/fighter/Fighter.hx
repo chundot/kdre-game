@@ -3204,10 +3204,8 @@ class Fighter {
 	}
 
 	inline function updateDrawOmit(st:kd.stage.StageMap, xPx:Int, yPx:Int, g2:Int) {
-		if( actionId == Aids.READY ) {
-			drawOmit = 0;
-			return;
-		}
+		// C sub_4126CE L18005-18015: +208 按格 drawOmit−高度差每 tick 更新, 无 READY 豁免 —
+		// READY 泡水同样浸 8px (腿部截断)
 		if( st != null ) {
 			var cell = st.cellOf(xPx, yPx);
 			if( cell != null && (cell.terrainType == 11 || cell.terrainType == 12 || cell.drawOmit > 0) ) {

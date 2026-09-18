@@ -183,7 +183,7 @@ class BatchFixTest {
 
 			f.actionId = Aids.READY;
 			@:privateAccess f.updateDrawOmit(map, gx, gy, gz);
-			check("READY开局准备阶段角色 drawOmit 保持为 0", f.drawOmit == 0);
+			check("READY泡水同样浸入截断 drawOmit=8 (C 无 READY 豁免)", f.drawOmit == 8);
 
 			f.actionId = Aids.IDLE;
 			f.airborne = false;
@@ -1226,6 +1226,110 @@ class BatchFixTest {
 			brain3.tick();
 			check("路径首步台阶即跳 (aDown && bDown, 不限目标距)", cpu3.input.aDown && cpu3.input.bDown);
 			kd.core.Config.comboMove = savedCombo3;
+
+			// 相机掩蔽: 斗士被钳 [cameraX+8, cameraX+311] — 相机外格 BFS 不扩展,
+			// 不再向镜头外地块寻路顶隐形墙 (mode≠4; stage 存在时生效)
+			var cells4 = [];
+			for( cy in 0...2 ) for( cx in 0...50 ) cells4.push({
+				x: cx, y: cy, height: 0, terrainType: 0, drawOmit: 0, vx: 0, vy: 0, slope: 0,
+				flags: 0, frictionA: 50, frictionB: 100, damageFloorId: 0, hazardType: 0
+			});
+			var stMap4 = new StageMap({
+				version: 0, headerByte13: 0, widthInTiles: 50, heightInTiles: 2,
+				cells: cells4, damageFloors: StageData.DEFAULT_V0_DAMAGE_FLOORS
+			}, 400);
+			var b4 = new Battle();
+			b4.map = stMap4;
+			b4.stage = new kd.stage.StageView(1); // stageW>0 即启相机掩蔽 (headless 不加载)
+			b4.stage.stageW = 400;
+			b4.cameraX = 0;
+			var cpu4 = new Fighter();
+			cpu4.battle = b4;
+			cpu4.jmp = 60;
+			cpu4.wx = 30000; cpu4.wy = 400; cpu4.wz = 0; // 格 (37,0) — 相机内 (x300<311)
+			var brain4 = new kd.fighter.CpuBrain(cpu4, 2);
+			var wpIn = @:privateAccess brain4.pathStep(44, 4);  // 格5 相机内
+			var wpOut = @:privateAccess brain4.pathStep(316, 4); // 格39 相机外 (316>311)
+			check("相机内目标可达且首步在镜头内", wpIn != null && wpIn.x <= 311);
+			check("相机外目标格不可达 → null", wpOut == null);
+			// 滚动相机后原可达变不可达
+			b4.cameraX = 120;
+			var wpOut2 = @:privateAccess brain4.pathStep(44, 4); // 格5 中心44 < camX+8=128
+			check("相机左移后左缘外目标不可达", wpOut2 == null);
+
+			// 跳失败封禁: 起跳→落地未离原格 → src→hop 边封禁, BFS 改走绕行/不可达
+			b4.cameraX = 0;
+			@:privateAccess brain4.markPathJump(38); // 假装从 (37,0) 向 (38,0) 起跳
+			cpu4.airborne = true;
+			@:privateAccess brain4.evalPendingJump(); // 离地
+			cpu4.airborne = false;
+			@:privateAccess brain4.evalPendingJump(); // 落地仍在 (37,0) → 封禁
+			check("跳失败落回原位 → 边被封禁", @:privateAccess brain4.pfBan.get(37 * 100 + 38) != null);
+			// 封禁后同列绕行: (37,0)→(38,0) 被禁 → 经 (37,1) 绕行 (row1 全通)
+			var wpDet = @:privateAccess brain4.pathStep(316 - 8 * 10, 4); // 目标格29 (x236)
+			check("封禁边后改绕行 (首步非被禁格38)", wpDet != null && wpDet.cell != 38);
+
+			// 贴身死区冻结: 目标在正上方 (raw dx≈0, |dy|>5) 且首步须横移绕墙 —
+			// 旧码 |dy|>5 早退吞掉转向点横移 → IDLE 空转; 现按转向点推杆
+			var cells5 = [];
+			for( cy in 0...2 ) for( cx in 0...25 ) cells5.push({
+				x: cx, y: cy, height: (cx == 20 && cy == 0) ? 255 : 0, terrainType: 0, drawOmit: 0,
+				vx: 0, vy: 0, slope: 0, flags: 0, frictionA: 50, frictionB: 100, damageFloorId: 0, hazardType: 0
+			});
+			var stMap5 = new StageMap({
+				version: 0, headerByte13: 0, widthInTiles: 25, heightInTiles: 2,
+				cells: cells5, damageFloors: StageData.DEFAULT_V0_DAMAGE_FLOORS
+			}, 200);
+			var b5 = new Battle();
+			b5.map = stMap5;
+			var cpu5 = new Fighter();
+			cpu5.battle = b5;
+			cpu5.jmp = 60;
+			cpu5.wx = 16400; cpu5.wy = 1200; cpu5.wz = 0; // 格 (20,1)
+			cpu5.actionId = Aids.IDLE;
+			cpu5.input = new PlayerInput(0);
+			var target5 = new Fighter();
+			target5.battle = b5;
+			target5.team = 1;
+			target5.actionId = Aids.IDLE;
+			target5.wx = 17200; target5.wy = 400; target5.wz = 0; // 格 (21,0): dx=8 dy=-8
+			b5.fighters = [cpu5, target5];
+			var brain5 = new kd.fighter.CpuBrain(cpu5, 2);
+			@:privateAccess brain5.target = target5;
+			@:privateAccess brain5.decideTimer = 999;
+			brain5.tick();
+			check("正上方目标+绕行首步 → 按转向点横移 (不死区冻结)", cpu5.input.left || cpu5.input.right);
+		}
+
+		// 37f. 场景6水流: 武器不随流水位移 + READY 泡水截腿 (C: 武器只读地面高+坡度, +208 无 READY 豁免)
+		{
+			var cells6 = [];
+			for( cy in 0...2 ) for( cx in 0...25 ) cells6.push({
+				x: cx, y: cy, height: 0, terrainType: (cx == 10 && cy == 0) ? 11 : 0,
+				drawOmit: (cx == 10 && cy == 0) ? 8 : 0,
+				vx: (cx == 10 && cy == 0) ? 30 : 0, vy: 0, slope: 0, flags: 0,
+				frictionA: 50, frictionB: 100, damageFloorId: 0, hazardType: 0
+			});
+			var stMap6 = new StageMap({
+				version: 0, headerByte13: 0, widthInTiles: 25, heightInTiles: 2,
+				cells: cells6, damageFloors: StageData.DEFAULT_V0_DAMAGE_FLOORS
+			}, 200);
+			var b6 = new Battle();
+			b6.map = stMap6;
+			var w6 = new kd.core.WeaponEnt(b6);
+			w6.active = true;
+			w6.state = kd.core.WeaponEnt.LIE;
+			w6.x = 8400; w6.y = 400; w6.z = 0; // 水格 (10,0)
+			var oldX6 = w6.x;
+			for( i in 0...10 ) w6.update();
+			check("水格躺地武器不随流水位移", w6.x == oldX6);
+			var f6 = new Fighter();
+			f6.battle = b6;
+			f6.wx = 8400; f6.wy = 400; f6.wz = 0;
+			f6.actionId = Aids.READY;
+			f6.airborne = false;
+			@:privateAccess f6.updateDrawOmit(stMap6, 84, 4, 0);
+			check("READY 泡水同样截腿 (drawOmit=8)", f6.drawOmit == 8);
 		}
 
 		// 38. 测试场景 12 工厂躲避球：生成在屏幕左外侧 (x < 0) 时不会被第一帧销毁
