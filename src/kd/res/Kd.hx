@@ -16,10 +16,10 @@ class Kd {
 	/** 加载/解析失败的文件 (Assets.checkDone 汇总报错, 避免 404 时白屏无限轮询) */
 	public static var failures:Array<String> = [];
 
-	public static function load<T>(path:String, parse:Bytes->T, cb:T->Void) {
+	public static function load<T>(path:String, parse:Bytes->T, cb:T->Void, optional:Bool = false) {
 		queue.push((done:Void->Void) -> {
 			fetch(path, bytes -> {
-				if( bytes == null ) fail(path);
+				if( bytes == null && !optional ) fail(path);
 				var r : T = try parse(bytes) catch(e:Dynamic) {
 					fail(path, e);
 					null;
@@ -27,28 +27,29 @@ class Kd {
 				// 失败也回调 null: 完成计数型调用方 (StageView.load 的 remain) 依赖回调必达
 				cb(r);
 				done();
-			});
+			}, optional);
 		});
 		pump();
 	}
 
-	public static function loadText(path:String, cb:String->Void) {
+	public static function loadText(path:String, cb:String->Void, optional:Bool = false) {
 		queue.push((done:Void->Void) -> {
 			fetch(path, bytes -> {
-				if( bytes == null ) fail(path);
+				if( bytes == null && !optional ) fail(path);
 				cb(bytes == null ? null : bytesToSjis(bytes));
 				done();
-			});
+			}, optional);
 		});
 		pump();
 	}
 
 	static function fail(path:String, ?e:Dynamic) {
-		if( failures.indexOf(path) < 0 ) failures.push(path);
+		if( failures.indexOf(path) >= 0 ) return; // 同一路径只记一次 (fetch 404 已报 → 上层不再打第二条 null)
+		failures.push(path);
 		trace('[KD] FAIL $path : $e');
 	}
 
-	public static function fetch(path:String, cb:Bytes->Void) {
+	public static function fetch(path:String, cb:Bytes->Void, quiet:Bool = false) {
 		#if js
 		var p : js.lib.Promise<Dynamic> = js.Syntax.code("fetch({0} + {1})", root, path);
 		p.then(function(r:Dynamic) {
@@ -57,7 +58,7 @@ class Kd {
 		}).then(function(ab:Dynamic) {
 			cb(haxe.io.Bytes.ofData(ab));
 		}).catchError(function(e:Dynamic) {
-			trace('[KD] FAIL $path : $e');
+			if( !quiet ) fail(path, e);
 			cb(null);
 		});
 		#else

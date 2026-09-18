@@ -138,6 +138,8 @@ class Main extends hxd.App {
 				game.battleTeams = r.teamIds;
 				game.battleControllers = r.controllers;
 				game.battleHps = r.hps;
+				game.battleWeapons = r.weapons;
+				game.battleWeaponDurs = r.weaponDurs;
 				game.participants = r.chars.length;
 				game.stageId = 1;
 				game.gotoBattle();
@@ -175,6 +177,8 @@ class Main extends hxd.App {
 				game.battleTeams = r.teamIds;
 				game.battleControllers = r.controllers;
 				game.battleHps = r.hps;
+				game.battleWeapons = r.weapons;
+				game.battleWeaponDurs = r.weaponDurs;
 				game.participants = r.chars.length;
 				game.stageId = 1;
 				game.gotoBattle();

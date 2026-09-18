@@ -65,6 +65,8 @@ class BattleState extends h2d.Object {
 		battle.rosterPlayers = game.players;
 		battle.rosterControllers = game.mode == 3 ? game.battleControllers.copy() : [];
 		battle.rosterHps = game.mode == 3 ? game.battleHps.copy() : [];
+		battle.rosterWeapons = game.mode == 3 ? game.battleWeapons.copy() : [];
+		battle.rosterDurs = game.mode == 3 ? game.battleWeaponDurs.copy() : [];
 		battle.rosterFriendlyFire = game.mode == 3 && game.knockout.friendlyFire;
 		battle.rosterShowPoint = game.mode == 3 && game.knockout.showPoint;
 		battle.knockout = game.mode == 3 ? game.knockout : null;

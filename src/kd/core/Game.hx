@@ -53,6 +53,8 @@ class Game {
 	/** 每个 Battle 槽的控制者：0..3=PlayerInput，-1=CPU。 */
 	public var battleControllers:Array<Int> = [];
 	public var battleHps:Array<Int> = [];
+	public var battleWeapons:Array<Int> = [];    // かちぬき候补 +10 持武继承 (0=无, wtype+1)
+	public var battleWeaponDurs:Array<Int> = []; // かちぬき候补 +11 耐久 (+190 低字节)
 	public var knockout:KnockoutData = new KnockoutData();
 	public var survivalDifficulty:Int = 0;
 	public var survivalStreak:Int = 0;

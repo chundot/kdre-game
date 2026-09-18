@@ -97,11 +97,11 @@ class StageView {
 			done();
 		});
 
-		// 物件
+		// 物件 (optional: 场景 1/8/11 本无机关脚本, 404 是预期不报 FAIL)
 		Kd.loadText('Stage/Stage${n}_Obj.txt', t -> {
 			setupObjs(t == null ? null : StageData.parseObj(t));
 			done();
-		});
+		}, true);
 
 		// 影子 (计入完成计数: 否则 onDone 先于影子到达, BattleScene 的 setShadow 永远不执行)
 		Kd.load("Graphic/Shadow.bmp", b -> Bmp.parse(b), bmp -> {

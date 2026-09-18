@@ -340,9 +340,10 @@ class Battle {
 
 	public var weapons:Array<WeaponEnt> = [];
 
-	/** 开局布武器 (sub_4647F2 尾循环 50793-50799: 槽数=UseWeaponNum, 随机类型/威力/格子, 落地支直接躺地) */
+	/** 开局布武器 (sub_4647F2 尾循环 50793-50799: 槽数=UseWeaponNum, 随机类型/威力/格子, 落地支直接躺地);
+	 *  かちぬき预持武器 (equipWeapon) 先于本调用生成, 属候补装备不占场地槽, 重置时保留。 */
 	public function initWeapons() {
-		weapons = [];
+		weapons = [for( w in weapons ) if( w.state == WeaponEnt.HELD ) w];
 		var n = kd.core.Config.weaponCount;
 		for( i in 0...n ) weapons.push(WeaponEnt.spawnInitial(this));
 	}
@@ -412,6 +413,24 @@ class Battle {
 			f.setState(Aids.PICKUP_WEAPON);
 			kd.res.SoundBank.playSe("WeaponGet");
 		}
+	}
+
+	/** 勝抜き候补持武继承出场 (C 候补记录 +10/+11): 直接生成 HELD 武器挂到手上,
+	 *  不经 pickupWeapon 的拾取动作与音效。power 按 +190 单位×100 还原。 */
+	public function equipWeapon(f:Fighter, wtype:Int, power:Int):WeaponEnt {
+		var w = new WeaponEnt(this);
+		w.active = true;
+		w.state = WeaponEnt.HELD;
+		w.wtype = wtype;
+		w.power = power;
+		w.holder = f;
+		w.x = f.wx; w.y = f.wy; w.z = f.wz;
+		w.frame = WeaponEnt.heldFrame(wtype, 7);
+		w.dir = f.facing > 0 ? 1 : 0;
+		f.heldWeapon = w;
+		f.holdWeapon = true;
+		weapons.push(w);
+		return w;
 	}
 
 	/** 掉武器 (sub_41F6DE 21705 + sub_494979 L72602-29): +12=+16=3, +172=1, +152=30, 清 vx/vy/vz, 不写 z —
@@ -1792,7 +1811,7 @@ class Battle {
 				w.vz = -(Std.int(Math.random() * 10) + 1) * 30;
 				w.az = 30;
 				w.dmg = 75;
-				kd.res.SoundBank.playSe("Jump01");
+				kd.res.SoundBank.playSe("Jump");
 			case 3: // SHOOT4: 圆环波浪球 (地面 X-Y 水平二维正弦回旋)
 				w.y = 5600;
 				w.z = -1200;
@@ -1814,7 +1833,7 @@ class Battle {
 				w.az = 30;
 				w.dmg = 150;
 				w.hitType = 11; // 强压重击
-				kd.res.SoundBank.playSe("Jump01");
+				kd.res.SoundBank.playSe("Jump");
 		}
 		weapons.push(w);
 	}

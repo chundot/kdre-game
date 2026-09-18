@@ -3575,6 +3575,55 @@ class BatchFixTest {
 			check("队分 120+90=210", d.teams[0].score == 210);
 		}
 
+		// 88b. +8 下场 HP / +10/+11 持武写回 (C L41248-41270): KO→16, 败北残血→减半, 存活原样; 持武幸存→类型+1/耐久低字节
+		if( kd.res.Assets.chars != null ) {
+			var d = new KnockoutData();
+			d.randomFill();
+			d.teams[0].active = [1];
+			var f = new kd.fighter.Fighter();
+			var b = new Battle();
+			var w = new kd.core.WeaponEnt(b);
+			w.wtype = 3; w.power = 17500;
+			// KO (hp<=0) → 下场 HP=16
+			f.hp = 0; f.dead = true;
+			d.buildBattleRoster();
+			d.recordRound([1, 2, 3, 4], [f]);
+			var m = d.teams[0].members[1];
+			check("真KO 下场 HP=16 (非1)", m.currentHp == 16);
+			check("KO 丢武器 +10/+11=0", m.weaponId == 0 && m.weaponDur == 0);
+			var r2 = d.buildBattleRoster();
+			check("roster 出场 HP=16", r2.hps[0] == 16);
+			// 败北态带残血 (dead && hp>0) → 减半
+			f.hp = 80; f.dead = true; f.score = 0;
+			d.recordRound([1, 2, 3, 4], [f]);
+			check("败北残血 80→40", m.currentHp == 40);
+			// 存活持武 → +10=wtype+1, +11=power/100 低字节; 出场 roster 回带
+			f.hp = 120; f.dead = false; f.heldWeapon = w;
+			d.recordRound([1, 2, 3, 4], [f]);
+			check("存活 HP 原样 120", m.currentHp == 120);
+			check("持武 +10=3+1=4", m.weaponId == 4);
+			check("耐久 +11=17500/100=175", m.weaponDur == 175);
+			var r3 = d.buildBattleRoster();
+			check("roster 武器槽回带", r3.weapons[0] == 4 && r3.weaponDurs[0] == 175);
+			// 存活无武器 → 清零
+			f.heldWeapon = null;
+			d.recordRound([1, 2, 3, 4], [f]);
+			check("无武清零", m.weaponId == 0);
+		}
+
+		// 88c. equipWeapon 出场预持 (C +10/+11): HELD 无拾取动作; initWeapons 保留预持槽
+		{
+			var b = new Battle();
+			var f = new kd.fighter.Fighter();
+			var w = b.equipWeapon(f, 5, 17500);
+			check("equip: 斗士持械", f.heldWeapon == w && f.holdWeapon);
+			check("equip: HELD 类型/威力", w.state == kd.core.WeaponEnt.HELD && w.wtype == 5 && w.power == 17500);
+			check("equip: 入武器表", b.weapons.indexOf(w) >= 0);
+			b.initWeapons();
+			check("initWeapons 保留预持", b.weapons.indexOf(w) >= 0);
+			check("场地槽照布", b.weapons.length == 1 + kd.core.Config.weaponCount);
+		}
+
 		// 89. 状态25 五项奖惩 (sub_4710B5): 判定/空席/入账字段
 		if( kd.res.Assets.chars != null ) {
 			var d = new KnockoutData();

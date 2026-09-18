@@ -55,6 +55,8 @@ class BattleScene {
 	public var rosterPlayers:Int = 1;
 	public var rosterControllers:Array<Int> = [];
 	public var rosterHps:Array<Int> = [];
+	public var rosterWeapons:Array<Int> = [];    // かちぬき +10 持武继承 (0=无, wtype+1)
+	public var rosterDurs:Array<Int> = [];       // かちぬき +11 耐久 (+190 低字节)
 	public var rosterFriendlyFire:Bool = false;
 	public var rosterShowPoint:Bool = false;   // かちぬき ShowPoint → HUD +2372 %2d 指示
 	public var knockout:kd.core.KnockoutData = null; // mode==3: 应援注入/得点用会话数据
@@ -261,6 +263,10 @@ class BattleScene {
 			}
 			if( mode == 3 && s < rosterHps.length )
 				f.hp = Std.int(Math.min(f.maxHp, Math.max(0, rosterHps[s] + girlHp)));
+			// C +10/+11: 候补持武继承 — 上场时带同种武器 (类型+1 编码, 耐久×100 还原)
+			if( mode == 3 && s < rosterWeapons.length && rosterWeapons[s] > 0 )
+				battle.equipWeapon(f, rosterWeapons[s] - 1,
+					(s < rosterDurs.length ? rosterDurs[s] : 0) * 100);
 			if( !isHuman ) {
 				f.playerIdx = -1;
 				f.brain = new kd.fighter.CpuBrain(f, 2);

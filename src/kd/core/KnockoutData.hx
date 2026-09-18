@@ -19,6 +19,9 @@ class KnockoutMember {
 	public var bestScore:Int = 0;
 	public var worstScore:Int = 0;
 	public var pickups:Int = 0;
+	// C +10/+11 持武继承: +10=武器类型+1 (0=无), +11=耐久 (+190 word 低字节)
+	public var weaponId:Int = 0;
+	public var weaponDur:Int = 0;
 
 	public function new() {}
 }
@@ -302,10 +305,12 @@ class KnockoutData {
 	/** 生成 Game/Battle 使用的平坦槽；tag 槽位 0/1 分别映射 controller/controller2 (无该玩家 → CPU)。 */
 	public function buildBattleRoster():{
 		chars:Array<Int>, pals:Array<Int>, types:Array<Int>, teamIds:Array<Int>,
-		controllers:Array<Int>, memberIds:Array<Int>, hps:Array<Int>
+		controllers:Array<Int>, memberIds:Array<Int>, hps:Array<Int>,
+		weapons:Array<Int>, weaponDurs:Array<Int>
 	} {
 		var chars:Array<Int> = [], pals:Array<Int> = [], types:Array<Int> = [];
 		var teamIds:Array<Int> = [], controllers:Array<Int> = [], memberIds:Array<Int> = [], hps:Array<Int> = [];
+		var weapons:Array<Int> = [], weaponDurs:Array<Int> = [];
 		roundSlotTeams = [];
 		roundSlotMembers = [];
 		for( t in 0...teams.length ) {
@@ -316,12 +321,14 @@ class KnockoutData {
 				var m = team.members[mi];
 				chars.push(m.charId); pals.push(m.palette); types.push(m.type); teamIds.push(t);
 				controllers.push(pos == 0 ? team.controller : (pos == 1 ? team.controller2 : -1));
-				// TODO: 第二阶段按原版候补回复公式恢复；骨架至少保证 KO 候补能以 1 HP 再出场。
+				// C +8 下场 HP 在 recordRound 已写回 (KO→16 / 败北残血减半), 此处原样出场
 				memberIds.push(mi); hps.push(m.currentHp > 0 ? m.currentHp : 1); roundSlotTeams.push(t); roundSlotMembers.push(mi);
+				weapons.push(m.weaponId); weaponDurs.push(m.weaponDur);
 			}
 		}
 		return { chars: chars, pals: pals, types: types, teamIds: teamIds,
-			controllers: controllers, memberIds: memberIds, hps: hps };
+			controllers: controllers, memberIds: memberIds, hps: hps,
+			weapons: weapons, weaponDurs: weaponDurs };
 	}
 
 	/** elimOrder 是先淘汰在前；返回队号→名次。 */
@@ -347,17 +354,21 @@ class KnockoutData {
 			var t = roundSlotTeams[s], mi = roundSlotMembers[s];
 			if( t < 0 || t >= teams.length || mi < 0 || mi >= teams[t].members.length ) continue;
 			var m = teams[t].members[mi];
-			m.currentHp = fighters[s].hp < 0 ? 0 : fighters[s].hp;
+			var f = fighters[s];
+			// C L41248-41258 (+8 下场 HP): 败北态(state80) → 残余 HP 减半, HP=0(真KO) → 写 16; 存活原样
+			m.currentHp = (f.dead || f.hp <= 0) ? (f.hp > 0 ? f.hp >> 1 : 16) : f.hp;
 			if( m.currentHp > m.maxHp ) m.currentHp = m.maxHp; // 应援 HP 上限提升不落库 (每场重算)
 			m.matches++;
+			// C L41260-41270 (+10/+11 持武): 无武器或败北 → 清零; 否则 +10=wtype+1, +11=+190 耐久低字节
+			if( f.heldWeapon == null || f.dead ) { m.weaponId = 0; m.weaponDur = 0; }
+			else { m.weaponId = f.heldWeapon.wtype + 1; m.weaponDur = Std.int(f.heldWeapon.power / 100) & 0xFF; }
 			// C L41233-41272: +6+=fighter+580 净得分; +22/+24 记单场最值; +26+=fighter+598 拾取;
-			// 队总分吸收上场成员的运行累计 (L41259 team+168 += member+6)
-			m.cumScore += fighters[s].score;
-			if( fighters[s].score > m.bestScore ) m.bestScore = fighters[s].score;
-			if( fighters[s].score < m.worstScore ) m.worstScore = fighters[s].score;
-			m.pickups += fighters[s].pickups;
+			// 队总分吸收上场成员的运行累计 (L41259 team+168 += member+6); +12..+19 本段不写 (五奖不用)
+			m.cumScore += f.score;
+			if( f.score > m.bestScore ) m.bestScore = f.score;
+			if( f.score < m.worstScore ) m.worstScore = f.score;
+			m.pickups += f.pickups;
 			teams[t].score += m.cumScore;
-			// TODO: 第二阶段从真实击倒归属累计 m.kos / m.damage。
 		}
 		playedCount++;
 		roundPointsApplied = false;

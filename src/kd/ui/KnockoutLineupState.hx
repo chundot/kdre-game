@@ -258,6 +258,8 @@ class KnockoutLineupState extends h2d.Object {
 		game.battleTeams = r.teamIds;
 		game.battleControllers = r.controllers;
 		game.battleHps = r.hps;
+		game.battleWeapons = r.weapons;
+		game.battleWeaponDurs = r.weaponDurs;
 		game.participants = r.chars.length;
 
 		// 场地处理：若预设为 0 (随机) 则随机抽取 1..13
