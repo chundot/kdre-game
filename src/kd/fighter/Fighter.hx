@@ -1714,7 +1714,8 @@ class Fighter {
 					velZ = 800;
 					gravity = 0;
 				}
-			case Aids.AIR_VOLLEY: // 157: tick≥30 → SA=50, +360=30 (30070-30080)
+			case Aids.AIR_VOLLEY: // 157: tick≥30 → SA=50, +360=30 (30070-30080); C L30041+ t1,4,7… 循环播 Tsukitobasi
+				if( (animTick - 1) % 3 == 0 ) kd.res.SoundBank.playSe("Tsukitobasi");
 				if( animTick >= 30 ) {
 					gravity = 30;
 					setState(Aids.GRAB1);
@@ -1888,13 +1889,16 @@ class Fighter {
 						jmp = morphJmp; defense = morphDef; type = morphType;
 						morphOn = false;
 					}
-					kd.res.SoundBank.playSe("Special08");
+					kd.res.SoundBank.playSe("Special17"); // C L31168: 变身 (174) → Special17 (旧版误绑 Special08)
 				}
 				if( animTick >= 8 ) setState(airborne ? Aids.GRAB1 : Aids.IDLE);
 			case Aids.BOSS_SUPER_B:
-				if( animTick == 2 ) { velX = facing * (stateArg0 == 2 ? 400 : 200); velZ = -200; gravity = 30; airborne = true; }
+				if( animTick == 2 ) { kd.res.SoundBank.playSe("Special02"); velX = facing * (stateArg0 == 2 ? 400 : 200); velZ = -200; gravity = 30; airborne = true; }
+			case Aids.BOSS_SUPER_C: // 205 (C L33100+): t2/t40 → Special01
+				if( animTick == 2 || animTick == 40 ) kd.res.SoundBank.playSe("Special01");
+				strikeTickTail(); // t80 计时出口 (原 default 路径)
 			case Aids.BOSS_SUPER_D:
-				if( animTick == 10 ) { velX = facing * 250; velZ = -400; gravity = 30; airborne = true; }
+				if( animTick == 10 ) { kd.res.SoundBank.playSe("Special03"); velX = facing * 250; velZ = -400; gravity = 30; airborne = true; }
 			case Aids.COMBINE_WAIT: // 82 同队合体待机 (sub_465E7E L51316, KD.exe.c 10512/11212/12897): F29 握手对立待机
 				velX = velY = velZ = 0;
 				decX = decY = 0;
@@ -1962,6 +1966,7 @@ class Fighter {
 					if( gravity == 0 ) gravity = 30;
 					if( velZ == 0 ) velZ = -300;
 				}
+				if( (animTick - 1) % 6 == 0 ) kd.res.SoundBank.playSe("Special04"); // C L28152: 飞行中每 6tick 循环 Special04
 				var flyTgt = battle != null ? battle.findNearestEnemy(this) : null;
 				if( flyTgt != null && flyTgt.hp > 0 ) {
 					partnerTarget = flyTgt;
@@ -1977,7 +1982,11 @@ class Fighter {
 				}
 			case Aids.SELF_TORPEDO:
 				velX = 400 * facing;
-			case Aids.DASH_GRAB: // 167 (L30977-31016): tick1 贴锚身侧, tick2 起 +372=±100 定速
+			case Aids.HEADBUTT: // 164: C L30784 仅 t8 播 Karaburi (无 Special)
+				if( animTick == 8 ) kd.res.SoundBank.playSe("Karaburi");
+				strikeTickTail(); // 前4帧 A+B 跳取消 + t28 计时出口 (原 default 路径)
+			case Aids.DASH_GRAB: // 167 (L30977-31016): tick1 贴锚身侧 + Special09, tick2 起 +372=±100 定速
+				if( animTick == 1 ) kd.res.SoundBank.playSe("Special09"); // C L31009
 				if( animTick == 1 && dashGrabAnchor != null ) {
 					var t = dashGrabAnchor;
 					wx = t.wx - facing * 5000; // 身侧 50px
@@ -2007,18 +2016,21 @@ class Fighter {
 					setState(Aids.HIT1);
 				}
 			default:
-				if( isStrikeState(actionId) ) {
-					tryDashJumpCancel(); // {125,126,166,97} 冲刺攻击跳打断 (10961-10968)
-					// 127..130 无地面态: C 入场 +392=1, 落地 default → 13。贴地却仍留本 AID 时收回 13。
-					if( !airborne && (actionId == Aids.AIR_KICK || actionId == Aids.AIR_PUNCH
-							|| actionId == Aids.AIR_KICK_DASH || actionId == Aids.AIR_PUNCH_DASH) ) {
-						setState(Aids.HIT2);
-					} else {
-						var end = SeqTable.transitionTick(actionId, type, bossType);
-						if( end > 0 && animTick >= end )
-							setState(SeqTable.transitionNext(actionId, airborne, bossType));
-					}
-				}
+				if( isStrikeState(actionId) ) strikeTickTail();
+		}
+	}
+
+	/** 出招态 default 尾: 冲刺攻击跳打断 + 127..130 贴地回收 + 计时出口 (专属 case 的 AID 如需同行为须显式调用) */
+	function strikeTickTail() {
+		tryDashJumpCancel(); // {125,126,166,97} 冲刺攻击跳打断 (10961-10968)
+		// 127..130 无地面态: C 入场 +392=1, 落地 default → 13。贴地却仍留本 AID 时收回 13。
+		if( !airborne && (actionId == Aids.AIR_KICK || actionId == Aids.AIR_PUNCH
+				|| actionId == Aids.AIR_KICK_DASH || actionId == Aids.AIR_PUNCH_DASH) ) {
+			setState(Aids.HIT2);
+		} else {
+			var end = SeqTable.transitionTick(actionId, type, bossType);
+			if( end > 0 && animTick >= end )
+				setState(SeqTable.transitionNext(actionId, airborne, bossType));
 		}
 	}
 
@@ -3506,12 +3518,16 @@ class Fighter {
 		return (aid >= 94 && aid <= 206) || aid == Aids.BOSS_COMBO || aid == Aids.COMBINE_ATTACK || aid == Aids.COMBINE_FLY;
 	}
 
-	/** 专属音效检测: 绝招与特定技能自管音效，防止被默认 Karaburi 覆盖 */
+	/** 专属音效检测: 绝招与特定技能自管音效，防止被默认 Karaburi 覆盖。
+	 *  其中 146/147/149/150 在 C sub_426990 无任何 SE 播放点 — 属「C 侧静默」而非自管音，
+	 *  抑制默认 Karaburi 以保持原样 (命中反馈走 Hit 系)。 */
 	public static function hasCustomAttackSe(aid:Int):Bool {
 		return switch( aid ) {
 			case Aids.BAKURETSU_KICK, Aids.SPIN_ATTACK, Aids.BAKUMA_KICK,
 			     Aids.TENSATSU_PUNCH, Aids.BOMB_PUNCH, Aids.HEADBUTT,
 			     Aids.HIGH_SPIN_KICK, Aids.TORNADO_ATTACK, Aids.RYUBI_KICK,
+			     Aids.DOUBLE_CHOP, Aids.BRAIN_CHOP, Aids.RUN_RUSH, Aids.UPDOWN_KICK,
+			     Aids.AIR_VOLLEY, Aids.DASH_GRAB,
 			     Aids.TELEPORT, Aids.COMBINE_ATTACK, Aids.COMBINE_WAIT,
 			     Aids.AURA_PUNCH_CHARGE, Aids.CHARGE_PUNCH_CHARGE,
 			     Aids.AURA_PUNCH_RELEASE, Aids.CHARGE_PUNCH_RELEASE,
@@ -4834,42 +4850,37 @@ class Fighter {
 				velZ = -220;
 				gravity = 20;
 				airborne = true;
-				kd.res.SoundBank.playSe("Special04");
+				// C sub_426990 片3: 146/147/149/150 无任何硬编码 SE — 旧版 Special01/04 系自创, 移除 (KDR 28363+ 核实)
 			case Aids.SPIN_ATTACK: // 147 スピンアタック (0x04): +340=±450, +348=-300, g=20
 				velX = 450 * facing;
 				velZ = -300;
 				gravity = 20;
 				airborne = true;
-				kd.res.SoundBank.playSe("Special01");
 			case Aids.BAKUMA_KICK: // 155 ばくまりゅうじんきゃく (0x0C): +340=±350, +348=-420, g=30
 				velX = 350 * facing;
 				velZ = -420;
 				gravity = 30;
 				airborne = true;
-				kd.res.SoundBank.playSe("Special04");
+				kd.res.SoundBank.playSe("Special02"); // C L29847: AID155 t1 → Special02 (旧版误绑 Special04)
 			case Aids.TENSATSU_PUNCH: // 156 てんさつりゅうじんけん (0x0D): +340=±50, +348=-280, g=30
 				velX = 50 * facing;
 				velZ = -280;
 				gravity = 30;
 				airborne = true;
-				var se = switch( type ) {
-					case 1: "Special08";
-					case 2: "Special04";
-					case 3: "Special19";
-					case 4: "Special04";
-					default: "Special20";
-				};
-				kd.res.SoundBank.playSe(se);
+				// C L29913: AID156 t1 → Special03 固定, 无 TY 分派 (TY→SE 仅 AID85 一处, 旧版误抄此分派)
+				kd.res.SoundBank.playSe("Special03");
 			case Aids.BOMB_PUNCH: // 158 ばくだんパンチ (0x0F): +340=±460, +348=-350, g=30
 				velX = 460 * facing;
 				velZ = -350;
 				gravity = 30;
 				airborne = true;
-				kd.res.SoundBank.playSe("Explosion01");
-			case Aids.DOUBLE_CHOP: // 159 ダブルチョップ (0x11)
+				kd.res.SoundBank.playSe("Special02"); // C L30095: AID158 t1 → Special02 (旧版误绑 Explosion01)
+			case Aids.DOUBLE_CHOP: // 159 ダブルチョップ (0x11): C L30284 t1 → Special02
 				airborne = true;
-			case Aids.BRAIN_CHOP: // 161 のーてんチョップ (0x13)
+				kd.res.SoundBank.playSe("Special02");
+			case Aids.BRAIN_CHOP: // 161 のーてんチョップ (0x13): C L30363 t1 → Special02
 				airborne = true;
+				kd.res.SoundBank.playSe("Special02");
 			case Aids.JUMP_GUILLOTINE, Aids.JUMP_ELBOW: // 151/152 提交组 +392=1
 				airborne = true;
 			case Aids.AIR_VOLLEY: // 157 せんぷうきゃく (0x9D 30024-30080): tick1 vz=-100 g=10
@@ -4881,7 +4892,7 @@ class Fighter {
 				velZ = 0;
 				gravity = 0;
 				airborne = false;
-				kd.res.SoundBank.playSe("Special06");
+				// C L30784: AID164 无入场 Special — 仅 t8 播 Karaburi (tick 处理器), 旧版 Special06 系自创
 			case Aids.HUMAN_TORPEDO: // 178 にんげんぎょらい (0x24)
 				velX = 150 * facing;
 				velZ = -340;
@@ -4918,13 +4929,17 @@ class Fighter {
 				gravity = 70;
 				airborne = true;
 				stateArg0 = 0;
-				kd.res.SoundBank.playSe("Special01");
+				// C 片3 无 SE (旧版 Special01 系自创)
 			case Aids.TORNADO_ATTACK: // 149 トルネードアタック tick1 (sub_426990:29596-29621): vz = -400, g = 20
 				velZ = -400;
 				gravity = 20;
 				airborne = true;
 				stateArg0 = 0;
-				kd.res.SoundBank.playSe("Special01");
+				// C 片3 无 SE (旧版 Special01 系自创)
+			case Aids.RUN_RUSH: // 165 ラッシュ (0x17): C t1 → Special08
+				kd.res.SoundBank.playSe("Special08");
+			case Aids.UPDOWN_KICK: // 177 アップダウンキック (0x23): C t1 → Special16
+				kd.res.SoundBank.playSe("Special16");
 			case Aids.AIR_KICK, Aids.AIR_PUNCH, Aids.AIR_KICK_DASH, Aids.AIR_PUNCH_DASH:
 				// C sub_409273 L12859-12891: 127/128/129/130 入场写 +392=1, 不改 +348/+360。
 				// 129/130 无计时出口, 若 +392 被清而 AID 仍留空中踢/拳 → 贴地永卡飞踢姿。

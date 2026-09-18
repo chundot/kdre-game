@@ -3070,6 +3070,16 @@ class BatchFixTest {
 				if( cpu.input.left || cpu.input.right ) closeSteer++;
 			}
 			check("Y 齐近 X 穿过时不翻面、不写左右", closeFlip == 0 && closeSteer == 0 && cpu.facing == 1);
+
+			// 同号持续 ≥2 tick 的贴身错位: 校正面朝 (破互挥零命中死锁 — autotest 曾现 dx=1 dy=0 双方 4000t 零命中)
+			brain.deadSign = 0; brain.deadSignTicks = 0;
+			cpu.facing = -1; // 背对目标
+			enemy.wx = 1100; // dx=+1px 稳态
+			brain.navigate(cpu.input); // tick1: 同号计数=1, 不翻
+			var stayBack = cpu.facing == -1;
+			brain.navigate(cpu.input); // tick2: 同号≥2 → 校正面朝右
+			check("贴身死区 dx 同号持续 ≥2t 校正面朝", stayBack && cpu.facing == 1);
+			cpu.facing = 1;
 			cpu.brain = brain;
 			cpu.wx = 1000; cpu.wy = 1000; cpu.wz = 0;
 			cpu.velX = 0; cpu.velY = 0;

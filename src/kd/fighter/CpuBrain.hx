@@ -47,6 +47,8 @@ class CpuBrain {
 	var walkTicks:Int = 0;
 	var stuckTicks:Int = 0;       // 脱困动作剩余 tick (§7.4-6 卡住复位近似: 跳越障/纵向绕行)
 	var stuckYDir:Int = 0;        // 卡住绕行纵向: -1 上 / 1 下, 持续持有避免每 tick 掷骰
+	var deadSign:Int = 0;         // 贴身死区 dx 同号追踪: ±1 记录符号, 0=无
+	var deadSignTicks:Int = 0;    // 同号持续 tick 数 (≥2 才校正面朝 — 抖动目标不翻面)
 
 	// ---- 寻路网格 (C sub_42132D 分配 / sub_424C9A 出口位 / sub_425617 跳链 / sub_42142F BFS) ----
 	// 格 = 8×8px; 出口位掩码 U=1 R=2 D=4 L=8 UR=16 DR=32 DL=64 UL=128;
@@ -657,14 +659,23 @@ class CpuBrain {
 		}
 		var r2 = Math.random();
 		// C 19432: |Δx|<400 写反向挤开; 19400: |Δy|<5 且 |Δx|<24 且 |Δz|<16 写 +141=sign。
-		// 复刻无角色推挤, 按 sign(Δx) 左右/改朝向会穿过 x=0 乒乓 → 死区内停左右、AI 不写 facing。
+		// 复刻无角色推挤, 按 sign(Δx) 写左右会穿过 x=0 乒乓 → 死区内停左右;
+		// facing 仅 dist≥4 直写, dist<4 须同号持续 ≥2 tick (区分穿越抖动与稳态错位)。
 		// 死区取 10px (覆盖 C 内圈 4px + 旧 dist<10 后撤带); 10px 外仍面向目标出拳/踢/A+C。
 		if( dist < 10 ) {
 			// 死区内可出招但不写左右摇杆。A+C 窗 4..16px 仍按, 摇杆会经行走改朝向故不推。
-			// facing 校正 (dist 4..10): C 19400 |Δx|<2400 写 +141=sign → 朝向随目标;
-			// 只写 facing 不写摇杆 — 无横移乒乓, 但越过目标 x 后面朝外的死锁
-			// (双方贴身互挥 4000 tick 零命中) 得解: 攻击下一发即接上
-			if( dist >= 4 ) faceToward(toward);
+			// facing 校正: C 19400 |Δx|<2400 写 +141=sign → 朝向随目标; 只写 facing
+			// 不写摇杆 — 无横移乒乓, 但越过目标 x 后面朝外的死锁得解 (攻击下一发即接上)。
+			// dist<4 同位重叠: sign 须同号持续 ≥2 tick 才校正 — 每 tick 换侧的抖动目标
+			// 不翻面; 持续错位 (dx 稳态≠0 面朝外) 2 tick 内修正 → 破互挥零命中死锁
+			if( dist >= 4 ) {
+				faceToward(toward);
+				deadSign = 0; deadSignTicks = 0;
+			} else {
+				if( toward != 0 && toward == deadSign ) deadSignTicks++;
+				else { deadSign = toward; deadSignTicks = toward != 0 ? 1 : 0; }
+				if( deadSignTicks >= 2 ) faceToward(deadSign);
+			}
 			if( mode != 3 && dist >= 4 ) {
 				var closeCounter = t.hasSkill(0x14) || t.hasSkill(0x15) || t.hasSkill(0x22);
 				if( (closeCounter && Math.random() < 0.5) || (!closeCounter && r2 * 100 < throwPref) ) {
