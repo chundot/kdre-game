@@ -137,6 +137,17 @@ class CpuBrain {
 	}
 
 	public function tick() {
+		tickInner();
+		// sub_4244B5 (L19566-19579): A∧B 按住时预测落点格不可着陆 → 当 tick 清 +143/+144。
+		// 门控一切 A+B 来源 (登阶/跳链/冲刺攻击/脱困/维持段/目标反应跳攻, 含 early-return
+		// 分支) — 落点还在坑/伤害线内则当 tick 不起跳 (场景6 冲刺过早入坑根修)。
+		var inp = fighter.input;
+		if( inp != null && inp.aDown && inp.bDown && !jumpLandsOk() ) {
+			inp.aDown = inp.bDown = inp.pressedA = inp.pressedB = false;
+		}
+	}
+
+	function tickInner() {
 		var inp = fighter.input;
 		if( inp == null ) return;
 			// 按钮衰减 (18756-18760): 边沿/按住位每 tick 清零, 本 tick 由持有者重写
@@ -222,7 +233,7 @@ class CpuBrain {
 			var stuckLedge = swp != null
 				? ledgeStepVec(swp.x - fighter.x, swp.y - fighter.y, Std.int(pfApex)) >= 8
 				: ledgeStepPx(stoward) >= 8;
-			if( holdABLeft == 0 && dashCooldown == 0
+			if( holdABLeft == 0 && dashCooldown == 0 && jumpLandsOk()
 				&& (Math.random() < 0.08 || (swp == null && gz < fighter.wz - 300) || stuckLedge
 					|| (swp != null && swp.jump != 0)) ) {
 				if( swp != null ) markPathJump(swp.cell);
@@ -474,13 +485,14 @@ class CpuBrain {
 					if( sidy > 0 ) inp.down = true else inp.up = true;
 				}
 				var itemHigher = targetItem.z < f.wz - 300;
-				var itemLedge = ledgeStepVec(sidx, sidy, wpi != null ? Std.int(pfApex) : 32) >= 8;
-				if( wpi != null && wpi.jump != 0 && holdABLeft == 0 && dashCooldown == 0 ) {
+				var itemLedge = ledgeStepVec(sidx, sidy, wpi != null ? Std.int(pfApex) : 32) >= 8
+					|| hazardAheadVec(sidx, sidy);
+				if( wpi != null && wpi.jump != 0 && holdABLeft == 0 && dashCooldown == 0 && jumpLandsOk() ) {
 					markPathJump(wpi.cell);
 					startClimbJump(inp, wpi.jump);
 					return;
 				}
-				if( (itemLedge || (wpi == null && itemHigher)) && (wpi != null || idist > 10) && holdABLeft == 0 && dashCooldown == 0 ) {
+				if( (itemLedge || (wpi == null && itemHigher)) && (wpi != null || idist > 10) && holdABLeft == 0 && dashCooldown == 0 && jumpLandsOk() ) {
 					if( wpi != null ) markPathJump(wpi.cell);
 					startClimbJump(inp, siToward != 0 ? siToward : f.facing);
 					return;
@@ -521,10 +533,14 @@ class CpuBrain {
 
 		// 目标在高台上（wz 高度差 >= 3px / 300 刻度）：主动起跳登台
 		var isTargetHigher = t.wz < f.wz - 300;
-		var atLedge = ledgeStepVec(sdx, sdy, wp != null ? Std.int(pfApex) : 32) >= 8;
+		// 台阶 8..maxRise 或前方危险地形 (rawTerrain 9/14/15 → damageFloorId≥4) 均触发跳
+		var atLedge = ledgeStepVec(sdx, sdy, wp != null ? Std.int(pfApex) : 32) >= 8
+			|| hazardAheadVec(sdx, sdy);
 
 		// 首步为跳链 → 满跳跨沟/登台 (C L19362-19378: 路径首边是跳链时 +147=2 满跳)
-		if( wp != null && wp.jump != 0 && holdABLeft == 0 && dashCooldown == 0 ) {
+		// jumpLandsOk: 预测落点仍属坑/伤害线则本 tick 不起跳 (C sub_4244B5 前置,
+		// 避免否决不白烧 60t 冷却 — 逐 tick 重估, 走到能跳过的位置才放)
+		if( wp != null && wp.jump != 0 && holdABLeft == 0 && dashCooldown == 0 && jumpLandsOk() ) {
 			markPathJump(wp.cell);
 			startClimbJump(inp, wp.jump);
 			return;
@@ -536,10 +552,11 @@ class CpuBrain {
 			var passed = (runDir > 0 && t.x < f.x) || (runDir < 0 && t.x > f.x);
 			// 寻路转向点被冲过也算过头 (路线折返时不再冲过拐点撞墙)
 			var wpassed = wp != null && ((runDir > 0 && wp.x < f.x - 2) || (runDir < 0 && wp.x > f.x + 2));
-			var runLedge = ledgeStepVec(runDir * 8.0, 0, wp != null ? Std.int(pfApex) : 32) >= 8;
+			var runLedge = ledgeStepVec(runDir * 8.0, 0, wp != null ? Std.int(pfApex) : 32) >= 8
+				|| hazardAheadVec(runDir * 8.0, 0);
 			// 冲向高处目标/前方高台时接近直接起跳 (寻路可达时仅按前方实台阶, 不限目标距)
 			if( (runLedge || (wp == null && isTargetHigher)) && (wp != null || dist < 90)
-				&& holdABLeft == 0 && dashCooldown == 0 ) {
+				&& holdABLeft == 0 && dashCooldown == 0 && jumpLandsOk() ) {
 				if( wp != null ) markPathJump(wp.cell);
 				startClimbJump(inp, f.facing);
 				return;
@@ -564,7 +581,7 @@ class CpuBrain {
 		// 寻路可达 (wp!=null): 前方台阶 ≤跳高天花板即跳, 不限目标距 — 路径需要登阶;
 		// 无路径 (wp==null): 回退旧高台判定 (高差或近处台阶且目标 <120px)
 		if( (atLedge || (wp == null && isTargetHigher)) && (wp != null || dist < 120) ) {
-			if( holdABLeft == 0 && dashCooldown == 0 ) {
+			if( holdABLeft == 0 && dashCooldown == 0 && jumpLandsOk() ) {
 				if( wp != null ) markPathJump(wp.cell);
 				startClimbJump(inp, sToward != 0 ? sToward : f.facing);
 				return;
@@ -583,8 +600,9 @@ class CpuBrain {
 		// 攻击执行 (§7.4-4); 距离阈值 ~20px = 拳框前伸 26.9px − 受击框半宽 8px (无角色推挤, 贴脸会穿框)
 		if( dist > 128 || Math.abs(dy) > 44 ) {
 			// 远距: 10%/tick 冲刺攻击 (相位 1=A+B 3 tick / 2=8 tick; C 19196-19209)
-			// 冲刺方向按寻路转向点 — 直线被高墙/沟壑挡时沿路径冲, 不撞墙/传送格
-			if( holdABLeft == 0 && dashCooldown == 0 && Math.random() < 0.10 ) {
+			// 冲刺方向按寻路转向点 — 直线被高墙/沟壑挡时沿路径冲, 不撞墙/传送格;
+			// jumpLandsOk: 预测落点在坑/伤害线内时不起跳 (场景6 冲刺过早入坑根修)
+			if( holdABLeft == 0 && dashCooldown == 0 && Math.random() < 0.10 && jumpLandsOk() ) {
 				startDashAttack(inp, shouldSteerX(sdx, sdy) ? sToward : 0, Math.random() < 0.5 ? 3 : 8);
 			} else {
 				steerX(inp, sToward, sdx, sdy);
@@ -680,14 +698,15 @@ class CpuBrain {
 		var swdx = wpw != null ? wpw.x * 100 - f.wx : wdx;
 		var swdy = wpw != null ? wpw.y * 100 - f.wy : wdy;
 		var swToward = swdx > 0 ? 1 : (swdx < 0 ? -1 : 0);
-		var atLedge = ledgeStepVec(swdx, swdy, wpw != null ? Std.int(pfApex) : 32) >= 8;
-		if( wpw != null && wpw.jump != 0 && holdABLeft == 0 && dashCooldown == 0 ) {
+		var atLedge = ledgeStepVec(swdx, swdy, wpw != null ? Std.int(pfApex) : 32) >= 8
+			|| hazardAheadVec(swdx, swdy);
+		if( wpw != null && wpw.jump != 0 && holdABLeft == 0 && dashCooldown == 0 && jumpLandsOk() ) {
 			markPathJump(wpw.cell);
 			startClimbJump(inp, wpw.jump);
 			return;
 		}
 		// 高台武器: 先满跳登台, 不能在脚下按 A 对着墙壁出拳 (C 19539 前方高台 A+B)
-		if( !inPickup && (atLedge || (wpw == null && weaponHigher)) && holdABLeft == 0 && dashCooldown == 0
+		if( !inPickup && (atLedge || (wpw == null && weaponHigher)) && holdABLeft == 0 && dashCooldown == 0 && jumpLandsOk()
 			&& (atLedge || Math.abs(wdx) <= 12000) ) {
 			if( wpw != null ) markPathJump(wpw.cell);
 			var jdir = swToward != 0 ? swToward : f.facing;
@@ -764,11 +783,15 @@ class CpuBrain {
 		var apex = vz * Std.int(vz / 30) / 200; // 跳高天花板 px (C v20)
 		if( apex < 8 ) apex = 8;
 		pfApex = apex;
-		// 格中心地面高 px; 哨兵 → -1e9 不可走 (C: wall/pit 格无出口位)
+		// 格中心地面高 px; 哨兵/伤害线格 → -1e9 不可走
+		// (C sub_4773CC 可着陆判据: 地面!=1020 && 伤害线==0 && terrain!=7 —
+		//  伤害地板格不可着陆 → 网格绕行, 跨带靠跳链; 场景6 刺坑条由此从"穿坑"变"跳坑")
 		var h = [for( i in 0...n ) -1e9];
 		for( cy in 0...rows ) for( cx in 0...cols ) {
 			var g = map.groundPx(cx * 8 + 4, cy * 8 + 4);
-			if( g != kd.stage.StageMap.WALL && g != kd.stage.StageMap.PIT ) h[cy * cols + cx] = g;
+			var cell = map.cellAt(cx, cy);
+			if( g != kd.stage.StageMap.WALL && g != kd.stage.StageMap.PIT
+				&& (cell == null || cell.damageFloorId == 0) ) h[cy * cols + cx] = g;
 		}
 		for( cy in 0...rows ) for( cx in 0...cols ) {
 			var i = cy * cols + cx, hc = h[i];
@@ -817,7 +840,9 @@ class CpuBrain {
 		var fx = Std.int(fighter.wx / 800), fy = Std.int(fighter.wy / 800);
 		var fromX = pfPendFrom % pfCols, fromY = Std.int(pfPendFrom / pfCols);
 		var reached = fx == pfPendHop % pfCols && fy == Std.int(pfPendHop / pfCols);
-		if( !reached && Math.abs(fx - fromX) <= 1 && Math.abs(fy - fromY) <= 1 )
+		// 未达首步格: 落回原格邻域 (没跳起来) 或落在不可走格 (跳短了落进坑/伤害线)
+		// 都视为该有向边物理不可行 → 封禁
+		if( !reached && ((Math.abs(fx - fromX) <= 1 && Math.abs(fy - fromY) <= 1) || !cellLandable(fx, fy)) )
 			pfBan.set(pfPendFrom * pfCols * pfRows + pfPendHop, pfTick + 240);
 		pfPendHop = -1;
 	}
@@ -934,6 +959,51 @@ class CpuBrain {
 			if( d >= 8 && d <= maxRise && d > best ) best = d;
 		}
 		return best;
+	}
+
+	/** 摇杆向量方向的危险地形探测 (C 19559-19562: 探针格 rawTerrain 9/14/15 → A+B 满跳):
+	 *  复刻格存派生值 — rawTerrain 9/14/15 经推导为 damageFloorId 4/5/6 (刺/熔岩等),
+	 *  刺坑条前沿 4/8px 即触发, 不再走下坑才跳。 */
+	function hazardAheadVec(sdx:Float, sdy:Float):Bool {
+		var b = fighter.battle;
+		if( b == null || b.map == null ) return false;
+		var vx = sdx > 0 ? 1 : (sdx < 0 ? -1 : 0);
+		var vy = sdy > 0 ? 1 : (sdy < 0 ? -1 : 0);
+		if( vx == 0 && vy == 0 ) return false;
+		var xPx = Std.int(fighter.wx / 100), yPx = Std.int(fighter.wy / 100);
+		for( step in [4, 8] ) {
+			var cell = b.map.cellOf(xPx + vx * step, yPx + vy * step);
+			if( cell != null && cell.damageFloorId >= 4 ) return true;
+		}
+		return false;
+	}
+
+	/** sub_4773CC 可着陆判据: 地面!=1020(WALL/OOB) && 伤害线==0 && terrain!=7(坑) */
+	function cellLandable(cx:Int, cy:Int):Bool {
+		var b = fighter.battle;
+		if( b == null || b.map == null || b.map.data == null ) return true;
+		var cols = b.map.data.widthInTiles, rows = b.map.data.heightInTiles;
+		if( cx < 0 ) cx = 0; if( cx >= cols ) cx = cols - 1;
+		if( cy < 0 ) cy = 0; if( cy >= rows ) cy = rows - 1;
+		var cell = b.map.cellAt(cx, cy);
+		if( cell == null ) return false;
+		if( b.map.groundPx(cx * 8, cy * 8) == kd.stage.StageMap.WALL ) return false;
+		if( cell.damageFloorId != 0 ) return false;
+		if( cell.terrainType == 7 ) return false;
+		return true;
+	}
+
+	/** sub_4244B5 落点校验: A+B 起跳前预测落点格 (pos + vel×airTicks×1.2, airTicks=vz0/15),
+	 *  不可着陆 (墙/OOB/伤害线/坑) → false。C 据此当 tick 清 +143/+144 取消起跳 —
+	 *  远距冲刺/路径跳链在落点仍属坑内时不起跳, 走到能跳过的位置才放行。 */
+	function jumpLandsOk():Bool {
+		var b = fighter.battle;
+		if( b == null || b.map == null || b.map.data == null ) return true;
+		var airTicks = Std.int(-fighter.jumpVz() / 15);
+		if( airTicks < 1 ) airTicks = 1;
+		var lx = fighter.wx + Std.int(fighter.velX * airTicks * 1.2);
+		var ly = fighter.wy + Std.int(fighter.velY * airTicks * 1.2);
+		return cellLandable(Std.int(Math.floor(lx / 800)), Std.int(Math.floor(ly / 800)));
 	}
 
 	function startClimbJump(inp:PlayerInput, toward:Int) {

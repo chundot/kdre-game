@@ -1297,7 +1297,10 @@ class BatchFixTest {
 			var brain5 = new kd.fighter.CpuBrain(cpu5, 2);
 			@:privateAccess brain5.target = target5;
 			@:privateAccess brain5.decideTimer = 999;
+			var savedCombo5 = kd.core.Config.comboMove;
+			kd.core.Config.comboMove = false;
 			brain5.tick();
+			kd.core.Config.comboMove = savedCombo5;
 			check("正上方目标+绕行首步 → 按转向点横移 (不死区冻结)", cpu5.input.left || cpu5.input.right);
 		}
 
@@ -1330,6 +1333,66 @@ class BatchFixTest {
 			f6.airborne = false;
 			@:privateAccess f6.updateDrawOmit(stMap6, 84, 4, 0);
 			check("READY 泡水同样截腿 (drawOmit=8)", f6.drawOmit == 8);
+		}
+
+		// 37g. 刺坑跨越 (场景6): 伤害线格不可走 → BFS 跳链过坑 + 落点校验否决过早跳
+		{
+			var cells7 = [];
+			for( cy in 0...2 ) for( cx in 0...25 ) cells7.push({
+				x: cx, y: cy, height: 0, terrainType: 0,
+				drawOmit: 0, vx: 0, vy: 0, slope: 0, flags: 0, frictionA: 50, frictionB: 100,
+				damageFloorId: (cx >= 10 && cx <= 13) ? 4 : 0, hazardType: 0
+			});
+			var stMap7 = new StageMap({
+				version: 0, headerByte13: 0, widthInTiles: 25, heightInTiles: 2,
+				cells: cells7, damageFloors: StageData.DEFAULT_V0_DAMAGE_FLOORS
+			}, 200);
+			var b7 = new Battle();
+			b7.map = stMap7;
+			var cpu7 = new Fighter();
+			cpu7.battle = b7;
+			cpu7.jmp = 60;
+			cpu7.wx = 7600; cpu7.wy = 400; cpu7.wz = 0; // 格 (9,0) 坑前
+			var brain7 = new kd.fighter.CpuBrain(cpu7, 2);
+			var wp7 = @:privateAccess brain7.pathStep(120, 4); // 对岸 (15,0)
+			check("刺坑条不可走 → 首步跳链过坑 (jump=1 落点格14)",
+				wp7 != null && wp7.jump == 1 && wp7.cell == 14);
+			check("坑沿 4/8px 探得危险地形", @:privateAccess brain7.hazardAheadVec(8, 0));
+			// 落点校验 (sub_4244B5, airTicks=(405+90)/15=33, Δx=velX×33×1.2):
+			// velX=50 → +19.8px 落格11(坑) → 否决; velX=100 → +39.6px 落格14(水面) → 放行
+			cpu7.velX = 50;
+			check("预测落点仍在坑内 → 起跳否决", !@:privateAccess brain7.jumpLandsOk());
+			cpu7.velX = 100;
+			check("预测落点过坑 → 放行", @:privateAccess brain7.jumpLandsOk());
+			cpu7.velX = 0;
+			check("静止落本格(安全) → 放行", @:privateAccess brain7.jumpLandsOk());
+			// tick 级: 坑沿 velX=50 时 A+B 被否决清键; velX=100 时放行
+			var target7 = new Fighter();
+			target7.battle = b7;
+			target7.team = 1;
+			target7.actionId = Aids.IDLE;
+			target7.wx = 12000; target7.wy = 400; target7.wz = 0;
+			b7.fighters = [cpu7, target7];
+			@:privateAccess brain7.target = target7;
+			@:privateAccess brain7.decideTimer = 999;
+			var savedCombo7 = kd.core.Config.comboMove;
+			kd.core.Config.comboMove = false;
+			cpu7.actionId = Aids.IDLE;
+			cpu7.input = new PlayerInput(0);
+			cpu7.velX = 50;
+			brain7.tick();
+			check("落点坑内 → 当 tick 清 A∧B (不空跳)", !(cpu7.input.aDown && cpu7.input.bDown));
+			// 维持段写出的 A+B 同样被 veto 清 (非分支门控路径)
+			@:privateAccess brain7.holdABLeft = 3;
+			cpu7.input = new PlayerInput(0);
+			brain7.tick();
+			check("维持段落点坑内 → veto 清键", !(cpu7.input.aDown && cpu7.input.bDown));
+			@:privateAccess brain7.holdABLeft = 0;
+			cpu7.input = new PlayerInput(0);
+			cpu7.velX = 100;
+			brain7.tick();
+			kd.core.Config.comboMove = savedCombo7;
+			check("落点过坑 → A+B 起跳放行", cpu7.input.aDown && cpu7.input.bDown);
 		}
 
 		// 38. 测试场景 12 工厂躲避球：生成在屏幕左外侧 (x < 0) 时不会被第一帧销毁
