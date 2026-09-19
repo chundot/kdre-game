@@ -1253,7 +1253,9 @@ class BatchFixTest {
 			var wpIn = @:privateAccess brain4.pathStep(44, 4);  // 格5 相机内
 			var wpOut = @:privateAccess brain4.pathStep(316, 4); // 格39 相机外 (316>311)
 			check("相机内目标可达且首步在镜头内", wpIn != null && wpIn.x <= 311);
-			check("相机外目标格不可达 → null", wpOut == null);
+			// C sub_4219B1 不可达语义: 不产新路径, 转向点保留上次成功值 —
+			// 复刻等价 = 改朝上次成功目标格 (5,0) 重走 → 返回朝格5的转向点而非 null
+			check("相机外目标不可达 → 回退上次成功转向点 (格5)", wpOut != null && wpOut.cx == 5);
 			// 滚动相机后原可达变不可达
 			b4.cameraX = 120;
 			var wpOut2 = @:privateAccess brain4.pathStep(44, 4); // 格5 中心44 < camX+8=128
@@ -1395,6 +1397,42 @@ class BatchFixTest {
 			brain7.tick();
 			kd.core.Config.comboMove = savedCombo7;
 			check("落点过坑 → A+B 起跳放行", cpu7.input.aDown && cpu7.input.bDown);
+		}
+
+		// 37j. 不可爬边封禁 + 触发格不可着陆 (场景7 顶墙冻结/大炮循环根修)
+		{
+			// ledgeUnclimbable: 实测抬升 > 跳高天花板 → true (格心采样可达但物理跳不上)
+			var cells8 = [];
+			for( cy in 0...3 ) for( cx in 0...10 ) cells8.push({
+				x: cx, y: cy, height: (cy == 0 && cx >= 3 && cx <= 4) ? 20 : 0, terrainType: 0,
+				drawOmit: 0, vx: 0, vy: 0, slope: 0, flags: 0, frictionA: 50, frictionB: 100,
+				damageFloorId: 0, hazardType: 0
+			});
+			var stMap8 = new StageMap({
+				version: 0, headerByte13: 0, widthInTiles: 10, heightInTiles: 3,
+				cells: cells8, damageFloors: StageData.DEFAULT_V0_DAMAGE_FLOORS
+			}, 80);
+			var b8 = new Battle();
+			b8.map = stMap8;
+			var cpu8 = new Fighter();
+			cpu8.battle = b8;
+			cpu8.jmp = 30; // vz=450 → apex≈33.75 < 80px 台 (height20×4=80)
+			cpu8.wx = 3 * 800 + 400; cpu8.wy = 1 * 800 + 400; cpu8.wz = 0; // 格 (3,1), 北格 (3,0) h=80
+			cpu8.groundRefPx = 0;
+			var brain8 = new kd.fighter.CpuBrain(cpu8, 2);
+			check("ledgeUnclimbable: 前方 80px 台 > apex≈34 → true", @:privateAccess brain8.ledgeUnclimbable(0, -1));
+			check("ledgeUnclimbable: 平地 → false", !@:privateAccess brain8.ledgeUnclimbable(-1, 0));
+			// 不可爬边出口位本就不开 (80>apex): BFS 绕行 — (3,1)→(3,0) 不通, 但 (5,0) 亦 80 → 全台不可达
+			check("80px 高台整排不可达 → null (BFS 不出路)", @:privateAccess brain8.pathStep(28, 4) == null);
+
+			// cellLandable: 大炮/落穴触发格不可着陆 (踩上即传送 — 网格不可走同款)
+			stMap8.etcData = {
+				triggers: [{ tx: 7, ty: 2, targetSlot: 1 }],
+				targets: [{ slot: 1, dx: 100, dy: 30, dz: -24, dir: 1, flightAction: 2 }]
+			};
+			check("触发格 (7,2) 不可着陆", !@:privateAccess brain8.cellLandable(7, 2));
+			check("触发右半格 (8,2) 同样不可着陆", !@:privateAccess brain8.cellLandable(8, 2));
+			check("普通格 (6,2) 可着陆", @:privateAccess brain8.cellLandable(6, 2));
 		}
 
 		// 37h. 水面截断覆盖颜面/头部 + 被举者截断清除 + x同列y异行寻路纵深收敛

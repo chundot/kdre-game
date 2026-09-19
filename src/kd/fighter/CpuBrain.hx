@@ -71,6 +71,7 @@ class CpuBrain {
 	var pfPendHop = -1;              // 应抵达的首步格索引
 	var pfPendAir = false;           // 已离地待落地评估
 	var pfPendAge = 0;               // 起跳未离地的超时 (输入被抢时丢弃)
+	var pfLastDst = -1;              // 上次成功回溯的目标格 (C sub_4219B1 不可达时保留旧转向点语义)
 
 	/** AID 10/11 时 +412=0, 摇杆不改朝向 (sub_409273 12809-12818)。AI 从不写 +424。 */
 	inline function facingLocked():Bool {
@@ -248,6 +249,14 @@ class CpuBrain {
 			var gz = goalZ();
 			// 卡住脱困按寻路转向点 (非目标直线) — 跳链/绕行方向解困
 			var swp = pathStep(gx, goalY());
+			// 首步方向实测抬升超跳高天花板 → 封禁该边重寻路 (同 navigate 主支)
+			if( swp != null ) {
+				var sdx = swp.cx - pfSrcCx, sdy = swp.cy - pfSrcCy;
+				if( (sdx != 0 || sdy != 0) && ledgeUnclimbable(sdx > 0 ? 1 : (sdx < 0 ? -1 : 0), sdy > 0 ? 1 : (sdy < 0 ? -1 : 0)) ) {
+					pfBan.set((pfSrcCy * pfCols + pfSrcCx) * pfCols * pfRows + swp.cell, pfTick + 240);
+					swp = pathStep(gx, goalY());
+				}
+			}
 			var stoward = swp != null ? (swp.cx > pfSrcCx ? 1 : (swp.cx < pfSrcCx ? -1 : 0))
 				: (gx > fighter.x ? 1 : (gx < fighter.x ? -1 : 0));
 			if( stoward == 0 ) stoward = fighter.facing > 0 ? 1 : -1;
@@ -509,6 +518,15 @@ class CpuBrain {
 					ayI = Math.abs(idy) > 4 ? (idy > 0 ? 1 : -1) : 0;
 					axI = (Math.abs(idy) <= 5 || idist > 24) ? itoward : 0;
 				}
+				// 首步方向实测抬升超跳高天花板 → 封禁该边重寻路 (同主接近支)
+				if( wpi != null && (axI != 0 || ayI != 0) && ledgeUnclimbable(axI, ayI) ) {
+					pfBan.set((pfSrcCy * pfCols + pfSrcCx) * pfCols * pfRows + wpi.cell, pfTick + 240);
+					wpi = pathStep(targetItem.x, targetItem.y);
+					if( wpi != null ) {
+						axI = wpi.cx > pfSrcCx ? 1 : (wpi.cx < pfSrcCx ? -1 : 0);
+						ayI = wpi.cy > pfSrcCy ? 1 : (wpi.cy < pfSrcCy ? -1 : 0);
+					}
+				}
 				if( axI != 0 ) faceToward(axI);
 				if( ayI != 0 ) {
 					if( ayI > 0 ) inp.down = true else inp.up = true;
@@ -560,6 +578,18 @@ class CpuBrain {
 			// 2.5D 纵向对齐 (C 19489-19506: |Δy|>500 = 5px 才写 +142; 无滞回)
 			if( Math.abs(dy) > 5 ) axY = dy > 0 ? 1 : -1;
 			if( shouldSteerX(dx, dy) ) axX = toward;
+		}
+
+		// 首步方向的实际抬升 > 跳高天花板 = 网格格心采样误判可达 (坡格地面高随采样点
+		// 插值, 格心 36 可能实测 39) — 封禁该有向边让 BFS 绕行 (场景7 低跳力角色
+		// 顶 39px 台面: 格心判可达但物理跳不上, 不封禁会永远推墙)
+		if( wp != null && (axX != 0 || axY != 0) && ledgeUnclimbable(axX, axY) ) {
+			pfBan.set((pfSrcCy * pfCols + pfSrcCx) * pfCols * pfRows + wp.cell, pfTick + 240);
+			wp = pathStep(t.x, t.y); // 封禁后立即重寻路, 本 tick 即按绕行转向点推杆
+			if( wp != null ) {
+				axX = wp.cx > pfSrcCx ? 1 : (wp.cx < pfSrcCx ? -1 : 0);
+				axY = wp.cy > pfSrcCy ? 1 : (wp.cy < pfSrcCy ? -1 : 0);
+			}
 		}
 		if( axY != 0 ) {
 			if( axY > 0 ) inp.down = true else inp.up = true;
@@ -758,6 +788,15 @@ class CpuBrain {
 			ayW = Math.abs(wdy) > 400 ? (wdy > 0 ? 1 : -1) : 0;
 			axW = pickupShouldSteerX(wdx, wdy) ? wtoward : 0;
 		}
+		// 首步方向实测抬升超跳高天花板 → 封禁该边重寻路 (同主接近支)
+		if( wpw != null && (axW != 0 || ayW != 0) && ledgeUnclimbable(axW, ayW) ) {
+			pfBan.set((pfSrcCy * pfCols + pfSrcCx) * pfCols * pfRows + wpw.cell, pfTick + 240);
+			wpw = pathStep(w.x / 100, w.y / 100);
+			if( wpw != null ) {
+				axW = wpw.cx > pfSrcCx ? 1 : (wpw.cx < pfSrcCx ? -1 : 0);
+				ayW = wpw.cy > pfSrcCy ? 1 : (wpw.cy < pfSrcCy ? -1 : 0);
+			}
+		}
 		if( ayW != 0 ) {
 			if( ayW > 0 ) inp.down = true else inp.up = true;
 		}
@@ -840,6 +879,7 @@ class CpuBrain {
 		pfBan = new haxe.ds.IntMap(); // 地形改写后旧封禁边可能已可走 — 清空
 		pfSrcCx = -1; pfSrcCy = -1;
 		pfPendHop = -1;
+		pfLastDst = -1;
 		var cols = map.data.widthInTiles, rows = map.data.heightInTiles;
 		pfCols = cols; pfRows = rows;
 		var n = cols * rows;
@@ -1006,15 +1046,22 @@ class CpuBrain {
 			if( l0 != 0 ) push(c + l0, true);
 			if( l1 != 0 ) push(c + l1, true);
 		}
-		if( pfCost[dst] == 0 ) return null;
+		if( pfCost[dst] == 0 ) {
+			// C 不可达语义: 回溯从目标格起步, 未达格 cost=0 → 不产出新路径,
+			// +36/+40 转向点寄存器保留上次值 — 复刻等价为改朝"上次成功目标格"重走
+			// (该格仍在相机内可达), 避免目标出相机掩蔽窗时退回直线推杆把斗士顶死屏缘。
+			if( pfLastDst >= 0 && pfLastDst != src && pfCost[pfLastDst] != 0 ) dst = pfLastDst;
+			else return null;
+		}
 		// C sub_4219B1 回溯: 目标格沿 cost-1 递减走回源格。每步候选 = 8 邻格 (反向
 		// 出口位须通) + 跳链来源格, 取 |候选-目标|+|候选-自身| 最小者, 同分按 k 序
 		// (0:L 1:R 2:TL 3:TR 5:BL 6:BR 7:T 8:B, 跳链在后); 方向变化/跳链处记转向点
 		// (+36/+40, 覆盖语义) → 终值 = 距自身最近的首拐点 (直线路径 = 目标格)。
 		// 与我队列 BFS 的 pfFrom 首邻格不同 — C 回溯同分偏向对角, x 相近 y 有差的
 		// 移动目标不再得到水平首步 (不再只推 x 不走 y 的左右微抖)
-		var cx = gcx, cy = gcy, cost = pfCost[dst];
-		var tpCx = gcx, tpCy = gcy;
+		var dcx = dst % cols, dcy = Std.int(dst / cols); // 回溯起点 (可能被 pfLastDst 接管)
+		var cx = dcx, cy = dcy, cost = pfCost[dst];
+		var tpCx = dcx, tpCy = dcy;
 		var hop = dst, hopLink = 0;
 		var lastDir = -1, guard = 0;
 		while( (cx != scx || cy != scy) && cost > 1 && guard++ < 512 ) {
@@ -1037,7 +1084,7 @@ class CpuBrain {
 				// 封禁边在 trace 同样无效 (填充时已跳过, 回溯不复活)
 				var unban = pfBan.get(nc * n + cur);
 				if( unban != null && unban > pfTick ) continue;
-				var s = Std.int(Math.abs(nx - gcx) + Math.abs(ny - gcy) + Math.abs(nx - scx) + Math.abs(ny - scy));
+				var s = Std.int(Math.abs(nx - dcx) + Math.abs(ny - dcy) + Math.abs(nx - scx) + Math.abs(ny - scy));
 				if( bk < 0 || s < bs ) { bk = k; bs = s; bx = nx; by = ny; bl = 0; }
 			}
 			// 跳链候选: 当前格若经跳链入队, 起跳格 (pfFrom) 即 cost-1 前驱 (C 读 +60)
@@ -1047,7 +1094,7 @@ class CpuBrain {
 					var unban = pfBan.get(nc * n + cur);
 					if( unban == null || unban <= pfTick ) {
 						var nx = nc % cols, ny = Std.int(nc / cols);
-						var s = Std.int(Math.abs(nx - gcx) + Math.abs(ny - gcy) + Math.abs(nx - scx) + Math.abs(ny - scy));
+						var s = Std.int(Math.abs(nx - dcx) + Math.abs(ny - dcy) + Math.abs(nx - scx) + Math.abs(ny - scy));
 						if( bk < 0 || s < bs ) { bk = 9; bs = s; bx = nx; by = ny; bl = cur - nc; }
 					}
 				}
@@ -1058,6 +1105,7 @@ class CpuBrain {
 			cx = bx; cy = by; cost--;
 		}
 		if( cx != scx || cy != scy ) return null; // 链断: 回溯未达源格 (封禁/边界) 按不可达
+		pfLastDst = dst; // 成功回溯 → 转向点"寄存器"刷新 (下次不可达时沿此格重走)
 		return {
 			x: tpCx * 8 + 4, y: tpCy * 8 + 4, cx: tpCx, cy: tpCy,
 			jump: hopLink != 0 ? (hopLink > 0 ? 1 : -1) : 0, cell: hop
@@ -1068,6 +1116,11 @@ class CpuBrain {
 	 *  v122=selfZ−地面z 落在 800..3200 则满跳; 无速度时查 4px 与下一格 8px. WALL/PIT 不计. */
 	inline function ledgeStepPx(toward:Int):Int {
 		return ledgeStepVec(toward * 8.0, 0);
+	}
+
+	/** 摇杆方向实测抬升超过跳高天花板 = 该方向物理不可爬 (供有向边封禁判定) */
+	inline function ledgeUnclimbable(axX:Int, axY:Int):Bool {
+		return ledgeStepVec(axX * 8.0, axY * 8.0, 0x40000000) > pfApex;
 	}
 
 	/** 摇杆向量方向的地面抬升 (px): 探测 (self + 4/8px × 摇杆向量) 落点地面 —
@@ -1122,6 +1175,12 @@ class CpuBrain {
 		if( b.map.groundPx(cx * 8, cy * 8) == kd.stage.StageMap.WALL ) return false;
 		if( cell.damageFloorId != 0 ) return false;
 		if( cell.terrainType == 7 ) return false;
+		// 大炮/落穴触发格不可着陆 (buildGrid 同样标不可走 — 冲刺落点预测进触发格须否决,
+		// 否则 CPU 反复"冲刺进炮口→被弹出→再冲刺"循环)
+		if( b.map.etcData != null && b.map.etcData.triggers != null ) {
+			for( trig in b.map.etcData.triggers )
+				if( cy == trig.ty && (cx == trig.tx || cx == trig.tx + 1) ) return false;
+		}
 		return true;
 	}
 
