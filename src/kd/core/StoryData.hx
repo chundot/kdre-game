@@ -70,6 +70,10 @@ class StoryData {
 	// ---------- 赛程积分 ----------
 	public static var round:Int = 1;                       // +11690 联赛 1..17，终章 18..20
 	public static var points:Array<Int> = [];              // +11692 每队 POINT
+	/** +11788[队] 队色字节: pair.txt 色列-1 (0 列=随机); 随机补的队 rand%调色板数。
+	 *  故事战斗调色板不吃它 — C mode1 走 +194=+193+1 桶序号 (L39153-39154),
+	 *  +2612 槽色仅在 mode0/4 (対戦/勝抜き) 经 L39156 喂调色板。 */
+	public static var teamColors:Array<Int> = [];
 	public static var enemyBaseLevel:Int = 0;              // +11814, 周回敌方等级基准
 	public static var resultRanks:Array<Array<Int>> = [];  // 状态16：每场各槽名次
 	public static var resultCommitted:Bool = false;
@@ -202,10 +206,24 @@ class StoryData {
 		finalSetup = 0;
 	}
 
-	/** 建队 (totalTeams 支, 每队 2 人; sub_45B65A L47192-47218: 跳过 16..21 号 + 玩家/同伴已选角色 + 跨队不重复) */
+	/**
+	 * 建队 (totalTeams 支, 每队 2 人; sub_45B65A L47192-47218):
+	 * くみあわせ=ファイル(+11807==0) → pair.txt 填队 1..N (sub_4631F8),
+	 * 未填满的队随机补 (L47202-47218: 跳过 16..21 号 + 玩家/同伴已选角色 + 跨队不重复)。
+	 */
 	static function buildTeams() {
 		teams = [];
 		points = [];
+		teamColors = [0];   // 队 0 = 玩家队, 恒 01p 桶
+		var mem0:Array<Int> = [];
+		for( m in 0...2 ) {
+			var p = profiles[m];
+			mem0.push(p.baseCharId > 0 ? p.baseCharId - 1 : 0);
+		}
+		teams.push(mem0);
+		points.push(0);
+		var filled = cpuCombo == 0 ? fillFromPair() : 0;
+		var palN = Assets.palettes.length > 0 ? Assets.palettes.length : 13;
 		var roster = [for( i in 0...Assets.chars.length ) i];
 		roster = roster.filter(function(i) return i < 16 || i > 21);
 		// L47194-47200: 候选池排除玩家 (profile0+18) 与同伴/2P (profile1+18) 已选角色
@@ -216,23 +234,78 @@ class StoryData {
 		}
 		var legal = roster.filter(function(i) return excl.indexOf(i) < 0);
 		var pool = legal.copy();
-		for( t in 0...totalTeams ) {
+		for( t in (filled + 1)...totalTeams ) {
 			var mem:Array<Int> = [];
 			for( m in 0...2 ) {
-				if( t == 0 ) {
-					var p = profiles[m];
-					mem.push(p.baseCharId > 0 ? p.baseCharId - 1 : 0);
-				} else {
-					// C 池耗尽无防护 (16 队×2 人 > 池上限时会死循环); 复刻兜底重装, 放行跨队重复
-					if( pool.length == 0 ) pool = legal.copy();
-					var pick = pool[Std.int(Math.random() * pool.length)];
-					pool.remove(pick);
-					mem.push(pick);
-				}
+				// C 池耗尽无防护 (16 队×2 人 > 池上限时会死循环); 复刻兜底重装, 放行跨队重复
+				if( pool.length == 0 ) pool = legal.copy();
+				var pick = pool[Std.int(Math.random() * pool.length)];
+				pool.remove(pick);
+				mem.push(pick);
 			}
 			teams.push(mem);
 			points.push(0);
+			teamColors.push(Std.int(Math.random() * palN));
 		}
+	}
+
+	/**
+	 * pair.txt 编成 (sub_4631F8): 随机无回放抽行, 行名槽 0..2 = 名1/名2/替补,
+	 * 槽 3..10 = 通配随机池; 提交 {0,1}|{1,2}|{0,2} (≥2 槽无效 → 行弃用重抽)。
+	 * 返回已填队数 (队 1..filled); pair.txt 合法性不排除 16..21 boss 段 (sub_4667C7)。
+	 */
+	static function fillFromPair():Int {
+		var rows = Assets.pairRows;
+		var palN = Assets.palettes.length > 0 ? Assets.palettes.length : 13;
+		var used = [for( i in 0...rows.length ) false];
+		var remaining = rows.length;
+		var filled = 0;
+		var limit = Std.int(Math.min(totalTeams - 1, rows.length));
+		while( filled < limit && remaining > 0 ) {
+			// C: rand()%v30+1 → 第 v15 条未用行 (均匀无回放抽取)
+			var pick = Std.int(Math.random() * remaining) + 1;
+			var r = 0;
+			for( i in 0...rows.length ) if( !used[i] && --pick == 0 ) { r = i; break; }
+			used[r] = true;
+			remaining--;
+			var slots = rows[r].slots;
+			var flag = [false, false, false];
+			var val = [-1, -1, -1];
+			var tent:Array<Int> = [];   // 本行暂写成员 (≤2), sub_4667C7 同队去重用
+			for( m in 0...3 ) {
+				var v = slots[m];
+				if( v == -1 ) flag[m] = true;
+				else if( v == -2 ) {
+					var pool:Array<Int> = [];
+					for( n in 3...11 ) if( pairValid(slots[n], filled, tent) ) pool.push(slots[n]);
+					if( pool.length > 0 ) {
+						v = pool[Std.int(Math.random() * pool.length)];
+						slots[m] = v;
+					} else flag[m] = true;
+				} else if( !pairValid(v, filled, tent) ) flag[m] = true;
+				if( !flag[m] && v >= 0 && tent.length < 2 ) tent.push(v);
+				val[m] = v;
+			}
+			var a = -1, b = -1;
+			if( !flag[0] && !flag[1] ) { a = val[0]; b = val[1]; }
+			else if( flag[0] && !flag[1] && !flag[2] ) { a = val[1]; b = val[2]; }
+			else if( !flag[0] && flag[1] && !flag[2] ) { a = val[0]; b = val[2]; }
+			if( a < 0 || b < 0 ) continue;   // ≥2 槽无效 → 行弃用, 该队重抽另一行
+			teams[filled + 1] = [a, b];
+			points[filled + 1] = 0;
+			teamColors[filled + 1] = rows[r].color > 0 ? rows[r].color - 1 : Std.int(Math.random() * palN);
+			filled++;
+		}
+		return filled;
+	}
+
+	/** sub_4667C7 等价: 负/玩家 (profile0+18) / 同伴 (profile1+18) / 已提交队成员 / 本行暂写 重复 → 无效 */
+	static function pairValid(c:Int, parserIdx:Int, tent:Array<Int>):Bool {
+		if( c < 0 ) return false;
+		if( c == profiles[0].baseCharId - 1 ) return false;
+		if( c == profiles[1].baseCharId - 1 ) return false;
+		for( t in 1...parserIdx + 1 ) for( m in teams[t] ) if( m == c ) return false;
+		return tent.indexOf(c) < 0;
 	}
 
 	/**

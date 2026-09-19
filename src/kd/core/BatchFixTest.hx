@@ -4296,6 +4296,80 @@ class BatchFixTest {
 			check("59美铃 t51 释放 → 38 + bufX=350", mv.subActionId == Aids.S38 && mv.bufX == 350 && mv.heldBy == null);
 		}
 
+		// 109. pair.txt 故事 CPU 编成 (sub_4631F8 解析 / sub_4667C7 合法性 / sub_45B65A 随机补)
+		{
+			function mkSlots(a:Array<Int>):Array<Int> {
+				var s = [for( i in 0...11 ) -1];
+				for( i in 0...a.length ) s[i] = a[i];
+				return s;
+			}
+			// --- PairFile.parse: tokenizer/通配符/#END 截断 ---
+			var pf = kd.parsers.PairFile.parse(
+				"// 注释行\n#START\n"
+				+ " 1, くにお,    りき,      ましば,\n"
+				+ " 5, くにお, りき, ？？？？？,\n"
+				+ "13, ？？？？？, ？？？？？, ＊＊＊＊＊, へいるまん, じみー, じょにー, らふぁえる,\n"
+				+ " 7, みどう, /行内注释\n#END\n"
+				+ " 9, ふじくら, えびはら, ましば,\n", Assets.chars);
+			check("pair 行数=4 (#END后截断)", pf.length == 4);
+			check("pair 行0: 色1+名映射", pf[0].color == 1 && pf[0].slots[0] == 0 && pf[0].slots[1] == 4 && pf[0].slots[2] == 6);
+			check("pair 通配仅槽0/1 (槽2→-1)", pf[1].slots[0] == 0 && pf[1].slots[1] == 4 && pf[1].slots[2] == -1);
+			check("pair 行2: 双通配+池4名", pf[2].color == 13 && pf[2].slots[0] == -2 && pf[2].slots[1] == -2
+				&& pf[2].slots[3] == 47 && pf[2].slots[4] == 48 && pf[2].slots[5] == 51 && pf[2].slots[6] == 52);
+			check("pair 行3: 行内注释截断", pf[3].slots[0] == 12 && pf[3].slots[1] == -1);
+			check("pair 缺 #END → 整块作废", kd.parsers.PairFile.parse("#START\n 1, くにお, りき,\n", Assets.chars).length == 0);
+			check("pair null → []", kd.parsers.PairFile.parse(null, Assets.chars).length == 0);
+
+			// --- fillFromPair: 编成路径 (cpuCombo=0) ---
+			var S = kd.core.StoryData;
+			var keepRows = Assets.pairRows, keepCombo = S.cpuCombo, keepTT = S.totalTeams;
+			var keepP0 = S.profiles[0].baseCharId, keepP1 = S.profiles[1].baseCharId;
+			var keepT = S.teams, keepPts = S.points, keepTC = S.teamColors;
+			var keepB = S.battles, keepBI = S.battleIdx, keepBT = S.battleTeams;
+			S.cpuCombo = 0; S.totalTeams = 3; S.battleTeams = 2;
+			S.profiles[0].baseCharId = 1; S.profiles[1].baseCharId = 5;   // 玩家=くにお(0) 同伴=りき(4)
+			// 行A 三槽全无效(玩家/同伴/空) → 弃用重抽; 行B {8,9} 提交, 色列3→色字节2
+			Assets.pairRows = [
+				{ color: 2, slots: mkSlots([0, 4, -1]) },
+				{ color: 3, slots: mkSlots([8, 9, 6]) },
+			];
+			S.teams = []; S.newChapter();
+			check("pair 编成: 坏行弃用→行B {8,9}", S.teams[1][0] == 8 && S.teams[1][1] == 9);
+			check("pair 编成: 色列-1 → 队色2", S.teamColors[1] == 2);
+			check("pair 编成: 队2 随机补满", S.teams.length == 3 && S.teams[2].length == 2);
+			check("pair 随机补: 非玩家/同伴/boss段/已用",
+				S.teams[2][0] != S.teams[2][1] && [8, 9, 0, 4].indexOf(S.teams[2][0]) < 0
+				&& (S.teams[2][0] < 16 || S.teams[2][0] > 21) && (S.teams[2][1] < 16 || S.teams[2][1] > 21));
+
+			// 替补提交 {0,2}: 名2=玩家 → 无效 → 名1+名3
+			Assets.pairRows = [ { color: 1, slots: mkSlots([8, 0, 6]) } ];
+			S.teams = []; S.newChapter();
+			check("pair 替补: 名2撞玩家 → {名1,名3}", S.teams[1][0] == 8 && S.teams[1][1] == 6);
+
+			// 通配行: 成员取自槽3+ 池且互异; 色0 → 随机字节
+			Assets.pairRows = [ { color: 0, slots: mkSlots([-2, -2, -1, 47, 48, 51, 52]) } ];
+			S.teams = []; S.newChapter();
+			var m0 = S.teams[1][0], m1 = S.teams[1][1];
+			check("pair 通配: 双成员∈池互异", [47, 48, 51, 52].indexOf(m0) >= 0 && [47, 48, 51, 52].indexOf(m1) >= 0 && m0 != m1);
+			check("pair 通配: 色0 → 随机字节", S.teamColors[1] >= 0 && S.teamColors[1] < 13);
+
+			// boss 段 16..21 经 pair.txt 可指派 (sub_4667C7 不排 boss; 仅随机补排)
+			Assets.pairRows = [ { color: 1, slots: mkSlots([16, 20, 6]) } ];
+			S.teams = []; S.newChapter();
+			check("pair 可指派 boss段 16/20", S.teams[1][0] == 16 && S.teams[1][1] == 20);
+
+			// cpuCombo=1 ランダム → 全随机 (文件忽略)
+			S.cpuCombo = 1;
+			S.teams = []; S.newChapter();
+			check("cpuCombo=1: 文件忽略 全随机", S.teams.length == 3 && S.teams[1][0] != 16);
+
+			S.cpuCombo = keepCombo; S.totalTeams = keepTT; S.battleTeams = keepBT;
+			S.profiles[0].baseCharId = keepP0; S.profiles[1].baseCharId = keepP1;
+			S.teams = keepT; S.points = keepPts; S.teamColors = keepTC;
+			S.battles = keepB; S.battleIdx = keepBI;
+			Assets.pairRows = keepRows;
+		}
+
 		Battle.inputLock = false;
 
 		var ok = failed == 0;

@@ -63,6 +63,7 @@ class Assets {
 	public static var cheerGirlFace:Null<h2d.Tile> = null;      // 224x96 啦啦队头像贴图 (CheerGirl_Face.bmp)
 	public static var cheerGirlBody:Null<BMPImage> = null;      // CheerGirl_Body.bmp (KK_Result1 演出体)
 	public static var cheerGirls:Array<kd.parsers.CheerGirlData.CheerGirlDef> = []; // Data/CheerGirlData.txt
+	public static var pairRows:Array<kd.parsers.PairFile.PairRow> = []; // pair.txt 故事 CPU 编成 (可选, 缺失→全随机)
 	public static var cheerGirlPalettes:Array<ColorPalette> = [];  // [0..3] = CheerGirl_Palette01..04 (按队桶)
 	public static var kkResult3Bodies:Array<Null<BMPImage>> = [null, null, null, null, null];
 	public static var kkResult2:Null<h2d.Tile> = null;          // 320x240 个人表彰式绿板 (KK_Result2.bmp, 状态25 底图)
@@ -97,6 +98,8 @@ class Assets {
 		Kd.loadText("Graphic/SkinColor.txt", t -> { skinColors = CharData.parseSkinColors(t); log('SkinColor ${Lambda.count(skinColors)} 条目'); });
 		Kd.loadText("Graphic/SpCharGraphic01.txt", t -> { spGraphic1 = CharData.parseSpCharGraphic(t); log('SpCharGraphic01(Misuzu) ${spGraphic1.length} 条'); });
 		Kd.loadText("Graphic/SpCharGraphic02.txt", t -> { spGraphic2 = CharData.parseSpCharGraphic(t); log('SpCharGraphic02(DD) ${spGraphic2.length} 条'); });
+		// pair.txt 需排在 CharData 后 (串行队列, 名表先行) — sub_4631F8 按名 lstrcmpiA 解析
+		Kd.loadText("pair.txt", t -> { pairRows = kd.parsers.PairFile.parse(t, chars); if( t != null ) log('pair.txt ${pairRows.length} 行'); }, true);
 
 		for( i in 0...13 ) {
 			var idx = i;
