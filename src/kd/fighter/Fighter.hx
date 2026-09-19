@@ -1477,7 +1477,8 @@ class Fighter {
 					gravity = 0;
 					facing = -fdir; // tick1 +424=(攻+424==0): 面向攻方 (每 tick 重写同值等价持久)
 					var tx = h.wx + fdir * 1200;
-					frameOverride = (animTick - 1) % 5 == 0 ? 198 : 197;
+					// 帧 (14195 区): (tick-1)/5 %3==0 → F198 (tick 1-5/16-20/31-35), 其余 F197
+					frameOverride = Std.int((animTick - 1) / 5) % 3 == 0 ? 198 : 197;
 					if( animTick >= 46 && animTick <= 49 ) {
 						tx = h.wx + fdir * 200;
 						frameOverride = 199;
@@ -1501,7 +1502,7 @@ class Fighter {
 						heldBy = null;
 						conMask = 0;
 						frameOverride = -1;
-						velX = fdir * 350;
+						bufX = fdir * 350; // +372=±350 (持久层; 非 +340 意图速)
 						velZ = -500;
 						gravity = 30;
 						setState(Aids.S38);
@@ -1875,12 +1876,50 @@ class Fighter {
 					throwDmg = 0;
 					setState(Aids.DOWN);
 				}
+			case Aids.S39: // 39 出屏回场 (case 0x27 L15244-15320): 无重力直线斜飞; +440 首越界 tick, +60 传送回场
+				specialOverlay = false; // +212=0 每 tick (L15245)
+				if( animTick <= 1 ) {
+					invuln = 6000; // +180=1/+177=1 全程无敌不可选 (回场块清; 落地换态经全量重置清)
+					bufX = stateArg0 != 0 ? 600 : -600; // +372=±600(+436)
+					bufY = 0;
+					velX = velY = decX = decY = 0; // +340/+344/+352/+356=0 (+380 上限槽复刻未建模)
+					velZ = -600;
+					gravity = 0; // +360=0: 直线斜飞, 非抛物线
+					airborne = true;
+					stateArg2 = 0; // +440: 首越界 tick 标记
+				}
+				// 帧 (L15265-15272): (!+424 || +372>=0) && (+424 || +372<=0) → F26 = 朝向与 +372 同向, 否则 F16
+				frameOverride = ((facing > 0) == (bufX >= 0)) ? 26 : 16;
+				if( stateArg2 != 0 ) {
+					// +440+60 == +444 回场 (L15276-15312): 从飞出对侧屏缘起向内 8px/步扫首列落地形
+					if( stateArg2 + 60 == animTick && battle != null && battle.map != null ) {
+						var sxNow = Std.int(wx / 100) - battle.cameraX;
+						// +332(wy) 钳位 [0, 纵深×100-100] (L15281-15289)
+						var wyMax = battle.fieldDepth() * 100 - 100;
+						wy = wy < 0 ? 0 : (wy > wyMax ? wyMax : wy);
+						var stepIn = sxNow >= -32 ? 8 : -8; // 屏x≥-32 (含越右缘) → 左缘起右扫; 越左缘 → 右缘起左扫
+						var nx = sxNow >= -32 ? battle.cameraX : battle.cameraX + 320;
+						// do-while v45==1020 (L15300-15305): 1020=height255墙/出界非洞 → 继续扫; 实高/坑(-1020) → 停
+						var guard = 0;
+						do { nx += stepIn; } while ( battle.map.groundPx(nx, Std.int(wy / 100)) == kd.stage.StageMap.WALL && ++guard < 100 );
+						wx = nx * 100; // +328 传送列
+						bufX = Std.int(bufX / 2); // +372 /= 2
+						wz = -48000; // +336=-480px 高空落回
+						velZ = 0;
+						gravity = 30;
+						invuln = 0; // +180=0/+177=0
+					}
+				} else if( battle != null ) {
+					// 屏x越界判定 (L15316-15318): wx/100-camX < -32 || > 352 → +440=+444 (写一次: +440≠0 后此支不再跑)
+					var sx = Std.int(wx / 100) - battle.cameraX;
+					if( sx < -32 || sx > 352 ) stateArg2 = animTick;
+				}
 			case Aids.S40: // 40 腹击吹飞 (15375-15390): 每 tick +348=800 强制下坠; tick8 +436=1; 落地 +436≥1 → 46
 				velZ = 800;
 				if( animTick >= 8 ) stateArg0 = 1;
 			case Aids.BLOWBACK_START, Aids.LAUNCH_L, Aids.LAUNCH, Aids.LAUNCH_ARC, Aids.LAUNCH_HEAVY,
 				Aids.FALL, Aids.BLOWBACK, Aids.ROLL1, Aids.ROLL2, Aids.ROLL3, Aids.ROLL4, Aids.ROLL5,
-				Aids.ROLL6, Aids.S39, Aids.S41, Aids.SPIN_DOWN, Aids.S33, Aids.S38,
+				Aids.ROLL6, Aids.S41, Aids.SPIN_DOWN, Aids.S33, Aids.S38,
 				Aids.LAUNCH_RECOVER:
 				{} // 空中受击/演出态: 等落地分派 (tryLandBounce/landDispatch), 无 tick 出口 (73 已独立成挣脱态; 72 已有独立 case)
 			case Aids.GROUND_PUNCH, Aids.GROUND_KICK:
@@ -2155,7 +2194,8 @@ class Fighter {
 					decX = decY = 0;
 					gravity = 0;
 					projAtk = Std.int(thwVal() * 2.5); // +240 = 投×2.5 + 投×rate/100 (L34601-34604, rate 近似略)
-					// +248=7(hitType 表) / +257=1 / +259=1 / +452=-1(恒 255 单次, cooldownOf 缺省同效) / +260=1 / +213=-1
+					hitGrade = 1; // +259=1 (L34598; 204/205/206 在 >203 公共入场块)
+					// +248=7(hitType 表) / +257=1 / +452=-1(恒 255 单次, cooldownOf 缺省同效) / +260=1 / +213=-1
 				}
 				specialOverlay = true; // +212=1 恒 (L34607)
 				if( animTick == 4 ) kd.res.SoundBank.playSe("Tsukitobasi"); // LABEL_3443 → dword_4B9A24
@@ -2384,7 +2424,9 @@ class Fighter {
 		attackDepth = 5;
 		dmgMode = 0; // tick1 默认 +254=0 (L13084)
 		forcedVictimAid = 0; // +264 每态重置 83=普通派发 (L13091); 复刻 0=无强制
+		hitGrade = 0; // +259 每态 tick1 清 (同一序言块 L13091)
 		// 超必杀入场 (提交器 L13096-13107): 新 AID>203 tick1 → SuperCombo SE + type19 收缩环特效 {0,-16}
+		if( actionId > 203 ) hitGrade = 1; // +259=1: 204/205/206 入场写点 L34351/34441/34496 (201 的在其 tick1 块 L34598)
 		if( actionId > 203 && battle != null ) {
 			battle.fx.push({ owner: this, type: 19, age: 0, x: 0, y: -16, param: 0 });
 			kd.res.SoundBank.playSe("SuperCombo"); // dword_4B9AE0
@@ -3784,7 +3826,8 @@ class Fighter {
 				Aids.VICTIM_SHOULDER, Aids.REBOUND_UP: // 117/76 (17454-17468, case 0x4C 同块): Down01, 无弹, 44/45
 				kd.res.SoundBank.playSe("Down01"); // 触地即倒 (17455 区)
 				setState(supine ? Aids.HELD_SIDE : Aids.HELD_FRONT);
-			case Aids.LAUNCH_ARC, Aids.S39, Aids.S30: // 36/39/30: 落地 → 42 倒地翻滚 (17480-17489)
+			case Aids.LAUNCH_ARC, Aids.S39, Aids.S30: // 36/39/30: 落地 → 42 倒地翻滚 (17480-17489, SE=Down01)
+				kd.res.SoundBank.playSe("Down01");
 				setState(Aids.ROLL_SLAM);
 			case Aids.S40: // 40 腹击吹飞: +436≥1 → 46 起身中 (17469-17479)
 				setState(stateArg0 >= 1 ? Aids.HELD_BEHIND : Aids.HELD_FRONT);
@@ -4166,6 +4209,9 @@ class Fighter {
 	public var projAtk:Int = 0; // +240 弹体攻击力 (169: tick1=+242、每 tick +1, 31263/31305; 第三方命中管线威力)
 	// +264 强制受害反应 AID (提交层每态重置 0=C 的 83 普通派发; 97 t1 写 112 → 命中受害强制 112)
 	public var forcedVictimAid:Int = 0;
+	// +259 受击降级级 (字节; sub_4097FE 序言 tick1 块每态清 0 L13091, 201/204/205/206 入场置 1
+	// L34351/34441/34496/34598; C 无 =2/=3 斗士写点, 3 只能经实体描述符包 +30 注入 — 复刻无此包路)
+	public var hitGrade:Int = 0;
 	// +469 可被反掷库存 (每生命 1 次; revive/sub_41BF1D 装填 L20217, 112 t1 --, 失败出口归还)
 	public var counterStock:Int = 1;
 
@@ -4542,8 +4588,9 @@ class Fighter {
 		// 气条 (sub_41261C L16543/16547): 受伤时攻守双方 +dmg/5+1
 		addKi(Std.int(dmg / 5) + 1);
 		if( from != null && from != this ) from.addKi(Std.int(dmg / 5) + 1);
-		// 霸体 (+558/+560, 12000-12008): 消耗次数/伤害阈值, 任一归零霸碎; 未破不进受击状态
-		if( armorHits > 0 || armorDamage > 0 ) {
+		// 霸体 (+558/+560, 12000-12008): 消耗次数/伤害阈值, 任一归零霸碎; 未破不进受击状态。
+		// C L12239-12241: v19 先被霸体清 0 再被 v27==12 强制置 1 — hitType 12 穿透霸体
+		if( (armorHits > 0 || armorDamage > 0) && type != 12 ) {
 			armorHits--;
 			armorDamage -= dmg;
 			if( armorHits <= 0 || armorDamage <= 0 ) {
@@ -4620,7 +4667,7 @@ class Fighter {
 		// 掉武器 (12324-12325): 持械且新态≠14 → sub_41F6DE (霸体路径已在上方 return, 不掉)
 		if( holdWeapon && ra != Aids.KNOCKBACK_L && battle != null ) battle.dropWeapon(this);
 		var wasDown = actionId >= Aids.HELD_FRONT && actionId <= Aids.HELD_SIDE2; // 倒地体必被压回 46/47
-		reactTo(ra, type, dir); // 致死伤同样分派反应 (12145-12238 无 hp 分支; 站立死亡为原版边缘态)
+		reactTo(ra, type, dir, false, from != null ? from.hitGrade : 0); // 包+30=攻方+259 (sub_475190); 致死伤同样分派反应 (12145-12238 无 hp 分支; 站立死亡为原版边缘态)
 		// 倒地追打加时 (12277-12292): 终态 46/47 且攻方 132/133 → +470+=18; 148 → +8 (sub_41F1A3)
 		if( wasDown && from != null ) {
 			if( from.actionId == Aids.POUND_KICK || from.actionId == Aids.POUND_PUNCH ) lieExtend(18);
@@ -4667,15 +4714,16 @@ class Fighter {
 
 	/**
 	 * 受害状态应用 (12239-12321): 特殊态 55/61/78/79/136/137/138 免役 (只扣血不换态);
-	 * 受击态 32..42 不降级 (新态号 ≤ 当前态号则维持, 12255-12262; 超杀 +259 升级路径未接, 恒按 v20=0);
+	 * 受击态 32..42 不降级 (12255-12262, 按攻方 +259: 0→现≥新维持 / 1→严格>维持 / 3→恒维持);
 	 * 通过 → +436 = 击退方向 (12294), 速度按 sub_4097FE 各受击态入口表 /
 	 * 17..25 系按命中描述符 (sub_424B7E 24239-24253) 写入, 下 tick 生效。
 	 */
-	public function reactTo(aid:Int, type:Int, dir:Int, forceState = false) {
+	public function reactTo(aid:Int, type:Int, dir:Int, forceState = false, attGrade:Int = 0) {
 		if( !forceState ) {
 			switch( actionId ) {
 				case 55, 61, 78, 79, 136, 137, 138:
-					return;
+					// 免换态名单 (L12245-12251); C 有 v27==12 → v19=1 前置支覆盖此名单 (12241)
+					if( type != 12 ) return;
 				default:
 			}
 		} else if( gone() || dead || actionId == Aids.DEAD_GONE ) {
@@ -4684,15 +4732,18 @@ class Fighter {
 		frameOverride = -1;
 		// 倒地压回短路 (sub_407756 12133-12142, 先于击飞类型分派): 受害 AID∈{44,46}→46 / {45,47}→47,
 		// 完全绕过击飞类型 switch; 46/47 不在命中描述符发射名单 → 无速度写入, 只扣血压回倒地循环
-		// (追打不击飞, 只能靠 132/133 追打加时 +470)。攻方 +259==3 升级旁路复刻未建模, 恒走压回。
+		// (追打不击飞, 只能靠 132/133 追打加时 +470)。C 门 `v20!=3`: 攻方 +259==3 时跳过压回走正常击飞。
 		// 仅在普通攻击命中 (!forceState) 时生效; 地形伤害与机关判定盒 (forceState) 必须强制切入真实受击并击飞!
-		if( !forceState ) {
+		if( !forceState && attGrade != 3 ) {
 			if( actionId == Aids.HELD_FRONT || actionId == Aids.HELD_BEHIND ) aid = Aids.HELD_BEHIND;
 			else if( actionId == Aids.HELD_SIDE || actionId == Aids.HELD_SIDE2 ) aid = Aids.HELD_SIDE2;
 		}
 		// forceState: 地形结算 (sub_42455B L24166-24200) 无条件写 +432, 不经命中管线的 (31,43) 不降级门 —
 		// 被击飞/倒地态(32..42)撞入电网必须照常换 17 (旧复刻被此门拦 → 触电"没实现")
-		if( !forceState && actionId > 31 && actionId < 43 && actionId >= aid ) return;
+		// (31,43) 降级门 (L12255-12262): 攻方 +259==0 → 现态≥新态维持; ==1 → 仅严格>维持 (同级重置);
+		// ==3 → 恒维持 (仅实体包可注入); ==2 无支 → 恒换态
+		if( !forceState && actionId > 31 && actionId < 43 &&
+			((attGrade == 0 && actionId >= aid) || (attGrade == 1 && actionId > aid) || attGrade == 3) ) return;
 		if( aid == Aids.S30 ) { // 类型 12 表里反转: 受害朝向与击退方向同时取反 (12181-12183)
 			facing = -facing;
 			dir = -dir;
@@ -4749,10 +4800,7 @@ class Fighter {
 				velZ = -620;
 				gravity = 40;
 				airborne = true;
-			case Aids.S39: // 39: ±600, -600, g0 (15244-15320); 出屏 +440 机制未接, 以 g30 近似落地弧线
-				velX = 600 * dir;
-				velZ = -600;
-				gravity = 30;
+			case Aids.S39: // 39 出屏回场: 速度全在 tick≤1 init 写 (L15246-15263), commit 无写入
 				airborne = true;
 			case Aids.S40: // 40 腹击吹飞: 每 tick +348=800 强制下坠 (tickState); tick8 +436=1 (15375-15390)
 				gravity = 0;

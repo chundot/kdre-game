@@ -4226,6 +4226,76 @@ class BatchFixTest {
 			kd.core.StoryData.round = keepR; kd.core.StoryData.playerRank = keepP;
 		}
 
+		// 108. +259 受击降级支 + S39 出屏回场 + 59 美铃帧窗 (12132-12262 / case 0x27 L15244-15320 / L14150-14228)
+		{
+			// --- +259: 每态清0, 201/204/205/206 入场置1 (setState 延迟提交 → commitState 跑入场+tick1) ---
+			var atk = new Fighter();
+			var vic = new Fighter();
+			atk.setState(Aids.BOSS_SUPER_B); atk.commitState(); // 204: >203 公共入场块
+			check("204 入场 hitGrade=1", atk.hitGrade == 1);
+			atk.setState(Aids.IDLE); atk.commitState();
+			check("换态 hitGrade 清0 (L13091)", atk.hitGrade == 0);
+			atk.setState(Aids.BOSS_SUPER_A); atk.commitState(); // 201 自带 t1 写点 (L34598)
+			check("201 入场 hitGrade=1", atk.hitGrade == 1);
+			// --- (31,43) 降级门: 同级命中 grade0 维持 / grade1 重置 ---
+			vic.setStateHard(34); vic.animTick = 20;
+			vic.reactTo(34, 0, 1, false, 0);
+			check("grade0 同级维持 (34>=34)", vic.actionId == 34 && vic.animTick == 20);
+			vic.animTick = 20;
+			vic.reactTo(34, 0, 1, false, 1);
+			check("grade1 同级重置 (34>34 不成立 → 重进)", vic.actionId == 34 && vic.animTick <= 1);
+			vic.setStateHard(34); vic.animTick = 20;
+			vic.reactTo(37, 0, 1, false, 3);
+			check("grade3 恒维持 (连升级也压)", vic.actionId == 34 && vic.animTick == 20);
+			// --- 倒地压回 v20!=3 旁路 (L12133): grade3 跳过 46/47 压回 (setState 延迟 → 看 subActionId) ---
+			vic.hp = 100; vic.wx = 20000; atk.wx = 10000;
+			atk.hitGrade = 0;
+			vic.setStateHard(Aids.HELD_FRONT);
+			vic.hurt(10, atk, 2); // type2 → LAUNCH_L(34); grade0 → 压回 46
+			check("grade0 倒地压回 46", vic.subActionId == Aids.HELD_BEHIND);
+			vic.hp = 100;
+			atk.hitGrade = 3; // 实体描述符包注入级 (C 斗士侧不可达)
+			vic.setStateHard(Aids.HELD_FRONT);
+			vic.hurt(10, atk, 2);
+			check("grade3 跳过压回走真反应 34", vic.subActionId == 34);
+			atk.hitGrade = 0;
+			// --- S39 出屏回场 (case 0x27) ---
+			var b = new Battle();
+			b.map = map;
+			b.cameraX = 0;
+			var f = new Fighter();
+			f.battle = b; f.hp = 100; f.wx = 16000; f.wy = 0; f.facing = 1;
+			b.fighters = [f];
+			f.reactTo(Aids.S39, 0, 1);
+			f.commitState(); // 提交 → onEnterState + tick1 init
+			check("S39 入场: bufX=600 velZ=-600 g=0", f.bufX == 600 && f.velZ == -600 && f.gravity == 0);
+			check("S39 入场: 全程无敌 +440=0", f.invuln > 0 && f.stateArg2 == 0);
+			check("S39 帧 F26 (朝向与+372同向)", f.frameOverride == 26);
+			f.wx = 40000; // 屏x=400 > 352 越右缘
+			f.animTick = 5;
+			@:privateAccess f.tickState();
+			check("S39 越界记录 +440=tick", f.stateArg2 == 5);
+			f.animTick = 65; // +440+60
+			@:privateAccess f.tickState();
+			check("S39 +60 回场: z=-480 高空 g30", f.wz == -48000 && f.gravity == 30 && f.velZ == 0);
+			check("S39 回场: bufX 减半 + 清无敌", f.bufX == 300 && f.invuln == 0);
+			check("S39 回场: 传送回屏内列", f.wx >= 0 && f.wx <= 32000 && f.wx != 40000);
+			// --- 59 美铃骑乘帧窗: (t-1)/5%3==0 → F198 否则 F197 ---
+			var boss = new Fighter();
+			boss.bossType = 1; boss.facing = 1;
+			var mv = new Fighter();
+			mv.heldBy = boss; boss.holding = mv;
+			mv.actionId = Aids.HELD_AIR; mv.subActionId = Aids.HELD_AIR;
+			mv.animTick = 3; @:privateAccess mv.tickState();
+			check("59美铃 t3 → F198", mv.frameOverride == 198);
+			mv.animTick = 7; @:privateAccess mv.tickState();
+			check("59美铃 t7 → F197", mv.frameOverride == 197);
+			mv.animTick = 17; @:privateAccess mv.tickState();
+			check("59美铃 t17 → F198", mv.frameOverride == 198);
+			mv.animTick = 51; @:privateAccess mv.tickState();
+			check("59美铃 t51 释放 → 38 + bufX=350", mv.subActionId == Aids.S38 && mv.bufX == 350 && mv.heldBy == null);
+		}
+
 		Battle.inputLock = false;
 
 		var ok = failed == 0;
