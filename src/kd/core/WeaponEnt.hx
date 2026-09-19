@@ -642,8 +642,11 @@ class WeaponEnt {
 					hitOk = false;
 				}
 			case KNOCK:
-				// state7 被打飞滑行 (sub_494257 a2=1 入场; case7 块 L74316-74351)
+				// state7 被打飞滑行 (sub_494257 a2=1 入场; case7 块 L74316 — 块首即 sub_495368
+				// 步进扫掠, 与 state2/3 同段: 墙/升坎阻挡 → 回退格缘 + sub_494754 state7 支 vx=-vx 等速折返)
+				var originX = x;
 				x += vx; y += vy;
+				if( scanTerrainX(originX) ) return;
 				vz += az; z += vz;
 				knockFrame();
 				if( wtype == 10 && phase % 4 == 0 ) variant = (variant + 1) % 4;
@@ -653,29 +656,41 @@ class WeaponEnt {
 					for( i in 0...hitReg.length ) hitReg[i] = false;
 					thrower = null;
 				}
-				var gk = battle.groundZAt(x, y);
-				if( gk < 0 ) { state = LIE; hitOk = false; return; } // 触坑即刻躺地 (L72962-72970)
-				if( thrown && vz >= 0 && -z <= gk ) {
-					// 空中挑空上抛后触地全停吸附 (L72962-72970)
-					z = -gk;
-					vx = vy = vz = ax = ay = az = 0;
-					state = LIE;
-					hitOk = false;
-					thrown = false;
-					return;
-				}
-				if( !thrown ) {
-					// 贴地滑行保持地面高度
-					z = -gk;
-					vz = az = 0;
-					var dec = wtype == 10 ? 85 : (wtype == 13 ? 95 : 90);
-					vx = Std.int(vx * dec / 100);
-					if( Math.abs(vx) < 50 ) {
-						// |vx|<50 停转 (L74322-74351)
-						vx = 0;
+				var gp = gpAt(x, y);
+				if( gp == StageMap.PIT ) { state = LIE; hitOk = false; return; } // 触坑即刻躺地 (L72962-72970)
+				if( gp != StageMap.WALL ) {
+					var gk = gp * 100;
+					if( thrown && vz >= 0 && -z <= gk ) {
+						// 空中挑空上抛后触地全停吸附 (L72962-72970)
+						z = -gk;
+						vx = vy = vz = ax = ay = az = 0;
 						state = LIE;
 						hitOk = false;
 						thrown = false;
+						return;
+					}
+					if( !thrown ) {
+						if( gk + z <= -800 ) { // 崖缘: 新格地面低于武器 ≥8px → 转抛坠落 (L73322-27, 与 groundRoll 同式)
+							thrown = true;
+							az = 30;
+							bounces = 0;
+						} else {
+							// 贴地滑行保持地面高度
+							z = -gk;
+							vz = az = 0;
+							// 摩擦 (L74317-51): type10 无相位门 ×85%; 其余 phase>8 门 (type13 95%, 余 90%)
+							if( wtype == 10 || phase > 8 ) {
+								var dec = wtype == 10 ? 85 : (wtype == 13 ? 95 : 90);
+								vx = Std.int(vx * dec / 100);
+								var stop = wtype == 13 ? 10 : 50;
+								if( vx <= stop && vx >= -stop ) { // type13 |vx|<10, 其余 <50 停转 (L74322-32)
+									vx = 0;
+									state = LIE;
+									hitOk = false;
+									thrown = false;
+								}
+							}
+						}
 					}
 				}
 				if( isFactoryBall ) {
@@ -790,7 +805,8 @@ class WeaponEnt {
 	function scanTerrainX(originX:Int):Bool {
 		var dx = vx;
 		if( dx == 0 ) return false;
-		var steps = Std.int((dx > 0 ? dx : -dx) / 800);
+		// C 8px 定步: 向上取整保证每步 ≤8px — 向下取整时 |dx|∈(8,16)px 单步跳过中间格穿墙
+		var steps = Std.int(Math.ceil((dx > 0 ? dx : -dx) / 800));
 		if( steps < 1 ) steps = 1;
 		var stepX = Std.int(dx / steps);
 		for( i in 1...steps + 1 ) {
@@ -811,7 +827,8 @@ class WeaponEnt {
 						var g2 = gpAt(x, y);
 						if( g2 != StageMap.PIT && g2 != StageMap.WALL ) z = -g2 * 100;
 					}
-					knockBounce();
+					if( state == KNOCK ) vx = -vx; // sub_494754 state7 支 (L72504-08): +120 全反即返 — 无减半/钳幅/类型尾
+					else knockBounce();
 					return true;
 				}
 				return false; // v49=0: 越坡直通 (x 已在目的地)

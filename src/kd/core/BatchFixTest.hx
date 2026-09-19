@@ -3677,6 +3677,107 @@ class BatchFixTest {
 			check("特技0x88 拾取 ×2", f.pickups == 3);
 		}
 
+		// 91. CPU 倒地起身回避 (C: +141/+142 摇杆寄存器不受倒地冻结 → 起身 48 tick1
+		//     +436/+440 捕获方向 → 起身移动 49)。旧码 44..47 不入导航白名单 → 摇杆清空 → 永不进 49
+		{
+			var cells12 = [];
+			for( cy12 in 0...6 ) for( cx12 in 0...20 ) cells12.push({
+				x: cx12, y: cy12, height: 0, terrainType: 0, drawOmit: 0, vx: 0, vy: 0, slope: 0, flags: 0,
+				frictionA: 50, frictionB: 100, damageFloorId: 0, hazardType: 0
+			});
+			var stMap12 = new StageMap({
+				version: 0, headerByte13: 0, widthInTiles: 20, heightInTiles: 6,
+				cells: cells12, damageFloors: StageData.DEFAULT_V0_DAMAGE_FLOORS
+			}, 160);
+			var b12 = new Battle();
+			b12.map = stMap12;
+			var cpu12 = new Fighter();
+			cpu12.battle = b12;
+			cpu12.hp = 100;
+			cpu12.wx = 9000; cpu12.wy = 2400; cpu12.wz = 0; // 格 (11,3)
+			cpu12.facing = -1;
+			cpu12.setStateHard(Aids.HELD_FRONT);
+			cpu12.getupTimer = 1; // 下 tick 归零 → 起身
+			cpu12.input = new PlayerInput(0);
+			var tgt12 = new Fighter();
+			tgt12.battle = b12;
+			tgt12.team = 1;
+			tgt12.actionId = Aids.IDLE;
+			tgt12.wx = 4000; tgt12.wy = 2400; tgt12.wz = 0; // 左侧 5 格
+			b12.fighters = [cpu12, tgt12];
+			var brain12 = new kd.fighter.CpuBrain(cpu12, 2);
+			@:privateAccess brain12.target = tgt12;
+			@:privateAccess brain12.decideTimer = 999;
+
+			brain12.tick(); // 倒地期写接近向
+			check("倒地期摇杆写左 (朝目标)", cpu12.input.left && !cpu12.input.right);
+			check("倒地期不出招", !cpu12.input.pressedA && !cpu12.input.pressedB && !cpu12.input.pressedC);
+			cpu12.commitState(); // +470→0 → 48 链入 → tick1 捕获 → subActionId=49
+			check("起身 tick1 分派 GETUP_MOVE", cpu12.subActionId == Aids.GETUP_MOVE);
+			check("回避方向 = 左 (+436=-1)", cpu12.stateArg0 == -1);
+			cpu12.commitState(); // 二层链提交 → actionId=49
+			check("GETUP_MOVE 落定", cpu12.actionId == Aids.GETUP_MOVE);
+			cpu12.input = new PlayerInput(0);
+			for( i in 0...12 ) cpu12.commitState();
+			check("起身移动 >10t 出口回 IDLE", cpu12.actionId == Aids.IDLE);
+		}
+
+		// 92. 大型武器 state7 滑行地形 (case7 块首 sub_495368 步进扫掠, 与 state2/3 同段):
+		//     撞墙/高坎 → 格缘回退 + sub_494754 state7 支 vx=-vx 等速折返; 崖缘下落转抛; 摩擦 phase>8 门
+		{
+			var cells13 = [];
+			for( cy13 in 0...4 ) for( cx13 in 0...20 ) cells13.push({
+				x: cx13, y: cy13,
+				height: (cx13 == 12 && cy13 == 1) ? 255 : ((cx13 <= 11 && cy13 == 2) ? 8 : 0),
+				terrainType: 0, drawOmit: 0, vx: 0, vy: 0, slope: 0, flags: 0,
+				frictionA: 50, frictionB: 100, damageFloorId: 0, hazardType: 0
+			});
+			var stMap13 = new StageMap({
+				version: 0, headerByte13: 0, widthInTiles: 20, heightInTiles: 4,
+				cells: cells13, damageFloors: StageData.DEFAULT_V0_DAMAGE_FLOORS
+			}, 160);
+			var b13 = new Battle();
+			b13.map = stMap13;
+
+			// (a) 贴地右滑 15px/tick 撞 (12,1) 立面墙 → 格缘 95px 回退 + vx 全反
+			var w13 = new WeaponEnt(b13);
+			w13.active = true; w13.wtype = 8; w13.state = WeaponEnt.KNOCK;
+			w13.x = 9000; w13.y = 1200; w13.z = 0; w13.vx = 1500; w13.thrown = false;
+			b13.weapons.push(w13);
+			w13.update();
+			check("state7 撞墙: 格缘回退不穿透", w13.x == 9500);
+			check("state7 撞墙: vx 等速折返 (非减半)", w13.vx == -1500);
+			check("state7 撞墙: 仍滑行态", w13.state == WeaponEnt.KNOCK);
+
+			// (b) 32px 台缘滑向低地 → 转抛坠落 (不瞬吸到低地面)
+			var w14 = new WeaponEnt(b13);
+			w14.active = true; w14.wtype = 9; w14.state = WeaponEnt.KNOCK;
+			w14.x = 9200; w14.y = 2000; w14.z = -3200; w14.vx = 1500; w14.thrown = false;
+			w14.phase = 20;
+			b13.weapons.push(w14);
+			w14.update();
+			check("state7 台缘: 转抛坠落 (+172)", w14.thrown && w14.az == 30);
+
+			// (c) 摩擦 phase>8 门: phase≤8 不衰减, >8 才 ×90%; type13 停阈 |vx|<10
+			var w15 = new WeaponEnt(b13);
+			w15.active = true; w15.wtype = 8; w15.state = WeaponEnt.KNOCK;
+			w15.x = 4000; w15.y = 800; w15.z = 0; w15.vx = 500; w15.thrown = false;
+			b13.weapons.push(w15);
+			w15.update(); // phase 0→1: 无衰减
+			check("state7 摩擦: phase≤8 不衰减", w15.vx == 500);
+			w15.phase = 10;
+			w15.update(); // phase 10→11: ×90%
+			check("state7 摩擦: phase>8 ×90%", w15.vx == 450);
+			var w16 = new WeaponEnt(b13);
+			w16.active = true; w16.wtype = 13; w16.state = WeaponEnt.KNOCK;
+			w16.x = 4000; w16.y = 800; w16.z = 0; w16.vx = 10; w16.thrown = false;
+			b13.weapons.push(w16);
+			w16.update(); // 首 update: lastState 同步 (phase=1, 无衰减)
+			w16.phase = 10;
+			w16.update(); // phase=11>8: 10×95%=9 <10 → 躺地 (其余类型 <50)
+			check("state7 type13 停阈 |vx|<10 → 躺地", w16.state == WeaponEnt.LIE);
+		}
+
 		Battle.inputLock = false;
 
 		var ok = failed == 0;

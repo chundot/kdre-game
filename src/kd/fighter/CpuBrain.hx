@@ -191,6 +191,29 @@ class CpuBrain {
 
 		// 攻击中 (isStrikeState) 或硬直/抽搐态 (CONVULSE) 期间锁定，禁止 AI 决策与外部输入篡改朝向
 		if( Fighter.isStrikeState(fighter.actionId) || fighter.actionId == Aids.CONVULSE ) return;
+		// 倒地/起身中 44..47: C +141/+142 摇杆寄存器不受倒地冻结 — AI 接近向在起身 (48) tick1
+		// 被 +436/+440 捕获 → 起身移动 (49)。只写方向不出招; 转向点格轴与主接近同源
+		if( fighter.actionId == Aids.HELD_FRONT || fighter.actionId == Aids.HELD_SIDE
+			|| fighter.actionId == Aids.HELD_BEHIND || fighter.actionId == Aids.HELD_SIDE2 ) {
+			if( holdABLeft > 0 ) holdABLeft--; // 冲刺按住计时照常递减 (不写键 — 倒地期只输出方向)
+			var t = target;
+			if( t == null || t.gone() ) { t = nearestEnemy(); if( t != null ) target = t; }
+			if( t != null ) {
+				var wp2 = pathStep(t.x, t.y);
+				var exX = 0, exY = 0;
+				if( wp2 != null ) {
+					exX = wp2.cx > pfSrcCx ? 1 : (wp2.cx < pfSrcCx ? -1 : 0);
+					exY = wp2.cy > pfSrcCy ? 1 : (wp2.cy < pfSrcCy ? -1 : 0);
+				} else {
+					var edx = t.x - fighter.x, edy = t.y - fighter.y;
+					if( edx > 5 ) exX = 1 else if( edx < -5 ) exX = -1;
+					if( edy > 5 ) exY = 1 else if( edy < -5 ) exY = -1;
+				}
+				if( exX > 0 ) inp.right = true else if( exX < 0 ) inp.left = true;
+				if( exY > 0 ) inp.down = true else if( exY < 0 ) inp.up = true;
+			}
+			return;
+		}
 		var picking = mode == 3 && shouldPreferWeapon(targetWeapon) && !fighter.holdWeapon;
 		// 冲刺攻击维持 (19196-19209): A+B 按住 3/8 tick — 起跳后剩余按住键被空中分派消费为跳攻。
 		// 维持段同时保向: tryJump/airControlLite 吃当 tick 摇杆, 而目标反应/脱困等分支会提前 return
