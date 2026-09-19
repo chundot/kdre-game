@@ -56,6 +56,8 @@ class PlayerInput {
 	var dashedDir = 0;
 	public var dashDown = false;
 	var lastDownTick = 0;
+	public var dashUp = false;   // +420 上双击 (与 +419 下同式 1/2/-1 状态机, L11055 消费: 0x22→94 / 0x27→96)
+	var lastUpTick = 0;
 
 	var tick = 0;
 
@@ -144,11 +146,24 @@ class PlayerInput {
 		} else if( tick - lastDownTick > 14 ) {
 			lastDownTick = 0;
 		}
+
+		dashUp = false;
+		if( pressedUp ) {
+			if( (tick - lastUpTick) <= 14 ) {
+				dashUp = true;
+				lastUpTick = 0;
+			} else {
+				lastUpTick = tick;
+			}
+		} else if( tick - lastUpTick > 14 ) {
+			lastUpTick = 0;
+		}
 	}
 
 	public function consumeDash() {
 		dashed = false;
 		dashDown = false;
+		dashUp = false;
 	}
 
 	public function consumeA() {
@@ -196,6 +211,7 @@ class PlayerInput {
 		cTicks = 0;
 		dashed = false;
 		dashDown = false;
+		dashUp = false;
 		prevLeft = false;
 		prevRight = false;
 		prevUp = false;

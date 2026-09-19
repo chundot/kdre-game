@@ -751,12 +751,14 @@ class Battle {
 				if( atk.heldBy == tgt || atk.holding == tgt ) continue; // 118/120 +453[攻槽]=-1 (33500/33859)
 				// 人体弹/人体鱼雷豁免投掷者及其队友 (KD.exe.c L31277-31280)
 				if( atk.actionId == Aids.BODY_PROJECTILE || atk.actionId == Aids.HUMAN_TORPEDO
-					|| atk.actionId == Aids.COMBINE_FLY ) {
+					|| atk.actionId == Aids.COMBINE_FLY || atk.actionId == Aids.MATE_FLY
+					|| atk.actionId == Aids.COUNTER_VICTIM ) {
 					if( tgt == atk.throwFrom ) continue;
 					if( atk.throwFrom != null && tgt.team == atk.throwFrom.team && !friendlyFire ) continue;
 				}
 				if( tgt.actionId == Aids.BODY_PROJECTILE || tgt.actionId == Aids.HUMAN_TORPEDO
-					|| tgt.actionId == Aids.COMBINE_FLY ) {
+					|| tgt.actionId == Aids.COMBINE_FLY || tgt.actionId == Aids.MATE_FLY
+					|| tgt.actionId == Aids.COUNTER_VICTIM ) {
 					if( atk == tgt.throwFrom ) continue;
 					if( tgt.throwFrom != null && atk.team == tgt.throwFrom.team && !friendlyFire ) continue;
 				}
@@ -776,6 +778,25 @@ class Battle {
 	}
 
 	function applyHit(atk:Fighter, tgt:Fighter) {
+		// 97 J·スルー命中链 (命中扫描 L40643-40654 + 受害侧 L12263-12271):
+		// 受害 +469≠0 (美铃受害 +188==1 另需 rand%3≥2) → 攻方翻面→98 收尾, 受害强制 →112 飞行体
+		// (+242=40%×投 延迟伤害, +304=攻方, +440=攻方槽); 不合格 → +264 中和 83 走普通命中
+		if( atk.actionId == Aids.BOSS_COMBO && atk.forcedVictimAid == Aids.COUNTER_VICTIM ) {
+			if( tgt.counterStock != 0 && (tgt.bossType != 1 || Std.random(3) >= 2) ) {
+				var preFacing = atk.facing; // a3+12 = 命中时攻方面向 (翻面前捕获)
+				atk.facing = -atk.facing; // +424=(+424==0) 翻面 (98 t1 再翻一次, 净面向受害)
+				atk.holding = tgt;        // +304 = 受害
+				atk.setState(Aids.COUNTER_THROW);
+				if( Config.hitStop ) atk.hitStop = 6; // 攻方调用照常写 +474 (L12600)
+				for( f2 in fighters ) if( f2 != atk ) blockHitPair(atk, f2); // +453[全槽]=-1 (L12464)
+				tgt.throwDmg = Std.int(atk.thwVal() * 40 / 100); // 40%×sub_4175B4(1) → +242 (L40652)
+				tgt.projAtk = tgt.throwDmg;                      // sub_41F169(+242) → +240 (L12081)
+				tgt.heldBy = atk;                                // +304 = a3+32 攻方 (L12269)
+				tgt.stateArg0 = preFacing > 0 ? 0 : 1;           // +436=a3+12 方向: 112 t1 解出速符号(续飞离攻方)
+				tgt.setState(Aids.COUNTER_VICTIM);
+				return;
+			}
+		}
 		// 130 助跑跳拳命中站立敌人且持特技 41 (くびかりなげ 0x29): 摇杆中立/后拉转抓投 (KD.exe.c 32099-32150/32344-32398)
 		if( atk.actionId == Aids.AIR_PUNCH_DASH && (atk.hasSkill(41) || atk.hasSkill(0x29))
 			&& !tgt.airborne && !tgt.isDown() && tgt.actionId != Aids.GUARD ) {
@@ -848,6 +869,10 @@ class Battle {
 				atk.airborne = true;
 				kd.res.SoundBank.playSe("Sliding");
 			}
+		}
+		// 206 咬命中 → 201 超杀升级 (sub_407756 攻方侧 L12490-12492): tick<10 且命中成立 → +432=201
+		if( atk.actionId == Aids.BOSS_SUPER_D && atk.animTick < 10 ) {
+			atk.setState(Aids.BOSS_SUPER_A);
 		}
 		// 135 冲刺体命中支 (sub_407756 攻方侧 L12419-12426): 撞到任何人当 tick 自身也离场 —
 		// sub_41261C 直扣 rand%10+1 (无反应) + 待执行 34 (+436=(a3+12==0) → 反向) = 反向撞飞
@@ -1012,6 +1037,7 @@ class Battle {
 			case 167: Std.int(Math.max(1, f.level + Std.int(f.aglVal() / 3) + 6 * (f.aglVal() - 80))); // L30970-30974
 			case Aids.CANNON_FLIGHT, Aids.CANNON_FLIGHT2: 16; // +240=16 且 +254=2
 			case 88: f.projAtk > 0 ? f.projAtk : (f.throwDmg > 0 ? f.throwDmg : f.punchVal());
+			case Aids.COUNTER_VICTIM: f.projAtk > 0 ? f.projAtk : f.punchVal(); // 112 弹体: +240=tick1 装的 +242
 			case Aids.AIR_DASH_KICK: Std.int(f.punchVal() * 1.5);
 			case 132, 139: Std.int(f.kickVal() * 12 / 10) + Std.int(f.kickVal() * f.jmpVal() / 200);
 			case 133: Std.int(f.punchVal() * 12 / 10) + Std.int(f.punchVal() * f.jmpVal() / 200);
@@ -1025,6 +1051,7 @@ class Battle {
 					: (air ? Std.int(f.punchVal() * f.jmpVal() / 200) : 0) + Std.int(f.punchVal() * f.heldWeapon.power / 200))
 				: f.animTick >= [20, 20, 23, 23, 20][f.type] ? Std.int(f.punchVal() * 85 / 100)
 				: air ? Std.int(f.punchVal() * f.jmpVal() / 200) + Std.int(f.punchVal() * 3 / 4) : Std.int(f.punchVal() * 3 / 4);
+			case Aids.STUN_BURST: f.projAtk;             // 96: t60 +240=7×maxHp/20 直写 (31741-31743)
 			// 135 痉挛体撞人自带攻击数据 (28011-28016): +240=10, +248=2 (hitType 已映射); 89 无此块 → 4×0/def
 			case 135: 10;
 			case 89: 0;
@@ -1141,6 +1168,12 @@ class Battle {
 	 *   154/155/156/202 仅 BO2/3 = 8/5/10/8 (否则 255 封锁); 201 恒 255 (34599) 单次。
 	 * 57/58 不走命中扫描 (tick1 脚本直扣 + 受害侧变体续伤), 12 仅为复刻多段近似。
 	 */
+	/** +453[槽]=-1 定向永久封锁 (112 飞行体不命中投掷者): 写封锁条目, 攻方 memset tick 才解 */
+	public function blockHitPair(atk:Fighter, tgt:Fighter) {
+		lastHit.set(fighters.indexOf(atk) + ":" + fighters.indexOf(tgt),
+			{ serial: atk.actionSerial, until: 0, armed: false, atkIdx: fighters.indexOf(atk) });
+	}
+
 	function claimHit(atk:Fighter, tgt:Fighter):Bool {
 		var key = fighters.indexOf(atk) + ":" + fighters.indexOf(tgt);
 		var e = lastHit.get(key);
@@ -1175,7 +1208,8 @@ class Battle {
 		// tick1 memset 组 (各攻击 case 入口 25797/26169/26901/26959/27997 区 + 受击撞人 17-25/61
 		// 15040/15051/15074/14914 + 特技支 13342): 全部近战招 123..205 与下列 <123 攻击者
 		if( t == 1 && ((aid >= 123 && aid <= 206)
-			|| (aid >= 17 && aid <= 25) || aid == 61 || aid == 85 || aid == 86 || aid == 88 || aid == 91 || aid == 97
+			|| (aid >= 17 && aid <= 25) || aid == 61 || aid == 85 || aid == 86 || aid == 88 || aid == 91 || aid == 96 || aid == 97
+			|| aid == Aids.COUNTER_VICTIM // 112 t1 memset +453/+461 (L32016-32017)
 			|| (aid == Aids.DASH && (atk.hasSkill(0x2B) || atk.hasSkill(43)))) )
 			return true;
 		// 连打系周期 memset
@@ -1236,7 +1270,7 @@ class Battle {
 			case 131, 134, 140, 141, 146, 147, 149, 150, 151, Aids.COMBINE_FLY, 167, 169: 1;
 			case 163: atk.chargeLevel >= 5 ? 3 : 1;
 			case 154: (atk.bossType == 2 || atk.bossType == 3) ? 12 : 1;
-			case 129, 130, 135, 61, 89, 161, 187, 118, 120: 2;
+			case 129, 130, 135, 61, 89, 161, 187, 118, 120, Aids.STUN_BURST, Aids.COUNTER_VICTIM: 2; // 96/112 +248=2 (31745/32005)
 			case 159: (atk.actionId == Aids.DASH || atk.subActionId == Aids.DASH || atk.type == 3) ? 3 : 2;
 			case 97: atk.airborne ? 2 : 3;
 			case 164: (atk.actionId == Aids.RUN || atk.subActionId == Aids.RUN || Math.abs(atk.velX) > 200) ? 3 : 2;

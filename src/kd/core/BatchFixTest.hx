@@ -4002,6 +4002,120 @@ class BatchFixTest {
 			check("85 伙伴链式退出", p97.subActionId == Aids.GRAB2 || p97.subActionId == Aids.HIT1);
 		}
 
+		// 98. AID 96 起身爆气: t1 特效槽, t60 +240=7×MaxHP/20 +254=2, ≥75 退 IDLE
+		{
+			var b = new Battle();
+			b.map = map;
+			var f = new Fighter();
+			f.battle = b;
+			f.team = 0;
+			f.hp = 200;
+			f.maxHp = 200;
+			b.fighters = [f];
+			f.setState(Aids.STUN_BURST);
+			f.commitState(); // 提交即跑 t1 体
+			check("96 t1 创建 type17 特效槽", b.fx.length > 0 && b.fx[0].type == 17);
+			f.animTick = 60;
+			@:privateAccess f.tickState();
+			check("96 t60 装弹 7×MaxHP/20 直伤", f.projAtk == Std.int(7 * 200 / 20) && f.dmgMode == 2);
+			f.animTick = 75;
+			@:privateAccess f.tickState();
+			check("96 t75 退出待机", f.subActionId == Aids.IDLE);
+		}
+
+		// 99. 97 命中 → 98/112 反身投对: 库存消耗/方向/失败归还
+		{
+			var b = new Battle();
+			b.map = map;
+			var atk = new Fighter();
+			atk.battle = b; atk.team = 0; atk.facing = 1; atk.hp = 100;
+			var vic = new Fighter();
+			vic.battle = b; vic.team = 1; vic.hp = 100; vic.counterStock = 1;
+			b.fighters = [atk, vic];
+			atk.actionId = Aids.BOSS_COMBO;
+			atk.forcedVictimAid = Aids.COUNTER_VICTIM;
+			var expectDmg = Std.int(atk.thwVal() * 40 / 100);
+			@:privateAccess b.applyHit(atk, vic);
+			check("97 命中: 攻方 →98 受害 →112", atk.subActionId == Aids.COUNTER_THROW && vic.subActionId == Aids.COUNTER_VICTIM);
+			check("112 延迟伤害 = 40%×投", vic.throwDmg == expectDmg && vic.projAtk == expectDmg);
+			check("受害 +436 编码命中时攻方面向", vic.stateArg0 == 0);
+			vic.commitState(); // 提交即跑 112 t1
+			check("112 t1 耗库存+起速+无敌", vic.counterStock == 0 && vic.velX == 400 && vic.velZ == -550 && vic.invuln > 0);
+			check("112 t1 归属 throwFrom=攻方", vic.throwFrom == atk);
+			// 失败链: t2-7 攻方非 98 → 归还库存 →76
+			vic.heldBy = null;
+			vic.animTick = 2;
+			@:privateAccess vic.tickState();
+			check("112 早失攻方: 归还库存 →76", vic.counterStock == 1 && vic.subActionId == Aids.REBOUND_UP);
+			// 库存耗尽 → 不反身 (普通命中路径不再进 98/112)
+			atk.actionId = Aids.BOSS_COMBO;
+			atk.subActionId = Aids.BOSS_COMBO; // 重置 pending (首次 applyHit 已写 98)
+			atk.forcedVictimAid = Aids.COUNTER_VICTIM;
+			vic.counterStock = 0;
+			vic.actionId = Aids.IDLE; vic.subActionId = Aids.IDLE;
+			vic.hp = 100; vic.dead = false;
+			@:privateAccess b.applyHit(atk, vic);
+			check("97 命中但 +469=0: 攻方不进 98", atk.subActionId != Aids.COUNTER_THROW);
+		}
+
+		// 100. 86-88 美铃同伴投: t21 受害→88 弹体化 + 二目标半平面追踪
+		{
+			var b = new Battle();
+			b.map = map;
+			var atk = new Fighter();
+			atk.battle = b; atk.team = 0; atk.facing = 1; atk.bossType = 1; atk.hp = 100; atk.thw = 50;
+			var vic = new Fighter();
+			vic.battle = b; vic.team = 0; vic.hp = 100; // 同伴受害 (同队)
+			var t2 = new Fighter();
+			t2.battle = b; t2.team = 1; t2.hp = 100; t2.wx = 20000; t2.wy = 0; t2.wz = 1700; // 攻方朝向前方
+			b.fighters = [atk, vic, t2];
+			atk.holding = vic;
+			vic.heldBy = atk;
+			atk.setState(Aids.MATE_THROW);
+			atk.commitState(); // 86 t1: 装 +242 + 索第二目标
+			check("86 t1 选第二目标 (排除被持受害)", atk.mateTarget == t2);
+			check("86 t1 受害 +242 = 攻方投", vic.throwDmg == atk.thwVal());
+			vic.setState(Aids.MATE_HELD);
+			vic.commitState();
+			atk.animTick = 21;
+			@:privateAccess atk.tickState();
+			check("86 t21 受害→88", vic.subActionId == Aids.MATE_FLY);
+			vic.commitState(); // 88 t1
+			check("88 t1 弹体化: +240=+242 归属 throwFrom", vic.projAtk == vic.throwDmg && vic.projAtk > 0 && vic.throwFrom == atk && vic.heldBy == null);
+			check("88 t1 追踪第二目标起速", vic.velX > 0);
+		}
+
+		// 101. 206 咬到 (t<10) → 201 超杀A 升级; t≥10 不升级
+		{
+			var b = new Battle();
+			b.map = map;
+			var atk = new Fighter();
+			atk.battle = b; atk.team = 0;
+			var vic = new Fighter();
+			vic.battle = b; vic.team = 1; vic.hp = 500; vic.maxHp = 500;
+			b.fighters = [atk, vic];
+			atk.actionId = Aids.BOSS_SUPER_D;
+			atk.animTick = 5;
+			@:privateAccess b.applyHit(atk, vic);
+			check("206 t<10 命中 → 201", atk.subActionId == Aids.BOSS_SUPER_A);
+			atk.actionId = Aids.BOSS_SUPER_D; atk.subActionId = Aids.BOSS_SUPER_D;
+			atk.animTick = 15;
+			@:privateAccess b.applyHit(atk, vic);
+			check("206 t≥10 命中不升级", atk.subActionId == Aids.BOSS_SUPER_D);
+		}
+
+		// 102. 76 反弹起身: t1 清零+弹起, 无 tick 出口
+		{
+			var f = new Fighter();
+			f.battle = new Battle();
+			f.battle.map = map;
+			f.velX = 500; f.velZ = 300;
+			f.setState(Aids.REBOUND_UP);
+			f.commitState();
+			@:privateAccess f.tickState();
+			check("76 t1 清零 + vz=-300 弹起", f.velX == 0 && f.velZ == -300 && f.airborne);
+		}
+
 		Battle.inputLock = false;
 
 		var ok = failed == 0;

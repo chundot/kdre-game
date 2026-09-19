@@ -142,7 +142,27 @@ class Aids {
 	public static inline var BODY_PROJECTILE = 169; // 人体弹 (111 释放落点): +240 对第三方 每 tick +1; 首触 (未撞人) Hit03+自伤+242 弹 vz=-400, 二触 44/45 (17377-17433)
 	public static inline var YAMADA_FLASH = 94;    // 0x22 やまだのじゅつ, tick>60 → 176
 	public static inline var MORPH = 95;            // 0x26 へんしんわざ
+	public static inline var STUN_BURST = 96;       // 起身爆气 (特技 0x27): AID15 弯腰中 +420 上双击 → 96
+	                                                // (sub_402C05 L11055-11061 门; tick体 sub_426990 case0x60 L31721-31759:
+	                                                //  t1 特效17+清命中槽 / t15 Special18 / t60 +240=7×maxHP/20,+248=2,+254=2
+	                                                //  + t60/61/63 屏闪 / t≥75→3; 不写 FrameID 保持 F15)
 	public static inline var YAMADA_STRIKE = 176;  // 94 后段防御取消攻
+	public static inline var REBOUND_UP = 76;       // 反弹起身 (sub_417C83 被持受害释放通用出口:
+	                                                //  t1 全速清零+vz=-300/g30/+304=0, F16 恒; 落地 →44/45, L17439)
+	public static inline var MATE_THROW = 86;       // 美铃同伴投·攻方 (sub_41B6F5: +188==1 且 rand%2 → 86 代 57;
+	                                                //  case体 L35224-35398: t1 受害+242=投stat+清受害场+索敌定向,
+	                                                //  t16 Tsukitobashi, t21 受害→88 发射, >40/受害失联→3)
+	public static inline var MATE_HELD = 87;        // 同伴投·被持受害 (case 0x57 L28628-28649:
+	                                                //  +392=1 恒, t≥2 持有者非86/断链 → air?50:3)
+	public static inline var MATE_FLY = 88;         // 同伴投·飞行受害体 (case 0x58 L28650-28667:
+	                                                //  t1 +240=+242/+248=0/+253=1/+254=2 直伤/清命中槽, F214 恒; 落地走 169 族)
+	public static inline var COUNTER_THROW = 98;    // J·スルー反身投·攻方 (97 命中且受害 +469≠0 → 98, L40643-40653;
+	                                                //  case 0x62 L31955-31981: t1 翻面, F129/130/133/134 梯, t>24→4)
+	public static inline var COUNTER_VICTIM = 112;  // 反掷受害飞行体 (case 0x70 L31982-32098:
+	                                                //  t1 --469/vx=±400/vz=-550/+254=1/+177 无敌; t8 再加速 ±700/vz=-100;
+	                                                //  t2-7 攻方非98 → +469 归还 →76; 落地计入 37/169 族 L17377)
+	public static inline var BOSS_SUPER_A = 201;    // BO超杀A (206 tick<10 命中升级 → 201, L12490-12492;
+	                                                //  case 0xC9 L34581-34665: t1 +248=7/+259=1/+240=投×2.5, t8 腾空 ±200/vz-600, t28 停进)
 	public static inline var BOSS_SUPER_B = 204;    // CPU ki≥100 指令2 (BO2)
 	public static inline var BOSS_SUPER_C = 205;    // CPU ki≥100 指令3
 	public static inline var BOSS_SUPER_D = 206;    // CPU ki≥100 指令2 (BO3)

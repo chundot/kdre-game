@@ -202,6 +202,20 @@ class SeqTable {
 			S(Aids.VICTIM_OVERHEAD, "过头受害", false, base, [[6, [16]], [4, [20]], [4, [21]], [4, [22]], [4, [23]], [10000, [20]]]),
 			S(Aids.YAMADA_FLASH, "山田闪光", true, base, [[2, [154, 155]]]),
 			S(Aids.MORPH, "变身", false, base, [[10000, [6]]]),
+			// 96 起身爆气 (sub_426990:31721-31759): C 不写 FrameID — 保持 AID15 的 F15 弯腰帧 (animations.md L347)
+			S(Aids.STUN_BURST, "起身爆气", false, base, [[10000, [15]]]),
+			// 76 反弹起身 (sub_4097FE case 0x4C): +212=0 F16 恒, 无 tick 出口 — 落地 →44/45
+			S(Aids.REBOUND_UP, "反弹起身", false, base, [[10000, [16]]]),
+			// 86 美铃同伴投·攻方 (L35281-35315): +212=1 恒, +304 存续期帧梯 <16→62 / 16-19→63 / 20-23→64 / ≥24→65
+			S(Aids.MATE_THROW, "同伴投", false, spec01, [[15, [62]], [4, [63]], [4, [64]], [10000, [65]]]),
+			// 87 无条目: C case 0x57 不写 +204 — 受害保持入场帧
+			// 88 同伴弹 (case 0x58): +212=0, F214 恒; 落地走 169 族
+			S(Aids.MATE_FLY, "同伴弹", false, base, [[10000, [214]]]),
+			// 98 J·スルー反身投·攻方 (case 0x62 L31958-31977): +212=0, <4→129 / 4-7→130 / 8-11→133 / ≥12→134
+			S(Aids.COUNTER_THROW, "J·スルー反身", false, base, [[3, [129]], [4, [130]], [4, [133]], [10000, [134]]]),
+			// 112 无条目: C case 0x70 帧按 +436/tick/速度向分派 (F13/17/28/49) — tickState frameOverride 直写
+			// 201 超杀A (case 0xC9 L34607-34644): +212=1 恒, t1→113 / 2-3→106 / 4-7→107 / 8-27→108 / 28-31→109 / 32-35→110 / ≥36→111
+			S(Aids.BOSS_SUPER_A, "超杀A", false, spec01, [[1, [113]], [2, [106]], [4, [107]], [20, [108]], [4, [109]], [4, [110]], [10000, [111]]]),
 			S(Aids.BOSS_SUPER_B, "超杀B", false, spec01, [[1, [72]], [19, [90]], [10000, [4]]]),
 			S(Aids.BOSS_SUPER_C, "超杀C", true, spec01, [[4, [68, 69, 70, 71]]]),
 			S(Aids.BOSS_SUPER_D, "超杀D", false, spec01, [[4, [112]], [6, [113]], [20, [114]], [2, [103]], [2, [104]], [2, [99]], [2, [100]], [2, [101]], [10000, [105]]]),
@@ -527,6 +541,7 @@ class SeqTable {
 			case 200: 32;                                  // ≥32 → SA=50 (瞬移结束转落地缓冲)
 			case 94: -1;                                  // やまだのじゅつ, tick>60 转 176
 			case 95: 8;
+			case 96: 75;                                  // 起身爆气 tick≥75 → 3 (31756-31758)
 			case Aids.FACE_GRAB, Aids.VICTIM_FACE_GRAB: 28; // 0x66/0x74 tick≥28 退出
 			case 103: 20;
 			case 104: 65;
@@ -560,6 +575,7 @@ class SeqTable {
 			case 182: airborne ? Aids.GRAB1 : Aids.IDLE_WINK; // 徒手退 air?50:4 (35112-35122); 持械支退 air?50:3 在 tickState 内联
 			case 200: Aids.GRAB1;    // 瞬移结束 → 50 落地缓冲
 			case 95: airborne ? Aids.GRAB1 : Aids.IDLE;
+			case 96: Aids.IDLE;                           // C L31756: tick≥75 → +432=3 恒 IDLE
 			case Aids.FACE_GRAB: Aids.IDLE; // 102 tick≥28 → SA=3 (33078-33086)
 			case 103: Aids.HIT1;
 			case 104: airborne ? Aids.GRAB1 : Aids.HIT1;
