@@ -35,6 +35,12 @@ class Config {
 		[87, 83, 65, 68, 70, 71, 72, 81, 69, 17, 16], // 2P: WASD + F/G/H + Q/E + Ctrl/Shift (T4/T5 避让 1P K/L)
 		[89, 66, 71, 74, 65, 83, 68, 90, 88, 81, 87], // 3P: Y/B/G/J + A/S/D + Z/X + Q/W
 		[104, 98, 100, 102, 73, 79, 80, 75, 76, 56, 57], // 4P: Num8/2/4/6 + I/O/P + K/L + 8/9
+		// P5-8: 原版奇偶设备模板 (sub_47652C 58530): 偶数槽=YBGJ+ASD+QW+E/Tab, 奇数槽=方向键+IOP+89+0/Shift
+		// (原版默认本就与 1-4P 重叠, 由玩家在キーコンフィグ重绑; 超出 8 槽仍 CPU)
+		[89, 66, 71, 74, 65, 83, 68, 81, 87, 69, 9],   // 5P
+		[38, 40, 37, 39, 73, 79, 80, 56, 57, 48, 16],  // 6P
+		[89, 66, 71, 74, 65, 83, 68, 81, 87, 69, 9],   // 7P
+		[38, 40, 37, 39, 73, 79, 80, 56, 57, 48, 16],  // 8P
 	];
 
 	// バトルモード「そのほかのせってい」6 项中的战斗规则项 (原版 manager+79/80/76/99/100, 即时生效)
@@ -70,6 +76,15 @@ class Config {
 				if( o.exists("wc") ) weaponCount = o.get("wc");
 				if( o.exists("abg") ) attackButtonGuard = o.get("abg") == true;
 				if( o.exists("rmt") ) randomMartialType = o.get("rmt") == true;
+				// そのほか 5 项 (原版 [Config]/[KKConfig] 写盘字段; 此前运行期生效但刷新即丢)
+				if( o.exists("isp") ) itemSpawn = o.get("isp") == true;
+				if( o.exists("ff") ) friendlyFire = o.get("ff") == true;
+				if( o.exists("cm") ) comboMove = o.get("cm") == true;
+				if( o.exists("td") ) terrainDamage = o.get("td") == true;
+				if( o.exists("dtm") ) {
+					var v:Int = o.get("dtm");
+					if( v >= 0 && v <= 2 ) deathTerrainMode = v; // KKConfig %3 域
+				}
 				if( o.exists("sr") ) {
 					var arr:Array<Dynamic> = o.get("sr");
 					for( i in 0...survivalRecords.length )
@@ -102,7 +117,9 @@ class Config {
 			var s = haxe.Json.stringify({
 				fps: fpsDisplay, spd: speedIndex, hs: hitStop, sc: sameChar,
 				dd: damageDisplay, wc: weaponCount, abg: attackButtonGuard,
-				rmt: randomMartialType, sr: survivalRecords.copy(), wp: wp, kb: kb
+				rmt: randomMartialType, sr: survivalRecords.copy(), wp: wp, kb: kb,
+				isp: itemSpawn, ff: friendlyFire, cm: comboMove,
+				td: terrainDamage, dtm: deathTerrainMode
 			});
 			js.Browser.window.localStorage.setItem("kd.cfg", s);
 		} catch( e:Dynamic ) { trace('[CFG] save fail: $e'); }

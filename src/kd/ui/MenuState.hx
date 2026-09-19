@@ -563,6 +563,7 @@ class MenuState extends h2d.Object {
 		Config.deathTerrainMode = d.deathTerrainMode;
 		Config.comboMove = d.combine;
 		Config.friendlyFire = d.friendlyFire;
+		Config.save();
 	}
 
 	function beginKnockout() {
@@ -810,6 +811,7 @@ class MenuState extends h2d.Object {
 						case 4: Config.terrainDamage = !Config.terrainDamage;
 						default: Config.deathTerrain = !Config.deathTerrain;
 					}
+					Config.save(); // 原版退出时落 KD.ini; 复刻即时持久化防刷新丢失
 					se.playSe("Cursour");
 					refreshOtherWindow();
 				}

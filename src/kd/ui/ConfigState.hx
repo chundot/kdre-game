@@ -120,7 +120,8 @@ class ConfigState extends h2d.Object {
 	/** 行 → 键位槽 (DEVICE 行不可改) */
 	static final KEY_ROW_SLOTS = [-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 	static final KEY_ROW_NAMES = ["DEVICE", "UP", "DOWN", "LEFT", "RIGHT", "A", "B", "C", "A+B", "A+C", "SELECT", "START"];
-	static final KEY_COLUMN_XS = [92, 144, 196, 248];
+	// 8 列压缩布局 (原版状态 7 支持 1P..8P): 28px 列距, 短键名防越列
+	static final KEY_COLUMN_XS = [60, 88, 116, 144, 172, 200, 228, 256];
 	static final KEY_ROW_YS = [32, 52, 62, 72, 82, 102, 112, 122, 132, 142, 162, 172];
 
 	var descRoot:h2d.Object;
@@ -343,11 +344,11 @@ class ConfigState extends h2d.Object {
 	static function keyName(vk:Int):String {
 		return switch( vk ) {
 			case 37: "←"; case 38: "↑"; case 39: "→"; case 40: "↓";
-			case 16: "Shift"; case 17: "Ctrl"; case 13: "Enter"; case 9: "Tab"; case 32: "Space";
+			case 16: "Sft"; case 17: "Ctl"; case 13: "Ent"; case 9: "Tab"; case 32: "Spc";
 			case 8: "BS";
 			default: vk >= 65 && vk <= 90 ? String.fromCharCode(vk)
 				: vk >= 48 && vk <= 57 ? String.fromCharCode(vk)
-				: vk >= 96 && vk <= 105 ? "Num " + (vk - 96)
+				: vk >= 96 && vk <= 105 ? "N" + (vk - 96)
 				: "K" + vk;
 		}
 	}
@@ -370,12 +371,12 @@ class ConfigState extends h2d.Object {
 			}
 		}
 		keyCursor.tile = KFont.playerCursorTile(keyPlayerSel);
-		// 光标: 浏览 = 玩家列顶; 捕获 = 当前行
+		// 光标: 浏览 = 玩家列顶; 捕获 = 当前行 (8 列窄距 -12)
 		if( keyCaptureSlot < 0 ) {
-			keyCursor.x = KEY_COLUMN_XS[keyPlayerSel] - 16;
+			keyCursor.x = KEY_COLUMN_XS[keyPlayerSel] - 12;
 			keyCursor.y = 16;
 		} else {
-			keyCursor.x = KEY_COLUMN_XS[keyPlayerSel] - 16;
+			keyCursor.x = KEY_COLUMN_XS[keyPlayerSel] - 12;
 			keyCursor.y = KEY_ROW_YS[keyCaptureSlot + 1];
 		}
 	}
