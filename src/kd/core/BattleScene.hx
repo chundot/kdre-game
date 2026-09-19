@@ -602,6 +602,28 @@ class BattleScene {
 		return { x: 0, y: 48 + (c - 15) * 8, w: 32, h: 8 };
 	}
 
+	/** 八向表 (sub_441DB3 type17/19 共用: x∈{−10,−7,0,7,10,7,0,−7}/y∈{0,−7,−10,−7,0,7,10,7}) */
+	static final FX8DX = [-10, -7, 0, 7, 10, 7, 0, -7];
+	static final FX8DY = [0, -7, -10, -7, 0, 7, 10, 7];
+
+	/** 特效格绘制 (格心锚点, 可翻转): v42=param 翻转语义 (L37703-37706) */
+	static function drawFxCell(parent:h2d.Object, cell:Int, cx:Float, cy:Float, flipX:Bool, flipY:Bool) {
+		var rc = effectCellRect(cell);
+		var b = new h2d.Bitmap(Assets.effect01.sub(rc.x, rc.y, rc.w, rc.h), parent);
+		b.scaleX = flipX ? -1 : 1;
+		b.scaleY = flipY ? -1 : 1;
+		b.x = flipX ? cx + rc.w / 2 : cx - rc.w / 2;
+		b.y = flipY ? cy + rc.h / 2 : cy - rc.h / 2;
+	}
+
+	/** 2×2 镜像块 (type19 后段: 格按 size 步进四象限镜像铺开) */
+	static function drawFxMirror(parent:h2d.Object, cell:Int, cx:Float, cy:Float, size:Int) {
+		drawFxCell(parent, cell, cx - size / 2, cy - size / 2, false, false);
+		drawFxCell(parent, cell, cx + size / 2, cy - size / 2, true, false);
+		drawFxCell(parent, cell, cx - size / 2, cy + size / 2, false, true);
+		drawFxCell(parent, cell, cx + size / 2, cy + size / 2, true, true);
+	}
+
 	/**
 	 * 命中反馈 (sub_446744 生成门 = 实扣血>0, L39281-39305; ini 门 [Config] PutDamage
 	 * dword_4B99F0 L43016 → Config.damageDisplay):
@@ -864,21 +886,66 @@ class BattleScene {
 			}
 
 			for( e in battle.fx ) {
-				var rows = e.type > 0 && e.type < PICKUP_FX_ROWS.length ? PICKUP_FX_ROWS[e.type] : null;
-				if( rows == null || rows.length == 0 || e.owner == null ) continue;
-				var ax = Math.floor(e.owner.wx / 100);
-				var ay = footY(e.owner) - 24 - Std.int(e.age / 3);
-				for( r in 0...rows.length ) {
-					var cells = rows[r];
-					var curX = ax - (cells.length == 1 ? 16 : (cells.length >= 3 ? 36 : 24));
-					var rowY = r == 0 ? ay : ay - 8 * r;
-					for( ci in 0...cells.length ) {
-						var c = cells[ci];
-						var rc = effectCellRect(c);
-						var b = new h2d.Bitmap(Assets.effect01.sub(rc.x, rc.y, rc.w, rc.h), fxRoot);
-						b.x = curX;
-						b.y = rowY;
-						curX += (c == 24 ? 32 : 24);
+				// 基位 (sub_441DB3 L37505-37515): 有主=属主屏位+偏移每帧重投影; 无主=世界x(扣镜头由charRoot承担)/屏y
+				var bx:Float, by:Float;
+				if( e.owner != null ) { bx = Math.floor(e.owner.wx / 100) + e.x; by = footY(e.owner) + e.y; }
+				else { bx = e.x; by = e.y; }
+				switch( e.type ) {
+				case 1: // 命中闪光: 格 (age-1)/2 ∈ 0..2 (L37315-37329/37703), param 翻转
+					var c = Std.int((e.age - 1) / 2); if( c < 0 ) c = 0; if( c > 2 ) c = 2;
+					drawFxCell(fxRoot, c, bx, by, e.param != 0, false);
+				case 17: // 起身爆气环: 格3, 偶 age 跳绘 (+32=age%2==0 抑绘); age>55 八向爆散 (L37525-37586)
+					if( e.age % 2 == 0 ) continue;
+					if( e.age <= 55 ) drawFxCell(fxRoot, 3, bx, by, e.param != 0, false);
+					else {
+						var rx = (e.age - 50) * 70 / 150, ry = (e.age - 50) * 100 / 150;
+						if( e.age >= 65 ) { rx += (e.age - 65) * 0.4; ry += (e.age - 65) * 0.6; } // L37586 换式近似
+						for( d in 0...8 )
+							drawFxCell(fxRoot, 3, bx + FX8DX[d] * rx / 10, by + FX8DY[d] * ry / 10, FX8DX[d] < 0, FX8DY[d] < 0);
+					}
+				case 18: // 翻滚留痕: 格 4+age/8 ∈ 4..6, param 翻转 (L37355-37363/37703)
+					drawFxCell(fxRoot, 4 + Std.int(e.age / 8), bx, by, e.param != 0, false);
+				case 19: // 超必杀入场 (L37587-37676): <15 八向收缩环 → 格3 → 格7/8/9 镜像块
+					if( e.age < 15 ) {
+						var s = (32 - Std.int(e.age * e.age / 7)) / 10;
+						for( d in 0...8 ) {
+							var dx = FX8DX[d], dy = FX8DY[d];
+							var ax = dx < 0 ? -dx : dx;
+							var c = ax == 10 ? 10 : ax == 7 ? 12 : 11;
+							drawFxCell(fxRoot, c, bx + dx * s, by + dy * s, dx < 0, dy < 0);
+						}
+					} else if( e.age < 19 ) drawFxCell(fxRoot, 3, bx - 4, by - 4, false, false);
+					else if( e.age < 23 ) drawFxMirror(fxRoot, 7, bx, by, 8);
+					else if( e.age < 27 ) drawFxMirror(fxRoot, 8, bx, by, 16);
+					else drawFxMirror(fxRoot, 9, bx, by, 16);
+				case 20: // 水花碎片 (L37677-37702): 双流相位 5n+age, 左右镜像, 抛物线, 格13/14
+					if( e.age <= 12 || logicTick % 2 == 0 ) {
+						for( n in 0...2 ) {
+							var v7 = 5 * n + e.age;
+							if( v7 > 20 ) continue;
+							var cell = v7 <= 10 ? 13 : 14;
+							var dx = Std.int(v7 / (3 - n)) + 2;
+							var dy = Std.int((5 * v7 - 100) * v7 / 100) - 4 - 4 * n;
+							drawFxCell(fxRoot, cell, bx - dx - 4, by + dy, false, false);
+							drawFxCell(fxRoot, cell, bx + dx - 4, by + dy, true, false);
+						}
+					}
+				default: // 文字条 2..16 (PICKUP_FX_ROWS; age%3 上浮, 60tick)
+					var rows = e.type > 0 && e.type < PICKUP_FX_ROWS.length ? PICKUP_FX_ROWS[e.type] : null;
+					if( rows == null || rows.length == 0 || e.owner == null ) continue;
+					var ay = by - Std.int(e.age / 3);
+					for( r in 0...rows.length ) {
+						var cells = rows[r];
+						var curX = bx - (cells.length == 1 ? 16 : (cells.length >= 3 ? 36 : 24));
+						var rowY = r == 0 ? ay : ay - 8 * r;
+						for( ci in 0...cells.length ) {
+							var c = cells[ci];
+							var rc = effectCellRect(c);
+							var b = new h2d.Bitmap(Assets.effect01.sub(rc.x, rc.y, rc.w, rc.h), fxRoot);
+							b.x = curX;
+							b.y = rowY;
+							curX += (c == 24 ? 32 : 24);
+						}
 					}
 				}
 			}

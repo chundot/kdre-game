@@ -167,8 +167,8 @@ class Battle {
 
 	// ================= KO 掉落道具 (C +10760 池 40×8; 唯一写入源 = 80 态入口 sub_456A74, 45180-45193) =================
 	public var items:Array<{ x:Float, y:Float, z:Int, type:Int, age:Int }> = [];
-	/** 拾取文字条特效 (特效池 manager+9608 36B×32, sub_4561A5; 只实现拾取消息 type2..16): 属主跟随, 60tick 上浮 */
-	public var fx:Array<{ owner:Fighter, type:Int, age:Int }> = [];
+	/** 特效池 (manager+9608 36B×32, sub_4561A5): x/y=偏移px(有主)或世界x/屏y(无主), param=+28(朝向翻转) */
+	public var fx:Array<{ owner:Fighter, type:Int, age:Int, x:Int, y:Int, param:Int }> = [];
 	/** 伤害线 flags&0xC 白闪 (sub_451A0A: +2544=1, +2545 计数, 绘 320×176 白/黑) */
 	public var floorFlash:Int = 0;
 	public var floorFlashTick:Int = 0;
@@ -194,7 +194,7 @@ class Battle {
 					t.defense += Std.int((10 + 25 * t.defense / 100) / 4);
 					t.agl += Std.int((10 + 25 * t.agl / 100) / 4);
 					t.jmp += Std.int((10 + 25 * t.jmp / 100) / 4);
-					fx.push({ owner: t, type: 15, age: 0 }); // ALL Up!! (Effect01 消息条 15)
+					fx.push({ owner: t, type: 15, age: 0, x: 0, y: -24, param: 0 }); // ALL Up!! (Effect01 消息条 15, 条目偏移 0,-24)
 					kd.res.SoundBank.playSe("LvUp!!"); // dword_4B9AD4
 				}
 			}
@@ -289,7 +289,7 @@ class Battle {
 			case 20: f.jmp += 10 * v5; msg = 14; // JUMP Up!!
 			case 21: { // 复活同队 AID==80 死体 (sub_4659A5 51183-51222 满状态重置)
 				var deads = fighters.filter(t -> t != f && t.dead && t.actionId == Aids.DEAD_GONE && t.team == f.team);
-				if( deads.length > 0 ) deads[Std.random(deads.length)].revive(deads[0].maxHp);
+				if( deads.length > 0 ) { var d = deads[Std.random(deads.length)]; d.revive(d.maxHp); }
 			}
 			case 22: { // 全属性 ±(15/10) 毒/药双效 (21156-21182) → ALL Up!!/Down!!
 				var good = Std.random(2) == 0;
@@ -300,17 +300,30 @@ class Battle {
 				msg = good ? 15 : 16;
 			}
 		}
-		if( msg > 0 ) fx.push({ owner: f, type: msg, age: 0 }); // 气泡 sub_4561A5 (L21200, 偏移 (0,-24))
+		if( msg > 0 ) fx.push({ owner: f, type: msg, age: 0, x: 0, y: -24, param: 0 }); // 气泡 sub_4561A5 (L21200, 偏移 (0,-24))
 		kd.res.SoundBank.playSe("Click"); // 21201
 		items.remove(it);                 // sub_47F14A (21202)
 	}
 
-	/** 特效池逐 tick (sub_4419F6 L37313 ++age; 文字条 60tick 寿命 L37390-37400, 上浮由渲染侧按 age/3 折算) */
+	/** 特效池逐 tick (sub_4419F6 L37313-37453): age0 注册预跑一拍做偏移变换; 分类型寿命 */
 	function updateFx() {
 		var i = fx.length - 1;
 		while( i >= 0 ) {
-			fx[i].age++;
-			if( fx[i].age >= 60 ) fx.splice(i, 1);
+			var e = fx[i];
+			if( e.age == 0 ) { // 登记时预跑 sub_4419F6 的 age0 支 (L37299-37300)
+				if( e.type == 1 ) { e.x -= 4; e.y -= 4; }                    // L37315-37329
+				else if( e.type == 17 ) { if( e.param != 0 ) e.x = -e.x; e.x -= 4; e.y -= 4; } // L37334-37354
+			}
+			e.age++;
+			var dead = switch( e.type ) {
+				case 1: e.age >= 6;                                                 // L37327
+				case 17: e.age >= 75 || e.owner == null || e.owner.actionId != 96;  // 存活=属主仍 AID96
+				case 18: e.age >= 24;                                               // L37355-37363
+				case 19: e.age >= 31;                                               // L37364-37380
+				case 20: e.age >= 20;                                               // L37381-37385
+				default: e.age >= 60;                                               // 文字条 2..16 (L37390-37400)
+			}
+			if( dead ) fx.splice(i, 1);
 			i--;
 		}
 		if( floorFlash != 0 ) {

@@ -1131,6 +1131,13 @@ class WeaponEnt {
 			case 8, 9, 10: "Down01";
 			default: "Bound02";
 		});
+		// 落水水花 (L74613-74622: 武器/物件落到 tile 11 → SplashDown + type20 碎片, 世界锚定)
+		var lx = Std.int(x / 100), ly = Std.int(y / 100);
+		var lcell = battle.map != null ? battle.map.cellOf(lx, ly) : null;
+		if( lcell != null && lcell.terrainType == 11 ) {
+			kd.res.SoundBank.playSe("SplashDown");
+			battle.fx.push({ owner: null, type: 20, age: 0, x: lx, y: Std.int(battle.map.anchorY() + ly - g), param: 0 });
+		}
 		ax = ay = 0; // 触地清水平加速度 (L73195-73197)
 		if( isBomb(wtype) && fuse > 0 ) {
 			fuse -= 20; // 引信触地 −20 (每次, L73182-73193)

@@ -1186,6 +1186,12 @@ class Fighter {
 					velX = backVel(300);
 					velZ = -800; gravity = 30; airborne = true;
 				}
+				// 翻滚拖尾 type18 (L33723-33737): tick≥59 每 10t 原地留痕 (owner=0 世界锚定), +436==0 成功支
+				if( animTick >= 59 && animTick % 10 == 0 && stateArg0 == 0 && battle != null ) {
+					var ay = battle.map != null ? battle.map.anchorY() : 32;
+					battle.fx.push({ owner: null, type: 18, age: 0,
+						x: Std.int(wx / 100), y: Std.int(ay + (wy + wz) / 100), param: facing > 0 ? 0 : 1 });
+				}
 			case Aids.VICTIM_WINDMILL: // 120 (case 'x' 33842-33900)
 				if( animTick == 1 ) {
 					stateArg0 = 0;
@@ -1304,6 +1310,13 @@ class Fighter {
 				if( animTick == 1 ) kd.res.SoundBank.playSe("Karaburi");
 			case Aids.STOMP_STAND: // 69 (13559-13585): 恒 F56, 每 tick 吸附体位置 (sub_417780 18250-18259); 体 ∉44..47 → 12
 				frameOverride = 56;
+				// 目标==71 (0x8B 反杀举投) → 骑者被摔 72 (L13565-13568)
+				if( mountTarget != null && mountTarget.actionId == Aids.HOIST ) {
+					throwFrom = mountTarget;
+					mountTarget = null;
+					setState(Aids.THROWN_F);
+					return;
+				}
 				if( mountTarget == null || mountTarget.actionId < Aids.HELD_FRONT || mountTarget.actionId > Aids.HELD_SIDE2 ) {
 					mountTarget = null;
 					setState(Aids.HIT1); // C SA=12 (13573-13579)
@@ -1312,6 +1325,12 @@ class Fighter {
 				wx = mountTarget.wx; wy = mountTarget.wy; wz = mountTarget.wz;
 			case Aids.STOMP_HIT: // 70 (13586-13630): <8 F57 / 8..9 F58; tick8 直扣 拳/15 + 体 44→46/45→47 (sub_417C15); ≥20 → 69
 				frameOverride = animTick < 8 ? 57 : 58;
+				if( mountTarget != null && mountTarget.actionId == Aids.HOIST ) {
+					throwFrom = mountTarget;
+					mountTarget = null;
+					setState(Aids.THROWN_F);
+					return;
+				}
 				if( mountTarget == null || mountTarget.actionId < Aids.HELD_FRONT || mountTarget.actionId > Aids.HELD_SIDE2 ) {
 					mountTarget = null;
 					setState(Aids.HIT1);
@@ -1323,6 +1342,32 @@ class Fighter {
 						mountTarget.setStateHard(mountTarget.actionId == Aids.HELD_FRONT ? Aids.HELD_BEHIND : Aids.HELD_SIDE2);
 				}
 				if( animTick >= 20 ) setState(Aids.STOMP_STAND);
+			case Aids.HOIST: // 71 平台举投 (L13631-13689): 帧走 SeqTable (24/249/250/251/252)
+				if( animTick == 1 ) kd.res.SoundBank.playSe("Tsukami");  // dword_4B9A1C
+				if( animTick == 13 ) kd.res.SoundBank.playSe("Down01");  // dword_4B9A14
+				if( animTick >= 22 ) {
+					facing = -facing; // t22 转身 (L13671)
+					// +304 目标∈{44,45} → 反骑回去: 目标重新被踩标记 + 起身计时增益 (sub_417BBB)
+					if( mountTarget != null && (mountTarget.actionId == Aids.HELD_FRONT || mountTarget.actionId == Aids.HELD_SIDE) ) {
+						mountTarget.steppedBy = this;
+						mountTarget.lieExtend(reversValue() + 60);
+						setState(Aids.STOMP_STAND);
+					} else {
+						mountTarget = null;
+						setState(Aids.IDLE);
+					}
+					return;
+				}
+			case Aids.THROWN_F: // 72 平台被投 (L13690-13754): t1 +436=同向标; t21 → 44/45
+				if( animTick == 1 )
+					stateArg0 = (throwFrom != null && facing == throwFrom.facing) ? 1 : 0;
+				if( stateArg0 == 0 ) // 背向帧支 (L13710-13724): <9→13 / 9-12→26 / 13-16→28 / ≥17→27
+					frameOverride = animTick < 9 ? 13 : animTick < 13 ? 26 : animTick < 17 ? 28 : 27;
+				if( animTick >= 21 ) {
+					if( throwFrom == null ) setState(Aids.IDLE);
+					else setState(stateArg0 == 1 ? Aids.HELD_FRONT : Aids.HELD_SIDE);
+					return;
+				}
 			case Aids.ACTION_STOMP_RAPID: // 100 マッハきうきう (32482-32524): 3 轮每轮 6t, tick 1/7/13 扣血, tick 6/12/18 压制翻滚 (特技 0x2A)
 				if( mountTarget == null || mountTarget.actionId < Aids.HELD_FRONT || mountTarget.actionId > Aids.HELD_SIDE2 ) {
 					mountTarget = null;
@@ -1583,14 +1628,15 @@ class Fighter {
 					if( hasSkill(0x8B) && steppedBy != null ) {
 						var rider = steppedBy;
 						steppedBy = null;
+						mountTarget = rider;      // 71 t22 反骑判定用 (C +304)
 						rider.mountTarget = null;
+						rider.throwFrom = this;   // 72 +304=举者 (背向帧支/出口参照)
 						setState(Aids.HOIST);
 						rider.setStateHard(Aids.THROWN_F);
-						rider.velZ = -400;
-						rider.velX = -facing * 300;
-						rider.airborne = true;
+						// C 72 无速度写点 (L13690-13754): 原地后倒 21t → 44/45 — 反骑闭环依赖骑者留在原地
 						return;
 					}
+					steppedBy = null; stompLatch = 0; // 普通起身清踩体链 (sub_417EAD L16402); 0x8B 支自清
 					// 被举中起身 (16403-16414): 异队 → 自身 73 挣脱 + 搬运者 74 承接 (sub_426050 直写);
 					// 同队 → 起身照常 (syncCarried 不查 AID, 站起后仍粘头顶直到投出/被击/自行跳离)
 					if( carriedBy != null ) {
@@ -1766,6 +1812,17 @@ class Fighter {
 					setState(Aids.GUARD);
 					return;
 				}
+				// 命中闪光 type1 双发 (L30575-30647): +476<5 && (tick-1)%5==0; v341=(tick-1)%30/6 索引上下偏移表
+				if( chargeLevel < 5 && (animTick - 1) % 5 == 0 && battle != null ) {
+					var v341 = Std.int((animTick - 1) % 30 / 6);
+					var ox = [-8, -7, -6, -5, -4, -3][v341];
+					var oyU = [-26, -26, -25, -25, -24, -24][v341];
+					var oyL = [-15, -15, -16, -16, -17, -17][v341];
+					var p = facing > 0 ? 0 : 1;
+					if( p != 0 ) ox = -ox;
+					battle.fx.push({ owner: this, type: 1, age: 0, x: ox, y: oyU, param: p });
+					battle.fx.push({ owner: this, type: 1, age: 0, x: ox, y: oyL, param: p });
+				}
 				if( input != null && input.aDown ) {
 					chargeTimer++;
 					if( chargeTimer % 30 == 0 && chargeLevel < 5 ) {
@@ -1781,6 +1838,16 @@ class Fighter {
 					kd.res.SoundBank.playSe("Special07");
 				}
 			case Aids.AURA_PUNCH_CHARGE: // 91 オーラパンチ蓄力 (Frame 99)
+				// 命中闪光 type1 (L30417-30456): tick%38∈{0,2,6,8}, 偏移表 (−6,−32)/(−11,−27)/(−13,−20)/(−11,−13), x 按 +424 取反
+				if( battle != null ) {
+					var ph = animTick % 38;
+					var ox = switch( ph ) { case 0: -6; case 2: -11; case 6: -13; case 8: -11; default: 999; };
+					if( ox != 999 ) {
+						var oy = switch( ph ) { case 0: -32; case 2: -27; case 6: -20; default: -13; };
+						var p = facing > 0 ? 0 : 1;
+						battle.fx.push({ owner: this, type: 1, age: 0, x: p != 0 ? -ox : ox, y: oy, param: p });
+					}
+				}
 				if( input != null && input.cDown ) {
 					// C 91 按 C → 77, 不写 +476 (只有 92 累加 +476)
 					chargeHoldTicks = 0;
@@ -1814,8 +1881,8 @@ class Fighter {
 			case Aids.BLOWBACK_START, Aids.LAUNCH_L, Aids.LAUNCH, Aids.LAUNCH_ARC, Aids.LAUNCH_HEAVY,
 				Aids.FALL, Aids.BLOWBACK, Aids.ROLL1, Aids.ROLL2, Aids.ROLL3, Aids.ROLL4, Aids.ROLL5,
 				Aids.ROLL6, Aids.S39, Aids.S41, Aids.SPIN_DOWN, Aids.S33, Aids.S38,
-				Aids.THROWN_F, Aids.LAUNCH_RECOVER:
-				{} // 空中受击/演出态: 等落地分派 (tryLandBounce/landDispatch), 无 tick 出口 (73 已独立成挣脱态)
+				Aids.LAUNCH_RECOVER:
+				{} // 空中受击/演出态: 等落地分派 (tryLandBounce/landDispatch), 无 tick 出口 (73 已独立成挣脱态; 72 已有独立 case)
 			case Aids.GROUND_PUNCH, Aids.GROUND_KICK:
 				// AB 错拍容差 (复刻扩充): 原版 A/B 先后按容差为 0 — 先按者当 tick 出招并在提交层
 				// default (12976-12983) 清 +400/+404, 键盘双键跨 tick 几乎必失 → 原版靠专用键 Trigger4 (键位 A+B 行)。
@@ -1910,7 +1977,7 @@ class Fighter {
 				if( animTick > 60 ) setState(Aids.YAMADA_STRIKE);
 			case Aids.STUN_BURST: // 96 起身爆气 (sub_426990 case0x60 L31721-31759): C 不写帧, 保持 F15
 				if( animTick == 1 && battle != null )
-					battle.fx.push({ owner: this, type: 17, age: 0 }); // sub_4561A5 特效槽 (偏移 8,-6×+424 朝向)
+					battle.fx.push({ owner: this, type: 17, age: 0, x: 8, y: -6, param: facing > 0 ? 0 : 1 }); // L31721-31733 {x=8,y=-6,param=+424}
 				if( animTick == 15 ) kd.res.SoundBank.playSe("Special18"); // dword_4B9AA8
 				if( animTick == 60 ) {
 					projAtk = Std.int(7 * maxHp / 20); // +240 = 7×sub_41D61F(+500 MaxHP)/20
@@ -2317,6 +2384,11 @@ class Fighter {
 		attackDepth = 5;
 		dmgMode = 0; // tick1 默认 +254=0 (L13084)
 		forcedVictimAid = 0; // +264 每态重置 83=普通派发 (L13091); 复刻 0=无强制
+		// 超必杀入场 (提交器 L13096-13107): 新 AID>203 tick1 → SuperCombo SE + type19 收缩环特效 {0,-16}
+		if( actionId > 203 && battle != null ) {
+			battle.fx.push({ owner: this, type: 19, age: 0, x: 0, y: -16, param: 0 });
+			kd.res.SoundBank.playSe("SuperCombo"); // dword_4B9AE0
+		}
 		switch( actionId ) {
 			case Aids.BODY_PROJECTILE, Aids.COMBINE_ATTACK: dmgMode = 1; // 169/85 L31264/L28394
 			case Aids.COMBINE_FLY: dmgMode = 0; // 84 +248=1 走普通 4×atk/def
@@ -2350,8 +2422,6 @@ class Fighter {
 				// 被抓瞬间掉武器 (sub_41B990 受害写点末行 → sub_41F6DE L20005):
 				// 57/58 与全部专用投 (90..108 受害 110..122) 经同一受害写点 — 持械者被抓即空手
 				if( holdWeapon && battle != null ) battle.dropWeapon(this);
-			case Aids.GETUP:
-				steppedBy = null; stompLatch = 0; // 48 tick1: 清踩体链, 骑者见体 ∉44..47 自行退 12 (16390-16401)
 			case Aids.DEAD_PRONE, Aids.DEAD_SUPINE:
 				velX = velY = 0;
 				decX = decY = 0;
@@ -3506,9 +3576,13 @@ class Fighter {
 			airborne = false;
 			groundRefPx = g2;
 			updateDrawOmit(st, xPx, yPx, g2);
-			// 落水音 (18014-18032: 空中下落 + tile 11)
+			// 落水音+水花 (18014-18032: 空中下落 + tile 11 → SplashDown + type20 碎片, 世界锚定无属主)
 			var wcell = st.cellOf(xPx, yPx);
-			if( wcell != null && wcell.terrainType == 11 ) kd.res.SoundBank.playSe("SplashDown");
+			if( wcell != null && wcell.terrainType == 11 ) {
+				kd.res.SoundBank.playSe("SplashDown");
+				if( battle != null )
+					battle.fx.push({ owner: null, type: 20, age: 0, x: xPx, y: Std.int(st.anchorY() + yPx - g2), param: 0 });
+			}
 			landDispatch();
 			return;
 		}
@@ -4860,6 +4934,7 @@ class Fighter {
 	public function revive(hp_:Int) {
 		dead = false;
 		koDone = false;
+		rankMarker = 0; // 复活回未定名次 (sub_4659A5 满状态重置同族; 否则 HUD 仍显名次不画血条)
 		dashFlag = false; // sub_41BF1D 全量重置 (L20217)
 		jumpType = 0;
 		hp = hp_;

@@ -4116,6 +4116,78 @@ class BatchFixTest {
 			check("76 t1 清零 + vz=-300 弹起", f.velX == 0 && f.velZ == -300 && f.airborne);
 		}
 
+		// 103. 特效池 type17/19 字段与寿命 (sub_4561A5/sub_4419F6)
+		{
+			var b = new Battle();
+			b.map = map;
+			var f = new Fighter();
+			f.battle = b; f.team = 0; f.hp = 200; f.maxHp = 200; f.facing = 1;
+			b.fighters = [f];
+			f.setState(Aids.STUN_BURST);
+			f.commitState(); // 96 t1 推 type17 {x=8,y=-6,param=0}
+			check("96 type17 注册字段", b.fx.length == 1 && b.fx[0].x == 8 && b.fx[0].y == -6 && b.fx[0].param == 0);
+			// type17 存活绑属主 AID96: 属主离态即释放 (updateFx 私函 — 经 battle tick 驱动太重, 直测门槛字段)
+			check("type17 属主绑定", b.fx[0].owner == f);
+			// 超杀入场 type19 (L13096-13107): aid>203 tick1 → {0,-16,param0}
+			f.actionId = Aids.BOSS_SUPER_B;
+			@:privateAccess f.onEnterState();
+			check("204 入场推 type19", b.fx.length == 2 && b.fx[1].type == 19 && b.fx[1].y == -16);
+			// 复活清名次 (sub_468011 间接清除等价)
+			f.rankMarker = 255;
+			f.dead = true; f.koDone = true;
+			f.revive(200);
+			check("复活清名次标记", f.rankMarker == 0 && !f.dead);
+		}
+
+		// 104. 69→71/72 平台投链: 0x8B 反杀保留链 + 71 t22 反骑 + 72 背向帧
+		{
+			var b = new Battle();
+			b.map = map;
+			var vic = new Fighter();
+			vic.battle = b; vic.team = 0; vic.hp = 100; vic.facing = 1;
+			vic.specials = [0x8B];
+			var rider = new Fighter();
+			rider.battle = b; rider.team = 1; rider.hp = 100; rider.facing = -1; // 背向
+			rider.actionId = Aids.STOMP_STAND;
+			vic.steppedBy = rider;
+			b.fighters = [vic, rider];
+			vic.setState(Aids.GETUP);
+			vic.commitState(); // 48 t1: 0x8B+被踩 → 71/72 对
+			check("48 0x8B 反杀: 体→71 骑→72", vic.subActionId == Aids.HOIST && rider.subActionId == Aids.THROWN_F);
+			check("71 保留 +304 链 (mountTarget=骑者)", vic.mountTarget == rider && rider.throwFrom == vic);
+			rider.commitState(); // 72 t1: +436=同向标 (facing -1 vs vic 1 → 背向 0)
+			check("72 t1 背向标", rider.stateArg0 == 0);
+			rider.animTick = 10;
+			@:privateAccess rider.tickState();
+			check("72 背向帧支 F26", rider.frameOverride == 26);
+			rider.animTick = 21;
+			@:privateAccess rider.tickState();
+			check("72 t21 背向→45", rider.subActionId == Aids.HELD_SIDE);
+			// 71 t22: 目标∈{44,45} → 反骑回 69
+			vic.commitState(); // 71 已提交
+			vic.animTick = 22;
+			rider.actionId = Aids.HELD_SIDE; rider.subActionId = Aids.HELD_SIDE; // 落回 45
+			@:privateAccess vic.tickState();
+			check("71 t22 目标45 → 反骑 69", vic.subActionId == Aids.STOMP_STAND && rider.steppedBy == vic);
+			// 71 t22: 目标空 → 3
+			vic.actionId = Aids.HOIST; vic.subActionId = Aids.HOIST; vic.animTick = 22; vic.mountTarget = null;
+			@:privateAccess vic.tickState();
+			check("71 t22 无目标 → 3", vic.subActionId == Aids.IDLE);
+		}
+
+		// 105. 119 被抓翻滚 t≥59 每10t 留 type18 拖尾 (世界锚定)
+		{
+			var b = new Battle();
+			b.map = map;
+			var f = new Fighter();
+			f.battle = b; f.team = 0; f.hp = 100; f.facing = 1; f.wx = 5000; f.wy = 3000; f.wz = 0;
+			b.fighters = [f];
+			f.actionId = Aids.VICTIM_HUG; f.subActionId = Aids.VICTIM_HUG;
+			f.stateArg0 = 0; f.animTick = 60; // C 门 tick≥59 && %10==0 → 首发 60
+			@:privateAccess f.tickState();
+			check("119 t60 留痕 type18 无属主", b.fx.length == 1 && b.fx[0].type == 18 && b.fx[0].owner == null && b.fx[0].x == 50);
+		}
+
 		Battle.inputLock = false;
 
 		var ok = failed == 0;
