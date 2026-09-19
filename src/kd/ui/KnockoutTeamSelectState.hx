@@ -87,33 +87,9 @@ class KnockoutTeamSelectState extends h2d.Object {
 		refresh();
 	}
 
+	/** 预设应用委托给 KnockoutData.loadPresetTeam (kk_team.txt 行优先 / 内建表兜底)。 */
 	function applyPresetToTeam(t:Int, pIdx:Int) {
-		if( t < 0 || t >= 4 ) return;
-		var preset = KnockoutData.PRESET_TEAMS[pIdx % KnockoutData.PRESET_TEAMS.length];
-		var team = game.knockout.teams[t];
-		team.name = preset.name;
-		team.palette = t;
-		team.cheer = switch( preset.cheer ) {
-			case "ももぞの": 0;
-			case "まみ": 1;
-			case "あいはら": 2;
-			case "きりしま": 3;
-			case "はせべ": 4;
-			default: -1;
-		};
-		team.members = [];
-		for( mName in preset.members ) {
-			var cId = KnockoutData.findCharIdByName(mName);
-			var cDef = Assets.chars != null && cId < Assets.chars.length ? Assets.chars[cId] : null;
-			var m = new KnockoutMember();
-			m.charId = cId;
-			m.name = cDef != null ? cDef.name : mName;
-			m.type = cDef != null ? cDef.typeId : 0;
-			m.palette = team.palette;
-			m.currentHp = cDef != null ? cDef.hp : 200;
-			m.maxHp = m.currentHp;
-			team.members.push(m);
-		}
+		game.knockout.loadPresetTeam(t, pIdx, null);
 	}
 
 	/** 4 个象限原点坐标 (KD.exe.c:sub_46B8AE L53788-53789) */
@@ -335,7 +311,8 @@ class KnockoutTeamSelectState extends h2d.Object {
 			// 选队服颜色 (KD.exe.c L54040-54070)
 			var pal = editPalette[t];
 			KFont.drawText(dyn, x0 + 6, y0 + 26, "ユニフォーム");
-			var numStr = " " + (pal + 1) + "/ 4";
+			var palN = Assets.palettes.length > 0 ? Assets.palettes.length : 4;
+			var numStr = " " + (pal + 1) + "/" + palN;
 			KFont.drawText(dyn, x0 + 88, y0 + 26, numStr);
 
 			// 左侧展示当前队员身穿该队服效果
@@ -789,10 +766,11 @@ class KnockoutTeamSelectState extends h2d.Object {
 					}
 				}
 			} else if( st == 2 ) {
-				// 选队服颜色阶段
+				// 选队服颜色阶段 (C % word_4B99E4 = 调色板文件数, 非硬编4)
 				if( left || right ) {
 					var dir = right ? 1 : -1;
-					editPalette[t] = (editPalette[t] + dir + 4) % 4;
+					var palN = Assets.palettes.length > 0 ? Assets.palettes.length : 4;
+					editPalette[t] = (editPalette[t] + dir + palN) % palN;
 					game.knockout.teams[t].palette = editPalette[t];
 					for( m in game.knockout.teams[t].members ) m.palette = editPalette[t];
 					se.playSe("Cursour");
@@ -820,8 +798,9 @@ class KnockoutTeamSelectState extends h2d.Object {
 					nextTeam();
 				} else if( cancel ) {
 					se.playSe("Click");
-					var presetCheer = fromPreset[t] ? KnockoutData.PRESET_TEAMS[presetIdx[t] % KnockoutData.PRESET_TEAMS.length].cheer : "";
-					if( fromPreset[t] && presetCheer != "＊＊＊＊" ) {
+					var prs = KnockoutData.presetRows();
+					var presetHasCheer = fromPreset[t] && prs.length > 0 && prs[presetIdx[t] % prs.length].cheer >= 0;
+					if( presetHasCheer ) {
 						// 预设队伍原本就有啦啦队，退回预设队伍浏览
 						teamState[t] = 4;
 						memberSlot[t] = 7;
@@ -837,7 +816,9 @@ class KnockoutTeamSelectState extends h2d.Object {
 				// 预设队伍切换模式 (KD.exe.c sub_46881A L53217-53265)
 				if( up || down ) {
 					var dir = down ? 1 : -1;
-					presetIdx[t] = (presetIdx[t] + dir + KnockoutData.PRESET_TEAMS.length) % KnockoutData.PRESET_TEAMS.length;
+					var prn = KnockoutData.presetRows().length;
+					if( prn == 0 ) return;
+					presetIdx[t] = (presetIdx[t] + dir + prn) % prn;
 					memberSlot[t] = 7;
 					applyPresetToTeam(t, presetIdx[t]);
 					se.playSe("Cursour");
@@ -859,12 +840,11 @@ class KnockoutTeamSelectState extends h2d.Object {
 						editCheerId[t] = 0;
 						refresh();
 					} else {
-						// 有啦啦队的预设队伍: 进入队服颜色选择
+						// 有啦啦队的预设队伍: 进入队服颜色选择 (初始色 = 文件色列, C +238)
 						teamState[t] = 2;
 						uniformSlot[t] = 0;
-						editPalette[t] = t;
-						game.knockout.teams[t].palette = editPalette[t];
-						for( m in game.knockout.teams[t].members ) m.palette = editPalette[t];
+						editPalette[t] = team.palette;
+						for( m in game.knockout.teams[t].members ) m.palette = team.palette;
 						refresh();
 					}
 				} else if( cancel ) {

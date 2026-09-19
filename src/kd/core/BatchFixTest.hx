@@ -4370,6 +4370,41 @@ class BatchFixTest {
 			Assets.pairRows = keepRows;
 		}
 
+		// 110. kk_team.txt 勝抜き预设队 (sub_46D747) + 队色字节 → 战斗调色板 (L39134-39156)
+		{
+			// --- KkTeamFile.parse: 色-1/啦啦队名表/队名/成员名表/9token 截断/#END 后忽略 ---
+			var cheerNames = [for( c in Assets.cheerGirls ) c.name];
+			var kr = kd.parsers.KkTeamFile.parse(
+				"// 注释\n#START\n"
+				+ " 1, ももぞの, ねっけつ,   くにお,    すがた,    ななせ,    たかみね,  もりもと,  いちじょう,\n"
+				+ " 5, ＊＊＊＊, かくとういち, ひめやま,  すが,      みどう,    おおくま,  いしづき,  ましば,\n"
+				+ "99, はせべ,   オーバー,   とうどう,  やまだ,\n"
+				+ "#END\n"
+				+ " 0, ＊＊＊＊, あまっちゃったよーズ, やまいし, じんない,\n", Assets.chars, cheerNames, 13);
+			check("kk 行数=3 (#END后忽略)", kr.length == 3);
+			check("kk 行0: 色1→0 + 啦啦队索引 + 6员", kr[0].palette == 0 && kr[0].cheer >= 0 && kr[0].name == "ねっけつ" && kr[0].members.length == 6 && kr[0].members[0] == 0);
+			check("kk 行1: ＊＊＊＊ → cheer=-1", kr[1].palette == 4 && kr[1].cheer == -1 && kr[1].members[0] == 8);
+			check("kk 行2: 色越界→-1 + 短行2员", kr[2].palette == -1 && kr[2].members.length == 2 && kr[2].members[0] == 20 && kr[2].members[1] == 21);
+			check("kk null → []", kd.parsers.KkTeamFile.parse(null, Assets.chars, cheerNames, 13).length == 0);
+
+			// --- presetRows: 实载优先 / 内建兜底; loadPresetTeam 队色=文件色列 ---
+			var ko = new kd.core.KnockoutData();
+			var keepKK = Assets.kkTeams;
+			Assets.kkTeams = [ { palette: 5, cheer: -1, name: "テスト隊", members: [16, 20, -1, 6] } ];
+			ko.loadPresetTeam(1, 0, null);
+			check("kk 预设应用: 队名+文件色+空槽剔除", ko.teams[1].name == "テスト隊" && ko.teams[1].palette == 5 && ko.teams[1].members.length == 3);
+			check("kk 成员继承队色", ko.teams[1].members[0].palette == 5 && ko.teams[1].members[0].charId == 16);
+			// 色 -1 → 桶序号兜底
+			Assets.kkTeams = [ { palette: -1, cheer: 0, name: "ノー色", members: [8, 9] } ];
+			ko.loadPresetTeam(2, 0, null);
+			check("kk 色-1 → 桶序号兜底", ko.teams[2].palette == 2);
+			// 内建兜底 (文件空 → PRESET_TEAMS 快照; palette=行序)
+			Assets.kkTeams = [];
+			ko.loadPresetTeam(3, 0, null);
+			check("kk 内建兜底: ねっけつ 色0", ko.teams[3].name == "ねっけつ" && ko.teams[3].palette == 0 && ko.teams[3].members[0].charId == 0);
+			Assets.kkTeams = keepKK;
+		}
+
 		Battle.inputLock = false;
 
 		var ok = failed == 0;

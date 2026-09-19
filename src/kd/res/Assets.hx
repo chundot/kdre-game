@@ -64,6 +64,7 @@ class Assets {
 	public static var cheerGirlBody:Null<BMPImage> = null;      // CheerGirl_Body.bmp (KK_Result1 演出体)
 	public static var cheerGirls:Array<kd.parsers.CheerGirlData.CheerGirlDef> = []; // Data/CheerGirlData.txt
 	public static var pairRows:Array<kd.parsers.PairFile.PairRow> = []; // pair.txt 故事 CPU 编成 (可选, 缺失→全随机)
+	public static var kkTeams:Array<kd.parsers.KkTeamFile.KkTeamRow> = []; // kk_team.txt 勝抜き预设队 (可选, 缺失→内建表)
 	public static var cheerGirlPalettes:Array<ColorPalette> = [];  // [0..3] = CheerGirl_Palette01..04 (按队桶)
 	public static var kkResult3Bodies:Array<Null<BMPImage>> = [null, null, null, null, null];
 	public static var kkResult2:Null<h2d.Tile> = null;          // 320x240 个人表彰式绿板 (KK_Result2.bmp, 状态25 底图)
@@ -105,7 +106,6 @@ class Assets {
 			var idx = i;
 			Kd.load('Graphic/${p2(idx + 1)}pPalette.bin', b -> Palette.parse(b), pal -> { palettes[idx] = pal; log('调色板 ${idx + 1}p 加载'); });
 		}
-
 		Kd.load("Graphic/Head.bmp", b -> Bmp.parse(b), bmp -> { headBmp = bmp; log('Head.bmp ${bmp.width}x${bmp.height}'); });
 		Kd.load("Graphic/Face.bmp", b -> Bmp.parse(b), bmp -> { faceBmp = bmp; log('Face.bmp ${bmp.width}x${bmp.height}'); });
 
@@ -166,6 +166,12 @@ class Assets {
 			Kd.load('Graphic/KK_Result3_Body${p2(idx + 1)}.bmp', b -> Bmp.parse(b), bmp -> { kkResult3Bodies[idx] = bmp; log('KK_Result3_Body${p2(idx + 1)}.bmp'); });
 		}
 		Kd.load("Graphic/StageSelect.bmp", b -> Bmp.parse(b), bmp -> { stageSelectTile = kd.gfx.Bmp2Tile.get("stageselect", bmp, bmp.palette, 0); log('StageSelect.bmp'); });
+		// kk_team.txt 需排在 CharData + CheerGirlData + 调色板后 (串行队列: 名表/啦啦队名/色数 clamp 依赖)
+		Kd.loadText("kk_team.txt", t -> {
+			var cheerNames = [for( c in cheerGirls ) c.name];
+			kkTeams = kd.parsers.KkTeamFile.parse(t, chars, cheerNames, palettes.length > 0 ? palettes.length : 13);
+			if( t != null ) log('kk_team.txt ${kkTeams.length} 队');
+		}, true);
 
 		Kd.load("Graphic/Weapon.bmp", b -> Bmp.parse(b), bmp -> { weaponBmp = bmp; log('Weapon.bmp'); });
 		Kd.load("Graphic/Item.bmp", b -> Bmp.parse(b), bmp -> { itemBmp = bmp; log('Item.bmp'); });

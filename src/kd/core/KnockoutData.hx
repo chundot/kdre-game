@@ -77,6 +77,27 @@ class KnockoutData {
 		return 0;
 	}
 
+	/** 啦啦队名 → CheerGirlData 索引 (C sub_46D747: lstrcmpiA 对 dword_4B92D4 名表, 未中=-1) */
+	public static function cheerIndex(name:String):Int {
+		for( i in 0...Assets.cheerGirls.length )
+			if( Assets.cheerGirls[i].name == name ) return i;
+		return -1;
+	}
+
+	/**
+	 * 预设队源 = kk_team.txt 实载行优先 (sub_46D747), 缺文件回退内建快照表
+	 * (C 侧无回退: 文件缺失时预设项 NULL 崩溃; 复刻兜底为内建表 = 随发行版文件等价内容)。
+	 * 内建行 palette=行序 (文件色列 1..9 → 字节 0..8)。
+	 */
+	public static function presetRows():Array<kd.parsers.KkTeamFile.KkTeamRow> {
+		if( Assets.kkTeams.length > 0 ) return Assets.kkTeams;
+		return [for( i in 0...PRESET_TEAMS.length ) {
+			var p = PRESET_TEAMS[i];
+			{ palette: i, cheer: cheerIndex(p.cheer), name: p.name,
+				members: [for( n in p.members ) findCharIdByName(n)] };
+		}];
+	}
+
 	public var teams:Array<KnockoutTeam> = [];
 	public var stagePlan:Array<Int> = [];
 	public var playedCount:Int = 0;
@@ -108,27 +129,22 @@ class KnockoutData {
 
 	public function loadPresetTeam(t:Int, presetIdx:Int, occupied:Map<Int, Bool>):Void {
 		if( t < 0 || t >= teams.length ) return;
-		var pIdx = (presetIdx + PRESET_TEAMS.length) % PRESET_TEAMS.length;
-		var preset = PRESET_TEAMS[pIdx];
+		var presets = presetRows();
+		var pIdx = (presetIdx + presets.length) % presets.length;
+		var preset = presets[pIdx];
 		var team = teams[t];
 		team.name = preset.name;
-		team.palette = t;
-		team.cheer = switch( preset.cheer ) {
-			case "ももぞの": 0;
-			case "まみ": 1;
-			case "あいはら": 2;
-			case "きりしま": 3;
-			case "はせべ": 4;
-			default: -1;
-		};
+		// C +238 色列-1 → +2612 槽色 → mode4 战斗调色板 (L39134-39156); -1/缺省 → 桶序号兜底
+		team.palette = preset.palette >= 0 ? preset.palette : t;
+		team.cheer = preset.cheer;
 		team.members = [];
-		for( mName in preset.members ) {
-			var cId = findCharIdByName(mName);
+		for( cId in preset.members ) {
+			if( cId < 0 ) continue;   // 未匹配名 = 空槽 (C 留 -1 → 手动可设; 复刻由编成屏手动补)
 			if( occupied != null && occupied.exists(cId) ) continue;
 			var cDef = Assets.chars != null && cId < Assets.chars.length ? Assets.chars[cId] : null;
 			var m = new KnockoutMember();
 			m.charId = cId;
-			m.name = cDef != null ? cDef.name : mName;
+			m.name = cDef != null ? cDef.name : "?";
 			m.type = cDef != null ? cDef.typeId : 0;
 			m.palette = team.palette;
 			m.currentHp = cDef != null ? cDef.hp : 200;
