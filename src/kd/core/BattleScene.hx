@@ -41,6 +41,7 @@ class BattleScene {
 	/** ?debugbox=1: 判定框调试覆盖 (攻击框红 / 受击框绿; 与 detectAttacks 同源) */
 	public var debugBox:Bool = false;
 	var debugGfx:h2d.Graphics = null;
+	var combineGfx:h2d.Graphics = null; // 合体技 QTE 时窗条 (sub_4211F5 特效槽)
 
 	/** 故事编成的出生队列 (地图载入后按 sub_452E9A 落位) */
 	var pendingSpawn:Array<{ f:Fighter, slot:Int }> = [];
@@ -757,7 +758,7 @@ class BattleScene {
 				if( f.sprite != null ) f.sprite.visible = false;
 				continue;
 			}
-			if( f.sprite != null ) f.sprite.visible = true;
+			if( f.sprite != null ) f.sprite.visible = !f.combineHidden; // +176=1: 85 跟随者/蓄力 ph4-5 隐身
 			f.resolveFrame();
 			var sp = f.sprite;
 			var wantFlip = f.facing > 0; // 帧0原生朝左: 朝右时才镜像 (viewer 同源)
@@ -798,6 +799,34 @@ class BattleScene {
 					sp.shadowGfx.x = worldX - sp.x - 8; // Shadow.bmp 宽 16px，以脚点居中
 					sp.shadowGfx.y = worldY - sp.y;
 				}
+			}
+		}
+		// 合体技 QTE 时窗条 (sub_4211F5 特效槽绘制): 属主屏位 +(−20,+2) 处 40×8 条,
+		// 8×8 游标 = 条x + phase/10 − 4 (0..400 三角往返); 命中窗 phase∈[130,270] = 游标偏移 9..23
+		if( stage != null && stage.charRoot != null ) {
+			if( combineGfx == null ) combineGfx = new h2d.Graphics(stage.charRoot);
+			stage.charRoot.addChild(combineGfx); // 每帧置顶 = C 特效画在斗士之上
+			combineGfx.clear();
+			for( f in battle.fighters ) {
+				if( f.combineAura < 0 || f.gone() ) continue;
+				var bx = Math.floor(f.wx / 100) - 20;
+				var by = Math.floor(footY(f)) + 2;
+				// 条框 40×8
+				combineGfx.lineStyle(1, 0xFFFFFF, 0.9);
+				combineGfx.beginFill(0x202030, 0.6);
+				combineGfx.drawRect(bx, by, 40, 8);
+				combineGfx.endFill();
+				// 命中窗着色区 (游标偏移 9..23 → 窗宽 15px, 复刻可读性辅助; C 原版无此填色)
+				combineGfx.beginFill(0x60C060, 0.35);
+				combineGfx.drawRect(bx + 9, by + 1, 15, 6);
+				combineGfx.endFill();
+				// 8×8 游标 (相位 → 偏移 −4..+36, 两端越出条外)
+				var mx = bx + Std.int(f.combineAura / 10) - 4;
+				var inWin = f.combineAura >= 130 && f.combineAura <= 270;
+				combineGfx.lineStyle(1, 0x000000, 0.8);
+				combineGfx.beginFill(inWin ? 0xFFE040 : 0xC0C0C0);
+				combineGfx.drawRect(mx, by, 8, 8);
+				combineGfx.endFill();
 			}
 		}
 		// 拾取文字条 (特效池绘制 sub_441DB3 文字支 37709-37745): Effect01 28 格, 消息→文字格组合表;

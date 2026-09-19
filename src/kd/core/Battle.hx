@@ -985,10 +985,23 @@ class Battle {
 			case Aids.JUMP_ELBOW: Std.int(f.punchVal() * 6 / 5) + Std.int(f.punchVal() * f.jmpVal() / 100);
 			// 其余特技招: 无 +240 记录, 拳系按拳/踢系按踢 (近似)
 			case 97, 160, 187, 200: f.punchVal();
-			case Aids.COMBINE_ATTACK: Std.int((f.punchVal() + f.kickVal()) * 1.5) + Std.int(f.jmpVal() * 2);
+			// 85 合体绝招: +254=1 防御减半已走 dmgMode; +240 按领队流派取主属性×3 (TY4 取 agility, 近似)
+			case Aids.COMBINE_ATTACK: switch( f.type ) {
+				case 1: f.punchVal() * 3;
+				case 2: f.kickVal() * 3;
+				case 3: f.thwVal() * 3;
+				case 4: f.aglVal() * 3;
+				default: f.punchVal() + f.kickVal() + f.thwVal();
+			}
+			// 84 追踪飞踢 (sub_426990 tick1 +240): TY1→3×拳 TY2→3×踢 TY3→3×投 其他→拳踢投合计
 			case Aids.COMBINE_FLY: {
 				var src = f.throwFrom != null ? f.throwFrom : f;
-				Std.int(src.thwVal() > 0 ? src.thwVal() : src.punchVal());
+				switch( src.type ) {
+					case 1: src.punchVal() * 3;
+					case 2: src.kickVal() * 3;
+					case 3: src.thwVal() * 3;
+					default: src.punchVal() + src.kickVal() + src.thwVal();
+				}
 			}
 			case Aids.RYUBI_KICK: f.kickVal() + Std.int(f.kickVal() * f.jmpVal() / 200);
 			case Aids.ACTION_STOMP_RAPID: Std.int(f.kickVal() * 12 / 10) + Std.int(f.kickVal() * f.jmpVal() / 200);
@@ -1606,6 +1619,9 @@ class Battle {
 		rider.partnerTarget = carrier;
 		carrier.isCombineLeader = true;
 		rider.isCombineLeader = false;
+		carrier.combineAura = 0; // +4 气场特效槽 (84 投出时窗 sub_420FA1 用)
+		carrier.combineAuraDir = 1;
+		carrier.combineAuraStep = 15 + 5 * Std.int(carrier.combineCount / 3); // 15+5×(+325/3)
 		rider.velX = rider.velY = rider.velZ = 0;
 		rider.decX = rider.decY = 0;
 		rider.wx = carrier.wx;
@@ -1614,6 +1630,19 @@ class Battle {
 		if( rider.brain != null ) rider.brain.clearCombineInvite();
 		if( carrier.brain != null ) carrier.brain.clearCombineInvite();
 		return true;
+	}
+
+	/** 合体技目标选择 (sub_466127): 合格存活敌人中随机取一, 排除已被 +316 标记的冷却目标 */
+	public function pickCombineTarget(f:Fighter):Null<Fighter> {
+		var pool:Array<Fighter> = [];
+		for( t in fighters ) {
+			if( t == f || t.gone() || t.dead || t.hp <= 0 ) continue;
+			if( t.team == f.team ) continue;
+			if( t.combineTargetMark ) continue;
+			pool.push(t);
+		}
+		if( pool.length == 0 ) return null;
+		return pool[Std.random(pool.length)];
 	}
 
 	/** 查找最近的存活敌方斗士 */

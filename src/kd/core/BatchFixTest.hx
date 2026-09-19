@@ -1792,6 +1792,9 @@ class BatchFixTest {
 			f2.partnerTarget = f1;
 			b.fighters = [f1, f2];
 
+			// 气场槽相位推进到时窗内 (C: 仅领队持槽, [130,270] 命中窗)
+			f1.combineAura = 200;
+
 			// f1 按 A 键触发出招
 			f1.punchAttack();
 			f1.commitState();
@@ -1813,6 +1816,39 @@ class BatchFixTest {
 
 			var ab = f1.attackBox();
 			check("Action 85 升空后具有 32x32 全身攻击判定包", ab != null);
+		}
+
+		// 43b. Action 82 时窗外按 A → 落普通投技配对 57/59 (C L11223-11227 失败支)
+		{
+			var b = new Battle();
+			b.map = map;
+			var f1 = new Fighter();
+			f1.battle = b;
+			f1.team = 0;
+			f1.actionId = Aids.COMBINE_WAIT;
+			f1.isCombineLeader = true;
+			f1.facing = 1;
+			f1.combineAura = 50; // 时窗外 (<130)
+
+			var f2 = new Fighter();
+			f2.battle = b;
+			f2.team = 0;
+			f2.actionId = Aids.COMBINE_WAIT;
+			f2.isCombineLeader = false;
+			f2.facing = -1;
+
+			f1.partnerTarget = f2;
+			f2.partnerTarget = f1;
+			b.fighters = [f1, f2];
+
+			f1.punchAttack();
+			f1.commitState();
+			f2.commitState();
+
+			check("时窗外按 A → 攻方进入 GRAB_MOUNT (57), 受害进入 HELD_AIR (59)",
+				f1.actionId == Aids.GRAB_MOUNT && f2.actionId == Aids.HELD_AIR);
+			check("失败支建立 heldBy/holding 配对", f2.heldBy == f1 && f1.holding == f2);
+			check("失败支消耗气场槽", f1.combineAura == -1 && f2.combineAura == -1);
 		}
 
 		// 44. 测试 Action 82 按 B 键取消脱离
@@ -1839,10 +1875,14 @@ class BatchFixTest {
 			f1.commitState();
 			f2.commitState();
 
-			check("按 B 键退出 COMBINE_WAIT，脱离合体并起跳",
+			check("按 B 键双方退出 COMBINE_WAIT",
 				f1.actionId != Aids.COMBINE_WAIT && f2.actionId != Aids.COMBINE_WAIT);
 			check("按 B 键取消后解除 partnerTarget 引用",
 				f1.partnerTarget == null && f2.partnerTarget == null);
+			// C L11625-11631: 仅按下者跳开, 伙伴原地回待机不跳
+			check("仅按下者跳开 (f1 → 7/8)", f1.actionId == Aids.TAKEOFF || f1.actionId == Aids.DASH);
+			check("伙伴仅回待机不跳 (f2 → 3, 非 7/8)",
+				f2.actionId == Aids.IDLE && f2.actionId != Aids.TAKEOFF && f2.actionId != Aids.DASH);
 		}
 
 		// 45. 测试 CpuBrain 在 Action 82 中主动按 A 触发合体
@@ -1862,11 +1902,18 @@ class BatchFixTest {
 			teammate.actionId = Aids.COMBINE_WAIT;
 			cpu.partnerTarget = teammate;
 			teammate.partnerTarget = cpu;
+			cpu.isCombineLeader = true;
+			cpu.combineAura = 200; // 气场槽在时窗内 CPU 才按 A (C: 时窗外按 A 落普通投)
 			b.fighters = [cpu, teammate];
 
 			var brain = new kd.fighter.CpuBrain(cpu, 2);
 			brain.tick();
-			check("CPU在 COMBINE_WAIT 待机 animTick >= 10 时主动按下 A 键", cpu.input.pressedA == true);
+			check("CPU在 COMBINE_WAIT 待机 animTick >= 10 且时窗内主动按下 A 键", cpu.input.pressedA == true);
+
+			cpu.input.pressedA = false;
+			cpu.combineAura = 50; // 时窗外不按 A
+			brain.tick();
+			check("CPU在时窗外不按 A (避免失败投)", cpu.input.pressedA == false);
 		}
 
 		// 46. 测试特技 0x82 (130 ねっけつこうは) 队友阵亡属性永久增幅与 ALL Up!! 气泡
@@ -3776,6 +3823,183 @@ class BatchFixTest {
 			w16.phase = 10;
 			w16.update(); // phase=11>8: 10×95%=9 <10 → 躺地 (其余类型 <50)
 			check("state7 type13 停阈 |vx|<10 → 躺地", w16.state == WeaponEnt.LIE);
+		}
+
+		// 93. 持械者被直接投技掉武器 (sub_41B990 受害写点末行 → sub_41F6DE L20005):
+		//     52/53/57/58 与全部专用投受害态经同一入场支 — 逐个验证
+		{
+			var b93 = new Battle();
+			b93.map = map;
+			var vicAids = [Aids.HOLD_FRONT, Aids.HOLD_BACK, Aids.HELD_FRONT2, Aids.HELD_BACK2,
+				Aids.HOLD_CARRY, Aids.HELD_AIR, Aids.HELD_GROUND,
+				Aids.VICTIM_SCREW, Aids.VICTIM_SPIKE, Aids.VICTIM_KUBIKARI_AIR,
+				Aids.VICTIM_TRIPLE, Aids.VICTIM_FACE_GRAB, Aids.VICTIM_SHOULDER,
+				Aids.VICTIM_SPIN, Aids.VICTIM_HUG, Aids.VICTIM_WINDMILL,
+				Aids.VICTIM_PIN, Aids.VICTIM_OVERHEAD];
+			var allDrop = true;
+			for( aid in vicAids ) {
+				var f93 = new Fighter();
+				f93.battle = b93;
+				var w93 = b93.equipWeapon(f93, 4, 100);
+				f93.actionId = aid;
+				@:privateAccess f93.onEnterState();
+				if( f93.holdWeapon || f93.heldWeapon != null || w93.holder != null ) allDrop = false;
+			}
+			check("全部直接投技受害态入场即掉武器 (" + vicAids.length + " 态)", allDrop);
+			check("掉落武器入 b.weapons 池", b93.weapons.length == vicAids.length);
+		}
+
+		// 94. 模式1 落地卡跳跃: 57/58 受害 dragTo 写 conMask=7, 受害先释放残留 →
+		//     旧码 landDispatch `conMask!=0→return` 跳过 HIT2 → aid 永留 7 (airborne=false)
+		{
+			var f94 = new Fighter();
+			f94.hp = 100;
+			f94.actionId = Aids.TAKEOFF;
+			f94.subActionId = Aids.TAKEOFF;
+			f94.conMask = 7; // 投技受害残留 (syncHeld 仅 heldBy!=null 消费, 脱持成死字段)
+			f94.heldBy = null;
+			f94.landDispatch();
+			check("残留 conMask 不再卡落地 → HIT2", f94.subActionId == Aids.HIT2);
+			check("死掩码落地即清", f94.conMask == 0);
+
+			// 被持中落地仍受约束保护 (heldBy!=null 时维持原语义)
+			var f94b = new Fighter();
+			f94b.hp = 100;
+			f94b.actionId = Aids.TAKEOFF;
+			f94b.subActionId = Aids.TAKEOFF;
+			f94b.conMask = 7;
+			f94b.heldBy = new Fighter(); // 仍在持链中
+			f94b.landDispatch();
+			check("被持中落地仍跳过 HIT2 (约束生效)", f94b.subActionId == Aids.TAKEOFF);
+
+			// 同族: aid60 sa2=1 + heldBy=null + 贴地死态 → 出口放行 (旧码 stateArg2==0 门卡死)
+			var f94c = new Fighter();
+			f94c.hp = 100;
+			f94c.actionId = Aids.HELD_GROUND;
+			f94c.subActionId = Aids.HELD_GROUND;
+			f94c.stateArg2 = 1;
+			f94c.airborne = false;
+			f94c.heldBy = null;
+			@:privateAccess f94c.tickState();
+			check("aid60 断链贴地死态 → IDLE", f94c.subActionId == Aids.IDLE);
+		}
+
+		// 95. Action 82 气场槽生命周期 (sub_4211F5): 领队入场建槽, 0..400 三角往返,
+		//     步进 15+5×(+325/3), [130,270] 命中窗, 非 82/举人即死
+		{
+			var f95 = new Fighter();
+			f95.isCombineLeader = true;
+			f95.combineCount = 6; // 2 次合体 → step = 15+5×2 = 25
+			f95.actionId = Aids.COMBINE_WAIT;
+			@:privateAccess f95.onEnterState();
+			check("82 入场领队建槽 (相位 0)", f95.combineAura == 0);
+			check("步进 = 15+5×(+325/3)", f95.combineAuraStep == 25);
+
+			// 三角往返推进 (tick() 气场段)
+			f95.subActionId = Aids.COMBINE_WAIT;
+			@:privateAccess f95.tick(); // aura 0→25
+			@:privateAccess f95.tick(); // 25→50
+			check("相位按步进推进", f95.combineAura == 50);
+			f95.combineAura = 390;
+			@:privateAccess f95.tick(); // 390+25=415 → 钳 400 反向
+			check("400 钳顶反向", f95.combineAura == 400 && f95.combineAuraDir == -1);
+			@:privateAccess f95.tick(); // 400-25=375
+			check("反向递减", f95.combineAura == 375);
+
+			// 时窗: 跟随者经 partnerTarget 读领队相位 (SetOwningNode 共享槽等价)
+			var f95p = new Fighter();
+			f95p.isCombineLeader = false;
+			f95p.partnerTarget = f95;
+			f95.combineAura = 200;
+			check("时窗内 (相位 200∈[130,270])", f95p.combineWindowOpen());
+			f95.combineAura = 300;
+			check("时窗外 (相位 300)", !f95p.combineWindowOpen());
+		}
+
+		// 96. Action 84 入场重写与追踪出口 (sub_426990 L28260-28302)
+		{
+			var b96 = new Battle();
+			b96.map = map;
+			var f96 = new Fighter();
+			f96.battle = b96;
+			f96.team = 0;
+			f96.wx = 10000; f96.wy = 5000; f96.wz = 0;
+			f96.facing = 1;
+			var e96 = new Fighter();
+			e96.battle = b96;
+			e96.team = 1;
+			e96.hp = 100;
+			e96.actionId = Aids.IDLE;
+			e96.wx = 40000; e96.wy = 5000; e96.wz = 0;
+			b96.fighters = [f96, e96];
+
+			f96.setState(Aids.COMBINE_FLY);
+			f96.commitState(); // 入场: 全重写
+			check("84 入场 velZ=+400/g=0/airborne", f96.velZ == 400 && f96.gravity == 0 && f96.airborne);
+			check("84 入场选敌 + 标记", f96.combineTarget == e96 && e96.combineTargetMark);
+			check("84 入场 +325++", f96.combineCount == 1);
+
+			// 追踪: X 主轴限速 ±300 (敌在 +300px 右方)
+			f96.animTick = 5;
+			@:privateAccess f96.tickState();
+			check("84 X 主轴限速 ±300", f96.velX == 300);
+
+			// 落地不退出 (保持 84, 由 z 追踪复升空)
+			f96.landDispatch();
+			check("84 落地不退出", f96.subActionId == Aids.COMBINE_FLY || f96.actionId == Aids.COMBINE_FLY);
+
+			// 目标 AID==80 → 出口 air?51:12
+			e96.actionId = Aids.DEAD_GONE;
+			@:privateAccess f96.tickState();
+			check("84 目标消滅 → 出口 (air→51)", f96.subActionId == Aids.GRAB2);
+		}
+
+		// 97. Action 85 追踪段跟随者/出口链 (sub_426990 L28412-28607)
+		{
+			var b97 = new Battle();
+			b97.map = map;
+			var l97 = new Fighter();
+			l97.battle = b97;
+			l97.team = 0;
+			l97.isCombineLeader = true;
+			l97.actionId = Aids.COMBINE_ATTACK;
+			l97.subActionId = Aids.COMBINE_ATTACK;
+			l97.animTick = 62;
+			l97.airborne = true;
+			l97.wx = 20000; l97.wy = 5000; l97.wz = -8000;
+			var p97 = new Fighter();
+			p97.battle = b97;
+			p97.team = 0;
+			p97.isCombineLeader = false;
+			p97.actionId = Aids.COMBINE_ATTACK;
+			p97.subActionId = Aids.COMBINE_ATTACK;
+			p97.animTick = 62;
+			l97.partnerTarget = p97;
+			p97.partnerTarget = l97;
+			var e97 = new Fighter();
+			e97.battle = b97;
+			e97.team = 1;
+			e97.hp = 100;
+			e97.actionId = Aids.IDLE;
+			e97.wx = 30000; e97.wy = 5000; e97.wz = 0;
+			l97.combineTarget = e97;
+			b97.fighters = [l97, p97, e97];
+
+			@:privateAccess p97.tickState();
+			check("85 跟随者贴领队 x/y/z + 隐身", p97.combineHidden
+				&& p97.wx == l97.wx && p97.wy == l97.wy && p97.wz == l97.wz);
+
+			// 领队追踪限速 X±150
+			@:privateAccess l97.tickState();
+			check("85 领队 X 主轴限速 ±150", l97.velX == 150);
+
+			// 出口链: tick≥300 → air?51:12 + 清链
+			l97.animTick = 300;
+			@:privateAccess l97.tickState();
+			check("85 超时出口 air→51", l97.subActionId == Aids.GRAB2);
+			check("85 出口清 invuln/链/标记", l97.invuln == 0 && l97.partnerTarget == null && l97.combineTarget == null);
+			@:privateAccess p97.tickState(); // 伙伴链式退出
+			check("85 伙伴链式退出", p97.subActionId == Aids.GRAB2 || p97.subActionId == Aids.HIT1);
 		}
 
 		Battle.inputLock = false;

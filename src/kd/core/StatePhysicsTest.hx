@@ -2439,6 +2439,7 @@ class StatePhysicsTest {
 		p.enemy.wy = p.a.wy;
 		p.enemy.wz = 0;
 		var enemyHp0 = p.enemy.hp;
+		p.a.combineAura = 200; // 气场时窗内投出 → 84 (sub_420FA1 时窗门)
 		p.a.input.pressedA = true;
 		p.a.tick();
 		p.a.commitState();
@@ -2455,11 +2456,14 @@ class StatePhysicsTest {
 		p.a.input.right = true;
 		p.a.tick(); p.a.commitState(); p.cpu.commitState();
 		var hug82 = p.a.actionId == Aids.COMBINE_WAIT && p.cpu.actionId == Aids.COMBINE_WAIT;
+		// 气场相位推进到时窗内再按 A (C: 时窗外按 A 落普通投 57/59)
+		(p.a.isCombineLeader ? p.a : p.cpu).combineAura = 200;
 		p.a.punchAttack();
 		p.a.commitState(); p.cpu.commitState();
 		var hug85 = p.a.actionId == Aids.COMBINE_ATTACK && p.cpu.actionId == Aids.COMBINE_ATTACK;
 		p.a.animTick = 62; p.cpu.animTick = 62;
 		p.a.airborne = true; p.cpu.airborne = true;
+		p.a.combineTarget = p.enemy; // 追踪段需 +312 目标 (t61 sub_466127 选敌, 测试直设)
 		p.a.tickState();
 		var allyHp2 = p.cpu.hp;
 		p.enemy.wx = p.a.wx; p.enemy.wy = p.a.wy; p.enemy.wz = p.a.wz;

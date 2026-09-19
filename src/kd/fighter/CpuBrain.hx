@@ -169,9 +169,9 @@ class CpuBrain {
 
 		if( fighter.carriedBy != null ) return; // 被同队举起时不决策
 
-		// 82 合体待机 (COMBINE_WAIT): 短暂停顿后按 A 发动绝招
+		// 82 合体待机 (COMBINE_WAIT): 气场时窗 (sub_43F0C8 相位 130..270) 内按 A 发动绝招
 		if( fighter.actionId == Aids.COMBINE_WAIT ) {
-			if( fighter.animTick >= 10 ) {
+			if( fighter.animTick >= 10 && fighter.combineWindowOpen() ) {
 				inp.pressedA = true;
 			}
 			return;
