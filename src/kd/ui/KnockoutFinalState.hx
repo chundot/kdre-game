@@ -26,7 +26,8 @@ class KnockoutFinalState extends h2d.Object {
 	var lastPhase = -1;       // 已进入的 60 tick 相位
 	var committed:Array<Bool> = [false, false, false, false, false];
 	var banner = "";
-	var bannerLen = 0;        // 打字机已显字符 (4 tick/字)
+	var bannerLen = 0;        // 打字机已消费字符 (4 tick/字)
+	var bannerWait = 0;       // \w[N] 停顿计数 (C sub_47F98B 控制码)
 	var bannerWin:h2d.Object = null;
 	var bgmSting = false;
 	var bgmLoop = false;
@@ -54,11 +55,30 @@ class KnockoutFinalState extends h2d.Object {
 			g.beginFill(0x1A7A3A); g.drawRect(0, 0, 320, 240); g.endFill();
 		}
 		overlay = new h2d.Object(this);
-		setBanner("こじんひょうしょうしきを　おこないます");
+		// C byte_4B3968: 开场横幅 (\n 换行, \w[60] 停 60 tick)
+		setBanner("いじょうで　ぜんしあいが　しゅうりょうしました。\n\\w[60]つづいて　かくこじんしょうを　はっぴょういたします！");
 	}
 
 	function setBanner(s:String) {
-		banner = s; bannerLen = 0;
+		banner = s; bannerLen = 0; bannerWait = 0;
+	}
+
+	/** 推进打字机: \w[N] 控制码立即吃掉并停 N tick, 返回是否产生了可见推进。 */
+	function typeAdvance():Bool {
+		var rest = banner.substr(bannerLen);
+		if( StringTools.startsWith(rest, "\\w[") ) {
+			var end = rest.indexOf("]");
+			if( end > 3 ) {
+				var n = Std.parseInt(rest.substr(3, end - 3));
+				bannerLen += end + 1;
+				bannerWait += n != null ? n : 0;
+				drawBanner();
+				return true;
+			}
+		}
+		bannerLen++;
+		drawBanner();
+		return true;
 	}
 
 	function drawBanner() {
@@ -68,7 +88,7 @@ class KnockoutFinalState extends h2d.Object {
 		g.beginFill(0x000000); g.drawRect(16, 200, 288, 32); g.endFill();
 		g.lineStyle(1, 0xFFFFFF); g.drawRect(16, 200, 288, 32); g.lineStyle();
 		// 打字机横幅 (sub_47F211): 字形格 (8*col, 16*row+8), 36 列换行 → (24,208)/(24,224)
-		var show = banner.substr(0, bannerLen);
+		var show = ~/\\w\[\d+\]/g.replace(banner.substr(0, bannerLen), "");
 		var col = 0, row = 0, i = 0;
 		while( i < show.length ) {
 			var ch = show.charAt(i);
@@ -102,8 +122,9 @@ class KnockoutFinalState extends h2d.Object {
 
 	function tickAwards() {
 		segTick++;
-		// 打字机 4 帧/字 (sub_47F98B)
-		if( bannerLen < banner.length && segTick % 4 == 0 ) { bannerLen++; drawBanner(); }
+		// 打字机 4 帧/字 (sub_47F98B); \w[N] 停 N tick
+		if( bannerWait > 0 ) bannerWait--;
+		else if( bannerLen < banner.length && segTick % 4 == 0 ) typeAdvance();
 		// BGM: 帧260 KK_Result1 一声, 帧500 KK_Result2 循环 (L56029-56039)
 		if( !bgmSting && seg == 0 && segTick >= 260 ) { bgmSting = true; kd.res.SoundBank.playBgm("KK_Result1", false); }
 		if( !bgmLoop && segTick >= 500 ) {
@@ -122,7 +143,7 @@ class KnockoutFinalState extends h2d.Object {
 		if( kd.core.UiInput.ok() ) segTick = (p + 1) * PHASE_TICKS;
 		if( p > 3 ) {
 			// 本奖完 → 下一项 / 收尾
-			if( ++seg > 5 ) { seg = 6; setBanner("いじょうで　しょうしきを　おわります"); drawBanner(); }
+			if( ++seg > 5 ) { seg = 6; setBanner("いじょうの　みなさん！　ほんとに　おめでとうございました！\n\\w[60]さぁ　つぎは　いよいよ　チームじゅんいの　はっぴょうです！"); drawBanner(); }
 			segTick = 0; lastPhase = -1;
 			return;
 		}
@@ -220,7 +241,8 @@ class KnockoutFinalState extends h2d.Object {
 		if( podSeg == 0 && demo != null && demo.actorCount > 2 ) { podSeg = 1; podTick = 0; }
 		if( podSeg < 1 ) return;
 		podTick++;
-		if( bannerLen < banner.length && podTick % 4 == 0 ) { bannerLen++; drawBanner(); }
+		if( bannerWait > 0 ) bannerWait--;
+		else if( bannerLen < banner.length && podTick % 4 == 0 ) typeAdvance();
 		var advance = kd.core.UiInput.ok();
 		if( podSeg <= 4 ) {
 			if( podTick == 1 ) revealPodiumRank(5 - podSeg); // seg1→4位 … seg4→1位
@@ -230,7 +252,7 @@ class KnockoutFinalState extends h2d.Object {
 			var hold = any ? 420 : 30;
 			if( podTick >= hold || advance ) {
 				podTick = 0;
-				if( ++podSeg > 4 ) setBanner("さいしゅう　けっか　はっぴょう　しゅうりょう");
+				if( ++podSeg > 4 ) setBanner("いじょうで　かちぬきかくとうを　おわります。\nみなさん　ほんとうに　おつかれさまでした");
 			}
 			return;
 		}

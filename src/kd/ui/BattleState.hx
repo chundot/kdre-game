@@ -71,7 +71,6 @@ class BattleState extends h2d.Object {
 		battle.rosterShowPoint = game.mode == 3 && game.knockout.showPoint;
 		battle.knockout = game.mode == 3 ? game.knockout : null;
 		battle.survivalDifficulty = game.survivalDifficulty;
-		if( game.mode == 4 ) battle.extraCpus = 6; // 七面楚歌: 1P + 7 CPU
 		#if js
 		if( js.Browser.location.search.indexOf("readyhold=1") >= 0 ) holdReady = true;
 		if( js.Browser.location.search.indexOf("winhold=1") >= 0 ) holdWin = true;

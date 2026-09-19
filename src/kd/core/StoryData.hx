@@ -611,12 +611,16 @@ class StoryData {
 		return p;
 	}
 
+	/** C sub_460412 L49087: chapter17 且联赛排名≥2 (未夺冠) → 临时按 round0 保存 (读档回状态4重建)。 */
+	public static function savedRound():Int return (round == 17 && playerRank >= 2) ? 0 : round;
+
 	public static function saveSlot(slot:Int):Bool {
 		lastSaveSlot = slot;
 		#if js
 		try {
 			var data:Dynamic = {
-				version: 1, round: round, pitCount: pitCount, clearCount: clearCount, enemyBaseLevel: enemyBaseLevel,
+				version: 1, round: savedRound(),
+				pitCount: pitCount, clearCount: clearCount, enemyBaseLevel: enemyBaseLevel,
 				playerRank: playerRank,
 				difficulty: difficulty, friendlyFire: friendlyFire, cpuCombo: cpuCombo, weaponCount: weaponCount,
 				totalTeams: totalTeams, battleTeams: battleTeams, combineMove: combineMove,

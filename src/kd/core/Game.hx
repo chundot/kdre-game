@@ -68,19 +68,13 @@ class Game {
 	public var storyEditIdx:Int = 0;
 	public var storySelectPhase:Int = -1;
 
-	/** 人数向导开始时恢复原版的两队顺序均分。 */
+	/**
+	 * 人数向导开始时恢复原版缺省: 未进相位 4/5 直接开战 → 每人一队
+	 * (C +116==1 向导 L41682-41687, 默认 4 人 = 1v1v1v1); 进相位 4/5 才合并队伍。
+	 */
 	public function resetBattleTeams() {
-		var left = Std.int(participants / 2);
-		battleTeamSizes = [left, participants - left];
-		battlePlayerTeams = [];
-		var p = 0;
-		for( t in 0...battleTeamSizes.length ) {
-			for( _ in 0...battleTeamSizes[t] ) {
-				if( p >= players ) break;
-				battlePlayerTeams.push(t);
-				p++;
-			}
-		}
+		battleTeamSizes = [for( i in 0...participants ) 1];
+		battlePlayerTeams = [for( p in 0...players ) p];
 	}
 
 	public function setBattleTeams(sizes:Array<Int>, humanTeams:Array<Int>) {
@@ -94,8 +88,8 @@ class Game {
 		var total = 0;
 		for( size in sizes ) total += size;
 		if( sizes.length < 2 || total != participants ) {
-			var left = Std.int(participants / 2);
-			sizes = [left, participants - left];
+			// 未配置队伍 (未进相位4/5) → 每人一队 (C L41682-41687)
+			sizes = [for( i in 0...participants ) 1];
 		}
 		var remaining = sizes.copy();
 		var out:Array<Int> = [];

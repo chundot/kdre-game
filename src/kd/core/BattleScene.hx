@@ -96,10 +96,11 @@ class BattleScene {
 
 		// 故事模式: 该场 = いちどにたたかうチームすう×2 人同屏 (原版 byte_4B9985 = 2×队伍数, sub_45C064 L47414)
 		var storyMulti = mode == 1 && kd.core.StoryData.battles.length > 0;
-		var battleMulti = (mode == 0 || mode == 3) && rosterChars.length > 1;
+		var battleMulti = (mode == 0 || mode == 3 || mode == 4) && rosterChars.length > 1;
 		var survivalMulti = mode == 2;
+		// C 快速対戦 (mode 4): 道具/同队伤害/合体技强制关 (L41661-41674) — FF 恒 false
 		battle.friendlyFire = storyMulti ? kd.core.StoryData.friendlyFire
-			: (mode == 3 ? rosterFriendlyFire : (battleMulti && kd.core.Config.friendlyFire));
+			: (mode == 3 ? rosterFriendlyFire : (mode != 4 && battleMulti && kd.core.Config.friendlyFire));
 
 		var f1:Fighter = null;
 		var f2:Fighter = null;
@@ -242,17 +243,18 @@ class BattleScene {
 	function buildBattleFighters() {
 		for( s in 0...rosterChars.length ) {
 			var controller = s < rosterControllers.length ? rosterControllers[s]
-				: (mode == 0 && s < rosterPlayers ? s : -1);
+				: ((mode == 0 || mode == 4) && s < rosterPlayers ? s : -1);
 			var isHuman = controller >= 0 && controller < kd.core.Config.keyBindings.length;
 			var input = isHuman ? new kd.core.PlayerInput(controller) : null;
 			var charId = rosterChars[s] % Assets.chars.length;
 			// 调色板索引 = +193 队伍桶序号 (0 基): Assets.palettes[0]=01pPalette.bin (C 侧 +194=+193+1
 			// 是 1 基文件号, 20337 直接拼 NNpPalette.bin — 2026-09 勘误: 旧代码把文件号当索引用 → 玩家队错穿 02p);
-			// 対戦 (C mode0) 队伍字节 = 0 基桶 (39156); 勝抜き (C mode2) = nn>=人类数 ? 人类数 : 0 (38959-38962)。
+			// 対戦 (C mode1) 队伏字节 = 0 基桶 (39156); 快速対戦/生存 (C mode2/3) = nn>=人类数 ? 人类数 : 0 (38957-38962)。
 			// Skin 列只作 +498 SkinColor 覆盖键 (spObject 内 applySkin), 与底色调色板文件无关
 			// C +116==4 勝抜き: sub_4575B4 队伍桶 → 01p..04p (L38916-38921)。
 			// L38957-38962 人类0/CPU 桶是 mode 2/3 快速対战/生存，不是かちぬき。
-			var pal = s < rosterTeams.length ? rosterTeams[s] : s;
+			var pal = mode == 4 ? (isHuman ? 0 : rosterPlayers)
+				: (s < rosterTeams.length ? rosterTeams[s] : s);
 			var f = makeFighter(charId, pal, s, input);
 			if( isHuman ) f.playerIdx = controller;
 			if( s < rosterTypes.length ) applyFightType(f, rosterTypes[s], pal);

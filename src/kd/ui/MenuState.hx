@@ -678,7 +678,17 @@ class MenuState extends h2d.Object {
 					se.playSe("Cursour");
 					refreshNumWindow();
 				}
-				if( ok ) { se.playSe("Click"); subSel = 0; gotoPhase(3); }
+				if( ok ) {
+					se.playSe("Click");
+					subSel = 0;
+					if( game.mode == 4 ) {
+						// C 快速対戦 (+116==2) L41661-41674: 人数相位确认即直连开战,
+						// 两队 {玩家数,CPU数} + 道具/同队伤害/合体技强制关 (战斗侧按 mode4 门控)
+						game.setBattleTeams([game.players, game.cpus], [for( p in 0...game.players ) 0]);
+						closeAll();
+						game.gotoCharSelect();
+					} else gotoPhase(3);
+				}
 				else if( cancel ) gotoPhase(0);
 
 			case 2: // サバイバル难度 (sub_485955)

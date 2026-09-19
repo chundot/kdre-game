@@ -3693,11 +3693,15 @@ class BatchFixTest {
 			b.matches = 1; b.cumScore = 5;
 			var aw = d.computeAwards();
 			check("五奖项", aw.length == 5);
-			check("がんばり(最多出场)=队0", aw[0].team == 0 && aw[0].member == 0 && aw[0].delta == 100);
-			check("とくてんおう(累计)=队0", aw[1].team == 0 && aw[1].delta == 200);
-			check("ざんねん(|最小|)=队1 -100", aw[2].team == 1 && aw[2].delta == -100);
-			check("アイテム(拾取)=队0 +50", aw[3].team == 0 && aw[3].delta == 50);
-			check("レコード(best-2worst)=队0 +100", aw[4].team == 0 && aw[4].delta == 100);
+			check("かんとう(最多出场)=队0", aw[0].team == 0 && aw[0].member == 0 && aw[0].delta == 100);
+			check("最優秀選手(累计)=队0", aw[1].team == 0 && aw[1].delta == 200);
+			check("なめてる(|最小|)=队1 -100", aw[2].team == 1 && aw[2].delta == -100);
+			check("がめつかった(拾取)=队0 +50", aw[3].team == 0 && aw[3].delta == 50);
+			check("審査員特別(best-2worst)=队0 +100", aw[4].team == 0 && aw[4].delta == 100);
+			// 奖名 = exe 数据段真值 (byte_4B38E4/8F4/914/92C/944)
+			check("奖名真值", aw[0].name == "かんとうしょう" && aw[1].name == "さいゆうしゅうせんしゅしょう"
+				&& aw[2].name == "なめてるやつでしょう" && aw[3].name == "がめつかったでしょう"
+				&& aw[4].name == "しんさいんとくべつしょう");
 			// 空席: 全员未上场 → 全部空席
 			var d2 = new KnockoutData();
 			d2.randomFill();
@@ -4186,6 +4190,40 @@ class BatchFixTest {
 			f.stateArg0 = 0; f.animTick = 60; // C 门 tick≥59 && %10==0 → 首发 60
 			@:privateAccess f.tickState();
 			check("119 t60 留痕 type18 无属主", b.fx.length == 1 && b.fx[0].type == 18 && b.fx[0].owner == null && b.fx[0].x == 50);
+		}
+
+		// 106. 対戦缺省组队 = 每人一队 (C L41682-41687); mode4 快速対戦 = {P,CPU} 两队
+		{
+			var g:kd.core.Game = Type.createEmptyInstance(kd.core.Game);
+			g.participants = 4; g.players = 1; g.cpus = 3;
+			g.resetBattleTeams();
+			var teams = g.resolveBattleTeams();
+			check("缺省 1v1v1v1", teams.length == 4 && teams[0] == 0 && teams[1] == 1 && teams[2] == 2 && teams[3] == 3);
+			// 人数改 6 后未进相位4/5 → 仍每人一队 (resolve 兜底)
+			g.participants = 6; g.players = 2;
+			teams = g.resolveBattleTeams();
+			check("6人缺省各自队", teams.length == 6 && teams[0] == 0 && teams[1] == 1 && teams[5] == 5);
+			// mode4 快速対戦: {玩家数,CPU数} 两队
+			g.participants = 8; g.players = 1; g.cpus = 7;
+			g.setBattleTeams([1, 7], [0]);
+			teams = g.resolveBattleTeams();
+			check("快速対戦 1v7 两队", teams[0] == 0 && teams[1] == 1 && teams[7] == 1);
+			g.participants = 4; g.players = 2; g.cpus = 2;
+			g.setBattleTeams([2, 2], [0, 0]);
+			teams = g.resolveBattleTeams();
+			check("快速対戦 2v2", teams[0] == 0 && teams[1] == 0 && teams[2] == 1 && teams[3] == 1);
+		}
+
+		// 107. chapter17 未夺冠存盘 → round0 (C sub_460412 L49087)
+		{
+			var keepR = kd.core.StoryData.round, keepP = kd.core.StoryData.playerRank;
+			kd.core.StoryData.round = 17; kd.core.StoryData.playerRank = 2;
+			check("ch17 rank2 → round0", kd.core.StoryData.savedRound() == 0);
+			kd.core.StoryData.playerRank = 1;
+			check("ch17 rank1 夺冠 → 17", kd.core.StoryData.savedRound() == 17);
+			kd.core.StoryData.round = 5;
+			check("ch5 → 5", kd.core.StoryData.savedRound() == 5);
+			kd.core.StoryData.round = keepR; kd.core.StoryData.playerRank = keepP;
 		}
 
 		Battle.inputLock = false;

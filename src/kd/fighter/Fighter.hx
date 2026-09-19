@@ -421,7 +421,7 @@ class Fighter {
 		if( input.pressedSelect ) {
 			var inviteBtn = input.pressedA || input.pressedB || input.pressedC
 				|| (brain != null && (input.aDown || input.bDown || input.cDown));
-			if( kd.core.Config.comboMove && inviteBtn ) {
+			if( kd.core.Config.comboMove && (battle == null || battle.mode != 4) && inviteBtn ) {
 				var kind = (input.pressedA || input.aDown) ? 1
 					: ((input.pressedB || input.bDown) ? 2 : 3);
 				var paired = actionId == Aids.COMBINE_WAIT
@@ -3181,8 +3181,8 @@ class Fighter {
 		if( battle != null && battle.stage != null && battle.stage.stageW > 0 ) {
 			var wxPx = Std.int(wx / 100);
 			var nearWorld = wxPx < 8 || wxPx >= battle.stage.stageW - 8;
-			// C 门 = 近图缘 ∥ 人类 ∥ mode≠3(生存) — 复刻编号 4=生存 (车轮战 CPU 从屏外入场, 仅图缘钳制)
-			if( battle.mode != 4 || brain == null || nearWorld ) {
+			// C 门 = 近图缘 ∥ 人类 ∥ mode≠3(生存) — 复刻编号 2=生存 (C +116==3, CPU 屏外入场不钳)
+			if( battle.mode != 2 || brain == null || nearWorld ) {
 				var sx = wxPx - battle.cameraX;
 				if( sx < 8 ) {
 					mvx = (battle.cameraX + 8) * 100 - Std.int(wx);

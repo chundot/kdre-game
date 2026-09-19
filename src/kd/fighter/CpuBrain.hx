@@ -948,9 +948,9 @@ class CpuBrain {
 		if( !buildGrid() ) return null;
 		var cols = pfCols, rows = pfRows, n = cols * rows;
 		var b = fighter.battle;
-		// 相机掩蔽: 斗士被钳在 [cameraX+8, cameraX+311] (mode4 CPU 可从屏外入场不钳) —
+		// 相机掩蔽: 斗士被钳在 [cameraX+8, cameraX+311] (生存 mode2 CPU 屏外入场不钳, C mode3) —
 		// 相机外格 BFS 不扩展, 防止寻路把斗士顶在隐形镜头缘上
-		var camMask = b != null && b.mode != 4 && b.stage != null && b.stage.stageW > 0;
+		var camMask = b != null && b.mode != 2 && b.stage != null && b.stage.stageW > 0;
 		var camC0 = 0, camC1 = cols - 1;
 		if( camMask ) {
 			camC0 = Std.int((b.cameraX + 8 - 4 + 7) / 8);

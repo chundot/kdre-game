@@ -400,7 +400,7 @@ class KnockoutData {
 	/**
 	 * 状态 25 五项奖惩 (sub_4710B5 L55828-55911): 每项选获胜候补, 胜者编码 member+10*team (100=空)。
 	 * 判定值先 + 当前队名次 (1..4) — 同分时名次差的队胜; 平手 rand 取一。
-	 * 奖名/台词字符串仅存于 exe 数据段 (byte_4B38E4..4B3944), 反编译不可读 — 此处为近似文案。
+	 * 奖名 = exe 数据段真值 (byte_4B38E4/8F4/914/92C/944, KD.exe 直接提取)。
 	 * 返回 {name, delta, team, member}, member<0 = 该项空席。
 	 */
 	public function computeAwards():Array<{name:String, delta:Int, team:Int, member:Int}> {
@@ -426,25 +426,25 @@ class KnockoutData {
 		}
 		var played = (t, mi, m) -> m.matches > 0;
 		var awards = [];
-		// 1. がんばりしょう +100: 最多出场 (胜场数<2 空席 — C L55857)
+		// 1. かんとうしょう +100: 最多出场 (胜场数<2 空席 — C L55857)
 		var w = pick(eachMember(played, (t, mi, m) -> m.matches + teamRank[t]), true);
 		var wM = w.m >= 0 ? teams[w.t].members[w.m] : null;
 		if( wM == null || wM.matches < 2 ) w = { t: -1, m: -1 };
-		awards.push({ name: "がんばりしょう", delta: 100, team: w.t, member: w.m });
-		// 2. とくてんおうしょう +200: 累计得分最大 (上场过才有资格)
+		awards.push({ name: "かんとうしょう", delta: 100, team: w.t, member: w.m });
+		// 2. さいゆうしゅうせんしゅしょう +200: 累计得分最大 (上场过才有资格)
 		w = pick(eachMember(played, (t, mi, m) -> m.cumScore + teamRank[t]), true);
-		awards.push({ name: "とくてんおうしょう", delta: 200, team: w.t, member: w.m });
-		// 3. ざんねんしょう -100: |累计得分| 最小 (无 whistle SE — C L56019)
+		awards.push({ name: "さいゆうしゅうせんしゅしょう", delta: 200, team: w.t, member: w.m });
+		// 3. なめてるやつでしょう -100: |累计得分| 最小 (无 whistle SE — C L56019)
 		w = pick(eachMember(played, (t, mi, m) -> (m.cumScore < 0 ? -m.cumScore : m.cumScore) + teamRank[t]), false);
-		awards.push({ name: "ざんねんしょう", delta: -100, team: w.t, member: w.m });
-		// 4. アイテムおうしょう +50: 拾取最多 (0 拾取 → 空席)
+		awards.push({ name: "なめてるやつでしょう", delta: -100, team: w.t, member: w.m });
+		// 4. がめつかったでしょう +50: 拾取最多 (0 拾取 → 空席)
 		w = pick(eachMember(played, (t, mi, m) -> m.pickups + teamRank[t]), true);
 		wM = w.m >= 0 ? teams[w.t].members[w.m] : null;
 		if( wM == null || wM.pickups < 1 ) w = { t: -1, m: -1 };
-		awards.push({ name: "アイテムおうしょう", delta: 50, team: w.t, member: w.m });
-		// 5. レコードしょう +100: best − 2×worst 最大 (无门槛 — C L55873)
+		awards.push({ name: "がめつかったでしょう", delta: 50, team: w.t, member: w.m });
+		// 5. しんさいんとくべつしょう +100: best − 2×worst 最大 (无门槛 — C L55873)
 		w = pick(eachMember((t, mi, m) -> true, (t, mi, m) -> m.bestScore - 2 * m.worstScore + teamRank[t]), true);
-		awards.push({ name: "レコードしょう", delta: 100, team: w.t, member: w.m });
+		awards.push({ name: "しんさいんとくべつしょう", delta: 100, team: w.t, member: w.m });
 		return awards;
 	}
 

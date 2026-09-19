@@ -175,8 +175,8 @@ class Battle {
 
 	/**
 	 * 战士消滅 (AID 80 tick==1, sub_4097FE 16257-16298): UseItem + 非空中 → 22 类均匀随机掉落。
-	 * C 模式门 = {0 故事, 1 対戦, 4 勝抜き} (生存 C3 无掉落) — 复刻编号错位: 3=トーナメント(=C1),
-	 * 4=生存(=C3), 勝抜き未实现 → 门 = {0,1,3}; noHeavy (C mode4 半数剔 8..14) 随勝抜き一并 absent。
+	 * C 模式门 = {0 故事, 1 対戦, 4 勝抜き} (生存 C3 无掉落) — 复刻编号: 0=対戦, 1=故事, 3=勝抜き,
+	 * 4=七面楚歌(生存系) → 门 = {0,1,3}; noHeavy (C mode4 半数剔 8..14) = mode==3 已接。
 	 * 其余排除门 (16266-16296): 未开武器数剔 16/17; 无 ≥2 人队伍剔 21。
 	 */
 	public function onFighterGone(f:Fighter) {
@@ -1559,7 +1559,7 @@ class Battle {
 	 * 距离: 800 <= |dx| <= 1600 (8px..16px), |dy| <= 500 (5px), |dz| <= 800 (8px).
 	 */
 	public function findCombinePartner(f:Fighter):Null<Fighter> {
-		if( !kd.core.Config.comboMove ) return null; // がったいわざのしよう 规则门控 (原版 manager+76)
+		if( !kd.core.Config.comboMove || mode == 4 ) return null; // がったいわざのしよう (mode4 快速対戦强制关, C L41661-41674)
 		var best:Fighter = null, bd = 0x7fffffff;
 		for( t in fighters ) {
 			if( t == f || t.team != f.team || t.gone() || t.dead || t.hp <= 0 ) continue;
@@ -1598,7 +1598,7 @@ class Battle {
 			inviter.dissolveCombine();
 			return null;
 		}
-		if( !kd.core.Config.comboMove ) return null;
+		if( !kd.core.Config.comboMove || mode == 4 ) return null;
 		if( kind != 1 && kind != 2 ) return null;
 		var best:Fighter = null;
 		var bd = 0x7fffffff;
@@ -1651,7 +1651,7 @@ class Battle {
 	 * 发起者搬运、同伴骑头顶, 水平同步后可走。
 	 */
 	public function startCombineLift(carrier:Fighter, rider:Fighter):Bool {
-		if( !kd.core.Config.comboMove ) return false;
+		if( !kd.core.Config.comboMove || mode == 4 ) return false;
 		if( carrier == null || rider == null || carrier == rider ) return false;
 		if( carrier.team != rider.team ) return false;
 		if( carrier.gone() || rider.gone() || carrier.hp <= 0 || rider.hp <= 0 ) return false;
