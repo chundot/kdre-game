@@ -1,6 +1,7 @@
 package kd.stage;
 
 import kd.parsers.Types;
+import kd.core.Rnd;
 
 /**
  * 关卡机关脚本虚拟机运行时单体物件结构体
@@ -440,7 +441,7 @@ class StageVm {
 						var param = (ins.args.length > 2) ? getArg(ins, 2) : 1;
 						if( mode == 7 && param > 0 ) {
 							if( vIdx >= 0 && vIdx < vars.length ) {
-								vars[vIdx] = Math.floor(Math.random() * param);
+								vars[vIdx] = Rnd.n(Std.int(param));
 							}
 						}
 						obj.pc++;

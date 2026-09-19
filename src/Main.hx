@@ -18,6 +18,10 @@ class Main extends hxd.App {
 		js.Syntax.code("window.__sb = {0}", kd.res.SoundBank); // 调试句柄: 音频
 		js.Syntax.code("window.__snd = {0}", hxd.snd.Manager.get()); // 调试句柄: 混音器
 		js.Syntax.code("window.__sd = {0}", kd.core.StoryData); // 调试句柄: 故事数据
+		js.Syntax.code("window.__rp = {0}", kd.parsers.ReplayFile); // 调试句柄: 回放文件解析
+		js.Syntax.code("window.__b64 = {0}", haxe.crypto.Base64);   // 调试句柄: b64 编解码
+		// F1-F4 拦截浏览器默认动作 (F3=查找栏等) — 原版键位: F3 录像 / F4 回放 / F1 退标题
+		js.Syntax.code("window.addEventListener('keydown', function(e){ if(e.keyCode>=112 && e.keyCode<=115) e.preventDefault(); }, true)");
 		#end
 		// 320x240 原生逻辑分辨率: canvas 像素缓冲区固定 320x240, 由 CSS/GPU 执行点对点整数倍缩放
 		s2d.scaleMode = Stretch(320, 240);

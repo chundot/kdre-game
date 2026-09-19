@@ -63,6 +63,8 @@ class BattleScene {
 	public var knockout:kd.core.KnockoutData = null; // mode==3: 应援注入/得点用会话数据
 	public var survivalDifficulty:Int = 0;
 	public var survivalStreak:Int = 0;
+	public var game:kd.core.Game = null;                 // F3/F4: 录制臂旗/回放文件源
+	public var replay:kd.parsers.ReplayFile = null;      // 非 null = F4 回放编成
 
 	public function new(stageId:Int, p1:Int, p2:Int, pal1:Int, pal2:Int, cpu2:Bool = false, vision:Bool = true) {
 		this.stageId = stageId;
@@ -85,6 +87,10 @@ class BattleScene {
 			js.Syntax.code("window.__kdBattle = {0}", { scene: this, battle: battle }); // 调试: 控制台读战斗状态
 		#end
 
+		// RNG 种子 (C dword_4B9980): 回放=文件种子, 录制/普通=新种 — 战斗域 rand 全走 Rnd
+		if( replay != null ) Rnd.init(replay.seed);
+		else Rnd.initRandom();
+
 		// 输入
 		input1 = new kd.core.PlayerInput(0);
 		input2 = new kd.core.PlayerInput(1);
@@ -105,7 +111,9 @@ class BattleScene {
 		var f1:Fighter = null;
 		var f2:Fighter = null;
 		pendingSpawn = [];
-		if( storyMulti ) {
+		if( replay != null ) {
+			buildReplayFighters(); // F4: 编成快照直灌, 绕过编成向导 (C sub_44508E 回放支)
+		} else if( storyMulti ) {
 			buildStoryFighters();
 		} else if( battleMulti ) {
 			buildBattleFighters();
@@ -129,7 +137,7 @@ class BattleScene {
 
 			// 七面楚歌: 追加 CPU 同队 (team 1); C mode4 调色板 = 队伍字节+1 (39157-39160 else 支) → 02p
 			for( i in 0...extraCpus ) {
-				var ci = Std.int(Math.random() * Assets.chars.length);
+				var ci = Rnd.n(Std.int(Assets.chars.length));
 				var pi = 1;
 				var fc = makeFighter(ci, pi, 10 + i, null);
 				fc.brain = new kd.fighter.CpuBrain(fc, 2);
@@ -141,6 +149,16 @@ class BattleScene {
 		// 原版 sub_41BF1D: 开局所有角色进入状态 0 (Aids.READY 待机准备态)
 		for( f in battle.fighters ) {
 			f.setStateHard(Aids.READY);
+		}
+
+		// F3 录像挂接 (C sub_483B1D 开档点 = 编成完成后): 头字段+编成快照+RLE 流
+		if( game != null && game.recordArmed && replay == null ) {
+			var rp = captureReplayHeader();
+			game.beginRecording(rp);
+			battle.recorder = game.recorder;
+			// recProvOf[槽位] = provider 号 (providerMap 的逆映射)
+			battle.recProvOf = [];
+			for( s in 0...battle.fighters.length ) battle.recProvOf.push(rp.providerMap.indexOf(s));
 		}
 
 		if( survivalMulti ) {
@@ -165,7 +183,7 @@ class BattleScene {
 			// 角色按屏幕锚点相对镜头落位 (sub_452E9A 锚点 → sub_48655E screen→world)
 			battle.initCamera();
 			// 地图就绪后设置初始站位 (落到所在纵深的真实地面高度)
-			if( storyMulti || battleMulti || survivalMulti ) {
+			if( storyMulti || battleMulti || survivalMulti || replay != null ) {
 				for( ps in pendingSpawn ) {
 					var pos = storySpawnPos(ps.slot, battle.fighters.length);
 					battle.placeFighterRow(ps.f, pos.x + battle.cameraX, pos.row);
@@ -283,6 +301,123 @@ class BattleScene {
 		battle.stage = stage;
 	}
 
+	/**
+	 * F4 回放编成 (C sub_44508E 回放支): 编成快照直灌, 绕过全部选人/组队向导。
+	 * 快照字段 = sub_422C3A 读侧 50B; provider 槽位接 ReplayInput, 其余槽 CPU 重算。
+	 */
+	function buildReplayFighters() {
+		var rp = replay;
+		var A = Assets;
+		for( s in 0...rp.slotCount ) {
+			var snap = s < rp.fighters.length ? rp.fighters[s] : new kd.parsers.ReplayFile.ReplayFighter();
+			// 脸/头/特技表 = CharData 权威数据 (快照不携带); charId 越界钳 0 (C 读侧同门)
+			var cid = snap.charId >= 0 && snap.charId < A.chars.length ? snap.charId : 0;
+			var base = A.chars.length > 0 ? A.chars[cid] : null;
+			var st = snap.stats;
+			inline function st_(i:Int):Int return i < st.length ? st[i] : 0;
+			var def:kd.parsers.Types.CharacterDef = {
+				name: snap.name,
+				faceId: base != null ? base.faceId : 0,
+				headId: base != null ? base.headId : 0,
+				skinId: snap.skinId,
+				typeId: snap.type,
+				hp: st_(10) > 0 ? st_(10) : st_(0),
+				punch: st_(1), kick: st_(2), thw: st_(3), weapon: st_(4), wt: st_(5),
+				agl: st_(6), jmp: st_(7), rev: st_(8), def: st_(9),
+				specials: base != null ? base.specials : []
+			};
+			var f = new Fighter();
+			f.setChar(def, cid, false); // 快照数值已定稿, 不重复流派补正
+			f.level = snap.level;
+			f.bossType = snap.bossType;
+			f.team = snap.team;
+			if( snap.hp16 > 0 ) f.hp = Std.int(Math.min(f.maxHp, snap.hp16));
+			var pi = rp.providerMap.indexOf(s);
+			if( pi >= 0 && pi < rp.providers.length ) {
+				f.playerIdx = pi;
+				f.input = new kd.core.PlayerInput.ReplayInput(pi, rp.providers[pi]);
+			} else {
+				f.playerIdx = -1;
+				f.brain = new kd.fighter.CpuBrain(f, rp.difficulty + 1);
+			}
+			var sp = new FighterSprite(root);
+			f.sprite = sp;
+			spObject(f, sp, snap.palette);
+			stage.addCharSprite(sp);
+			battle.addFighter(f, snap.team);
+			pendingSpawn.push({ f: f, slot: s });
+			// 槽位初始武器 (byte_4B999B/A3, wtype+1 编码)
+			if( s < rp.slotWeapons.length && rp.slotWeapons[s] > 0 )
+				battle.equipWeapon(f, rp.slotWeapons[s] - 1,
+					s < rp.slotWeaponParams.length ? rp.slotWeaponParams[s] * 100 : 0);
+		}
+		for( p in rp.providers ) p.prefetch(); // sub_484F5F 首条目预载
+		battle.stage = stage;
+	}
+
+	/** F3 录制头+编成快照捕获 (C sub_483B1D 写侧字段序; byte_4B9988 = 人类槽位表) */
+	function captureReplayHeader():kd.parsers.ReplayFile {
+		var rp = new kd.parsers.ReplayFile();
+		rp.seed = Rnd.seed;
+		rp.slotCount = battle.fighters.length;
+		var maxTeam = 0;
+		for( f in battle.fighters ) if( f.team > maxTeam ) maxTeam = f.team;
+		rp.teamCount = maxTeam + 1;
+		for( s in 0...battle.fighters.length ) {
+			var f = battle.fighters[s];
+			if( f.playerIdx >= 0 && f.brain == null && f.input != null
+				&& !Std.isOfType(f.input, kd.core.PlayerInput.ReplayInput) )
+				rp.providerMap.push(s);
+		}
+		rp.mode = kd.core.Game.MODE_TO_C[mode];
+		rp.setup = mode == 1 ? kd.core.StoryData.finalSetup : 0;
+		rp.difficulty = mode == 2 ? survivalDifficulty : (mode == 1 ? kd.core.StoryData.difficulty : 0);
+		rp.stage = stageId;
+		rp.weaponCount = kd.core.Config.weaponCount;
+		rp.weaponProbs = kd.core.Config.weaponPoints.copy();
+		rp.flags = [
+			battle.friendlyFire ? 1 : 0,
+			kd.core.Config.comboMove ? 1 : 0,
+			kd.core.Config.terrainDamage ? 1 : 0,
+			kd.core.Config.deathTerrainMode,
+			kd.core.Config.itemSpawn ? 1 : 0,
+			kd.core.Config.sameChar ? 1 : 0
+		];
+		// 队色表 (C sub_485160 +2612): 勝抜き=rosterPals, 其余模式=队首成员调色板桶
+		for( t in 0...8 ) {
+			var pal = t;
+			if( mode == 3 && t < rosterPals.length ) pal = rosterPals[t];
+			else {
+				for( f in battle.fighters ) if( f.team == t ) { pal = f.palette; break; }
+			}
+			rp.teamPals[t] = pal;
+		}
+		// 槽位初始武器: かちぬき候补继承 (rosterWeapons wtype+1 编码); 其余模式开局徒手
+		for( s in 0...8 ) {
+			rp.slotWeapons[s] = s < rosterWeapons.length ? rosterWeapons[s] : 0;
+			rp.slotWeaponParams[s] = s < rosterDurs.length ? rosterDurs[s] : 0;
+		}
+		for( f in battle.fighters ) {
+			var sf = new kd.parsers.ReplayFile.ReplayFighter();
+			sf.name = f.name;
+			sf.charId = f.charId;
+			sf.level = f.level;
+			sf.skinId = f.skinId;
+			sf.type = f.type;
+			sf.stats = [f.hp, f.punch, f.kick, f.thw, f.weapon, f.wt, f.agl, f.jmp, f.rev, f.defense, f.maxHp, 0];
+			sf.specials = [f.specials.length > 0 ? f.specials[0] : 0,
+				f.specials.length > 1 ? f.specials[1] : 0,
+				f.specials.length > 2 ? f.specials[2] : 0];
+			sf.team = f.team;
+			sf.palette = f.palette;
+			sf.hp16 = f.hp;
+			sf.bossType = f.bossType;
+			sf.human = (f.playerIdx >= 0 && f.brain == null) ? 1 : 0;
+			rp.fighters.push(sf);
+		}
+		return rp;
+	}
+
 	/** C sub_43EE02 链 (L38969-39017): 队桶应援 girl → 十项状态加算 (特技2含上轮名次修正) + SP_MOVE 授技。
 	 *  idx: 0=maxHp(sub_41EBBC), 1..9 = punch/kick/thw/weapon/wt/agl/jmp/rev/defense
 	 *  (setter 钳制 [1,65535], L21238-21263)。返回 HP 修正量供候补残血叠加。 */
@@ -381,10 +516,10 @@ class BattleScene {
 	}
 
 	function randomSurvivalChar(exclude:Fighter):Int {
-		var fallback = Std.int(Math.random() * Assets.chars.length);
+		var fallback = Rnd.n(Std.int(Assets.chars.length));
 		if( kd.core.Config.sameChar ) return fallback;
 		for( _ in 0...(Assets.chars.length * 2) ) {
-			var candidate = Std.int(Math.random() * Assets.chars.length);
+			var candidate = Rnd.n(Std.int(Assets.chars.length));
 			var used = false;
 			for( f in battle.fighters )
 				if( f != exclude && !f.gone() && f.charId == candidate ) used = true;
@@ -539,6 +674,7 @@ class BattleScene {
 	// ---- 渲染细节: 根据角色流派选择图库与资源 ----
 	function spObject(f:Fighter, sp:FighterSprite, palIdx:Int) {
 		var A = Assets;
+		f.palette = palIdx; // +194 快照源
 		if( f.bossType > 0 ) {
 			var bossBody = f.bossType == 1 ? A.misuzuBmp : A.ddBmp;
 			if( bossBody != null ) sp.bodyTile = Bmp2Tile.get(f.bossType == 1 ? "boss_misuzu" : "boss_dd", bossBody, bossBody.palette, 0);
@@ -694,9 +830,11 @@ class BattleScene {
 		globalFrame++;
 
 		// ---- 手动快进控制 (L41063-41116): 1P 左右键 ±步长, FRAME/SPEED% 叠加层 ----
+		// 回放中 provider 槽不算本地人类 → 快进控制恒启用 (C 回放=本地无活人同门)
 		var allHumansDown = true;
 		for( f in battle.fighters )
-			if( f.brain == null && f.playerIdx >= 0 && f.actionId != Aids.DEAD_GONE ) allHumansDown = false;
+			if( f.brain == null && f.playerIdx >= 0 && !Std.isOfType(f.input, kd.core.PlayerInput.ReplayInput)
+				&& f.actionId != Aids.DEAD_GONE ) allHumansDown = false;
 		if( allHumansDown ) {
 			// 方向键连发 (sub_477F0C 59089-59100): 计数==1 首按即发, 阈值 10 起每 4 帧连发
 			var v118 = 0;

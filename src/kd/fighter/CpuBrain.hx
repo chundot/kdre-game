@@ -3,6 +3,7 @@ package kd.fighter;
 import kd.core.PlayerInput;
 import kd.core.WeaponEnt;
 import kd.stage.StageMap;
+import kd.core.Rnd;
 
 /**
  * CPU 决策脑 — 对齐原版虚拟输入式 AI (sub_4181B5 每 tick 生成摇杆+按钮, 与人类走同一分派管线)。
@@ -264,7 +265,7 @@ class CpuBrain {
 				? ledgeStepVec(swp.x - fighter.x, swp.y - fighter.y, Std.int(pfApex)) >= 8
 				: ledgeStepPx(stoward) >= 8;
 			if( holdABLeft == 0 && dashCooldown == 0 && jumpLandsOk()
-				&& (Math.random() < 0.08 || (swp == null && gz < fighter.wz - 300) || stuckLedge
+				&& (Rnd.chance(0.08) || (swp == null && gz < fighter.wz - 300) || stuckLedge
 					|| (swp != null && swp.jump != 0)) ) {
 				if( swp != null ) markPathJump(swp.cell);
 				// 跳链按链方向; 走步首步按格 X 差 (同列=0 纯纵跳不侧漂); 无路径退回 stoward
@@ -276,7 +277,7 @@ class CpuBrain {
 				if( vdy < -5 ) { inp.up = true; stuckYDir = -1; }
 				else if( vdy > 5 ) { inp.down = true; stuckYDir = 1; }
 				else {
-					if( stuckYDir == 0 ) stuckYDir = Std.random(2) == 0 ? -1 : 1;
+					if( stuckYDir == 0 ) stuckYDir = Rnd.n(2) == 0 ? -1 : 1;
 					if( stuckYDir < 0 ) inp.up = true else inp.down = true;
 				}
 			}
@@ -285,7 +286,7 @@ class CpuBrain {
 		// 决策节拍 (原版 +140: 150..450 tick; 复刻压缩 — 摇杆逐 tick 导航, 决策只切模式/出招)
 		decideTimer--;
 		if( decideTimer <= 0 ) {
-			decideTimer = 12 + Std.random(17) - (diff * 2);
+			decideTimer = 12 + Rnd.n(17) - (diff * 2);
 			if( decideTimer < 4 ) decideTimer = 4;
 			decide();
 		}
@@ -298,7 +299,7 @@ class CpuBrain {
 		var t = target;
 		if( t == null ) { guardCount = 0; return; }
 		if( t.invuln > 0 || t.holdWeapon
-			|| (Math.random() < 0.5 && t.actionId != Aids.GUARD)
+			|| (Rnd.chance(0.5) && t.actionId != Aids.GUARD)
 			|| !threatNear(t) ) {
 			guardCount = 0;
 			return;
@@ -308,7 +309,7 @@ class CpuBrain {
 		if( guardCount == 1 ) inp.pressedC = true; // 按住首 tick 发沿 → 进入防御态
 		if( guardCount >= 120 ) {
 			// 打破僵局: 摇杆 X 每 tick 随机 (19046-19049), C 继续按住
-			var r = Std.random(3) - 1;
+			var r = Rnd.n(3) - 1;
 			if( r < 0 ) inp.left = true else if( r > 0 ) inp.right = true;
 		}
 	}
@@ -340,12 +341,12 @@ class CpuBrain {
 					inp.pressedB = true;
 					return true;
 				}
-				if( Math.random() < 0.6 ) {
+				if( Rnd.chance(0.6) ) {
 					// 走动靠近踩上倒地者上骑; 死区内停步, Δx=0 不默认朝左
 					if( Math.abs(dx) >= 10 ) {
 						if( toward > 0 ) inp.right = true else if( toward < 0 ) inp.left = true;
 					}
-					if( Math.random() < 0.25 ) inp.pressedA = true;
+					if( Rnd.chance(0.25) ) inp.pressedA = true;
 				}
 				return true;
 			}
@@ -376,7 +377,7 @@ class CpuBrain {
 				}
 				return true;
 			}
-			if( f.heldBy != null && f.heldBy.team != fighter.team && Math.random() < 0.05 ) {
+			if( f.heldBy != null && f.heldBy.team != fighter.team && Rnd.chance(0.05) ) {
 				var rdx = f.heldBy.x - fighter.x;
 				if( rdx != 0 ) faceToward(rdx);
 				setJoystickToward(inp, fighter.facing);
@@ -398,7 +399,7 @@ class CpuBrain {
 			if( target == null ) { mode = 0; return; }
 			var adx = Math.abs(target.x - f.x);
 			var hasJumpSkill = f.hasSkill(6) || f.hasSkill(7) || f.hasSkill(8) || f.hasSkill(43);
-			mode = adx > 100 && hasJumpSkill && Math.random() < 0.15 ? 6 : 2;
+			mode = adx > 100 && hasJumpSkill && Rnd.chance(0.15) ? 6 : 2;
 			return;
 		}
 		// 模式 3: C L18977-18997 redecide 时 rand%100<+86 且非 Boss 才尝试捡;
@@ -407,7 +408,7 @@ class CpuBrain {
 		if( rollWeaponIntent() ) return;
 		targetWeapon = null;
 		// 模式 4: 全场搜寻最近掉落道具 (sub_456B0D a3=0 L18895-18906 + sub_4223AF L23096)
-		if( f.battle != null && f.battle.items.length > 0 && Math.random() * 100 < pickupProb
+		if( f.battle != null && f.battle.items.length > 0 && Rnd.chance(pickupProb / 100.0)
 			&& f.actionId != Aids.RUN ) {
 			var it = f.battle.findNearestItem(f);
 			if( it != null ) {
@@ -420,21 +421,21 @@ class CpuBrain {
 		var dx = target.x - f.x;
 		var dist = Math.abs(dx);
 		var hasJumpSkill = f.hasSkill(6) || f.hasSkill(7) || f.hasSkill(8) || f.hasSkill(43);
-		mode = dist > 100 && hasJumpSkill && Math.random() < 0.15 ? 6 : 2;
+		mode = dist > 100 && hasJumpSkill && Rnd.chance(0.15) ? 6 : 2;
 	}
 
 	/** C L18977: 非 Boss、空手、rand%100<攻击性, 且 shouldPreferWeapon. 成功则锁定 150..449 tick. */
 	function rollWeaponIntent():Bool {
 		var f = fighter;
 		if( f.bossType != 0 || f.battle == null ) return false;
-		if( Std.random(100) >= aggression ) return false;
+		if( Rnd.n(100) >= aggression ) return false;
 		var w = weaponIntentValid(targetWeapon) ? targetWeapon : findEligibleWeapon();
 		if( !shouldPreferWeapon(w) ) return false;
 		targetWeapon = w;
 		mode = 3;
 		holdABLeft = 0;
 		dashCooldown = 0;
-		decideTimer = 150 + Std.random(300);
+		decideTimer = 150 + Rnd.n(300);
 		return true;
 	}
 
@@ -461,7 +462,7 @@ class CpuBrain {
 			if( f.hasSkill(0x2A) || f.hasSkill(42) ) {
 				inp.pressedB = true;
 			} else {
-				if( Math.random() < 0.5 ) inp.pressedA = true;
+				if( Rnd.chance(0.5) ) inp.pressedA = true;
 				else inp.pressedB = true;
 			}
 			return;
@@ -476,8 +477,8 @@ class CpuBrain {
 		// CPU 超必杀 (L10877-10908): 仅 BO2/3, ki≥100, 指令 2/3 → 204/205 或 206/205
 		if( (f.bossType == 2 || f.bossType == 3) && f.kiValue >= 100 && target != null ) {
 			var sdx = target.x - f.x;
-			if( Math.abs(sdx) < 48 && Math.random() < 0.10 ) {
-				var cmd2 = Math.random() < 0.5;
+			if( Math.abs(sdx) < 48 && Rnd.chance(0.10) ) {
+				var cmd2 = Rnd.chance(0.5);
 				var said = f.bossType == 2
 					? (cmd2 ? Aids.BOSS_SUPER_B : Aids.BOSS_SUPER_C)
 					: (cmd2 ? Aids.BOSS_SUPER_D : Aids.BOSS_SUPER_C);
@@ -548,7 +549,7 @@ class CpuBrain {
 					setJoystickToward(inp, axI);
 					// 同主分支: 转向点 X 距离才是可跑直道 — 近转向不冲 (防过冲弹跳)
 					var runRoomI = wpi != null ? Math.abs(wpi.cx - pfSrcCx) * 8 : idist;
-					if( !itemHigher && runRoomI > 40 && Math.random() < 0.25 ) inp.dashed = true;
+					if( !itemHigher && runRoomI > 40 && Rnd.chance(0.25) ) inp.dashed = true;
 				} else if( !itemHigher ) {
 					// 到达道具处，输入拾取 (原版: 奔跑按C, 通常按A)
 					if( f.actionId == Aids.RUN ) { inp.pressedC = true; inp.cDown = true; }
@@ -636,8 +637,8 @@ class CpuBrain {
 				startClimbJump(inp, f.facing);
 				return;
 			}
-			if( dist < 30 && Math.random() < 0.30 + aggression / 200 ) {
-				if( Math.random() * 100 < punchPref ) inp.pressedA = true;
+			if( dist < 30 && Rnd.chance(0.30 + aggression / 200) ) {
+				if( Rnd.chance(punchPref / 100.0) ) inp.pressedA = true;
 				else inp.pressedB = true;
 			} else if( passed || wpassed || (dist < 10 && Math.abs(dy) <= 5) ) {
 				// |Δy|>5 且未冲过: 松开 X 续跑 (11421), 不因贴 X 急停左右横跳
@@ -664,9 +665,9 @@ class CpuBrain {
 		}
 
 		// D 键合体技邀请 (18964-18975): UseCombineMove 开时 ~10%/tick Select+A 或 Select+B
-		if( kd.core.Config.comboMove && !f.holdWeapon && f.holding == null && Math.random() * 100 < 10 ) {
+		if( kd.core.Config.comboMove && !f.holdWeapon && f.holding == null && Rnd.chance(0.1) ) {
 			inp.pressedSelect = true;
-			if( Math.random() < 0.5 ) { inp.pressedA = true; inp.aDown = true; }
+			if( Rnd.chance(0.5) ) { inp.pressedA = true; inp.aDown = true; }
 			else { inp.pressedB = true; inp.bDown = true; }
 			if( dist >= 10 ) setJoystickToward(inp, axX);
 			return;
@@ -677,8 +678,8 @@ class CpuBrain {
 			// 远距: 10%/tick 冲刺攻击 (相位 1=A+B 3 tick / 2=8 tick; C 19196-19209)
 			// 冲刺方向按寻路转向点 — 直线被高墙/沟壑挡时沿路径冲, 不撞墙/传送格;
 			// jumpLandsOk: 预测落点在坑/伤害线内时不起跳 (场景6 冲刺过早入坑根修)
-			if( holdABLeft == 0 && dashCooldown == 0 && Math.random() < 0.10 && jumpLandsOk() ) {
-				startDashAttack(inp, axX, Math.random() < 0.5 ? 3 : 8);
+			if( holdABLeft == 0 && dashCooldown == 0 && Rnd.chance(0.10) && jumpLandsOk() ) {
+				startDashAttack(inp, axX, Rnd.chance(0.5) ? 3 : 8);
 			} else {
 				setJoystickToward(inp, axX);
 			}
@@ -692,9 +693,9 @@ class CpuBrain {
 				// 奔跑房间按转向点 X 距离算 (有路径时目标远≠直道远) — 转向列在
 				// 刹车距离内还冲 → 急停滑过转向点 → 两侧来回弹跳 (场景7 根修)
 				var runRoom = wp != null ? Math.abs(wp.cx - pfSrcCx) * 8 : dist;
-				if( runRoom > 40 && Math.random() < 0.25 ) {
+				if( runRoom > 40 && Rnd.chance(0.25) ) {
 					inp.dashed = true; // 奔跑接近
-				} else if( dist <= 36 && Math.random() < 0.15 ) {
+				} else if( dist <= 36 && Rnd.chance(0.15) ) {
 					inp.pressedB = true; // 远踢试探 (出口可升级 144/181)
 				}
 			}
@@ -710,7 +711,7 @@ class CpuBrain {
 			}
 			return;
 		}
-		var r2 = Math.random();
+		var r2 = Rnd.next() / 32768.0;
 		// C 19432: |Δx|<400 写反向挤开; 19400: |Δy|<5 且 |Δx|<24 且 |Δz|<16 写 +141=sign。
 		// 复刻无角色推挤, 按 sign(Δx) 写左右会穿过 x=0 乒乓 → 死区内停左右;
 		// facing 仅 dist≥4 直写, dist<4 须同号持续 ≥2 tick (区分穿越抖动与稳态错位)。
@@ -731,7 +732,7 @@ class CpuBrain {
 			}
 			if( mode != 3 && dist >= 4 ) {
 				var closeCounter = t.hasSkill(0x14) || t.hasSkill(0x15) || t.hasSkill(0x22);
-				if( (closeCounter && Math.random() < 0.5) || (!closeCounter && r2 * 100 < throwPref) ) {
+				if( (closeCounter && Rnd.chance(0.5)) || (!closeCounter && r2 * 100 < throwPref) ) {
 					inp.pressedA = true;
 					inp.aDown = true;
 					inp.cDown = true;
@@ -739,7 +740,7 @@ class CpuBrain {
 				}
 			}
 			if( r2 * 100 < aggression + 30 ) {
-				if( Math.random() * 100 < punchPref ) inp.pressedA = true;
+				if( Rnd.chance(punchPref / 100.0) ) inp.pressedA = true;
 				else inp.pressedB = true;
 			}
 			return;
@@ -748,7 +749,7 @@ class CpuBrain {
 		// 目标有反击技 +99 时 50%/tick, 否则沿用投技偏好)
 		if( mode != 3 && dist >= 4 && dist < 16 ) {
 			var counter = t.hasSkill(0x14) || t.hasSkill(0x15) || t.hasSkill(0x22);
-			if( (counter && Math.random() < 0.5) || (!counter && r2 * 100 < throwPref) ) {
+			if( (counter && Rnd.chance(0.5)) || (!counter && r2 * 100 < throwPref) ) {
 				setJoystickToward(inp, toward);
 				inp.pressedA = true;
 				inp.aDown = true;
@@ -758,7 +759,7 @@ class CpuBrain {
 		}
 		if( r2 * 100 < aggression + 30 ) {
 			if( toward != 0 ) faceToward(toward);
-			if( Math.random() * 100 < punchPref ) inp.pressedA = true;
+			if( Rnd.chance(punchPref / 100.0) ) inp.pressedA = true;
 			else inp.pressedB = true;
 		} else if( r2 < 0.9 ) {
 			// 后撤/绕走 (模式 7 保距近似); 仅死区外, 避免 sign 过冲

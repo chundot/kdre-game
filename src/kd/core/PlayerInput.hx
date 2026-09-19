@@ -65,6 +65,14 @@ class PlayerInput {
 		this.idx = idx;
 	}
 
+	// ---- F3 录像采样面 (C provider +269..274: 方向码 + 4 按钮) ----
+	// 方向码: 1=中 2=上 3=右上 4=右 5=右下 6=下 7=左下 8=左 9=左上; 按钮 = 合并后 拳/踢/防/Select
+	public var rawDir:Int = 1;
+	public var rawA = false;
+	public var rawB = false;
+	public var rawC = false;
+	public var rawSel = false;
+
 	public function sample() {
 		tick++;
 		var l = key(leftKey()), r = key(rightKey());
@@ -79,6 +87,18 @@ class PlayerInput {
 		a = a || t4 || t5;
 		b = b || t4;
 		c = c || t5;
+		var sel = hxd.Key.isDown(Config.keyBindings[idx][9]);
+		applyRaw(l, r, u, d, a, b, c, st, sel);
+	}
+
+	/**
+	 * 原始输入 → 派生字段 (边沿/缓冲/双击) — 设备与回放 provider 共用同一条派生链
+	 * (C: provider +269..274 输出 → sub_402C05 同式生成 fighter +224..234)。
+	 * 回放侧由 ReplayInput.sample() 以流值调用本函数。
+	 */
+	public function applyRaw(l:Bool, r:Bool, u:Bool, d:Bool, a:Bool, b:Bool, c:Bool, st:Bool, sel:Bool) {
+		rawDir = u ? (r ? 3 : l ? 9 : 2) : d ? (r ? 5 : l ? 7 : 6) : r ? 4 : l ? 8 : 1;
+		rawA = a; rawB = b; rawC = c; rawSel = sel;
 
 		pressedA = a && !aDown;
 		pressedB = b && !bDown;
@@ -94,8 +114,6 @@ class PlayerInput {
 		recentA = (a && aTicks <= 6) || aBufferTicks > 0;
 		recentB = (b && bTicks <= 6) || bBufferTicks > 0;
 		recentC = (c && cTicks <= 6) || cBufferTicks > 0;
-		// Select = 键位槽 9
-		var sel = hxd.Key.isDown(Config.keyBindings[idx][9]);
 		pressedSelect = sel && !selDown;
 		selDown = sel;
 
@@ -234,4 +252,32 @@ class PlayerInput {
 	public function bKey():Int return Config.keyBindings[idx][5];
 	public function cKey():Int return Config.keyBindings[idx][6];
 	public function startKey():Int return Config.keyBindings[idx][10];
+}
+
+/**
+ * 回放输入 provider — C sub_4844AE + sub_402C05 链:
+ * provider +269..274 流输出 → 与设备输入同一条派生链 (边沿/缓冲/双击)。
+ * 流耗尽输出中立 (dir=1/按钮全 0), 战斗模拟自然延续。
+ * Start 不入流 (C 键 3/4 恒 0) — 暂停/步进是回放器的本地控制, 不属模拟输入。
+ */
+class ReplayInput extends PlayerInput {
+
+	public var prov:kd.parsers.ReplayFile.ReplayProvider;
+
+	public function new(idx:Int, prov:kd.parsers.ReplayFile.ReplayProvider) {
+		super(idx);
+		this.prov = prov;
+	}
+
+	override public function sample() {
+		tick++;
+		prov.tick();
+		var dir = prov.outDir;
+		// 方向码 → l/r/u/d (1=中 2=上 3=右上 4=右 5=右下 6=下 7=左下 8=左 9=左上)
+		var l = dir == 7 || dir == 8 || dir == 9;
+		var r = dir == 3 || dir == 4 || dir == 5;
+		var u = dir == 2 || dir == 3 || dir == 9;
+		var d = dir == 5 || dir == 6 || dir == 7;
+		applyRaw(l, r, u, d, prov.outA, prov.outB, prov.outC, false, prov.outSel);
+	}
 }

@@ -101,7 +101,7 @@ class WeaponEnt {
 
 	/** 威力词随机 (sub_4950AF 72812-72889; 值域即 ×100 倍率) */
 	public static function rollPower(t:Int):Int {
-		inline function rr(a:Int, b:Int):Int return a + Std.random(b - a + 1);
+		inline function rr(a:Int, b:Int):Int return a + Rnd.n(b - a + 1);
 		return switch( t ) {
 			case 0: rr(175, 215);
 			case 1: rr(155, 244);
@@ -119,7 +119,7 @@ class WeaponEnt {
 	/** 加权类型抽取 (sub_477148 58830: rand()%140 对累计权重; 全 0 → 0 不生成) */
 	public static function rollType():Int {
 		var acc = 0;
-		var r = Std.random(140);
+		var r = Rnd.n(140);
 		for( i in 0...14 ) {
 			acc += kd.core.Config.weaponPoints[i];
 			if( r < acc ) return i;
@@ -195,7 +195,7 @@ class WeaponEnt {
 	public function throwFrom(f:Fighter, variantAid:Int) {
 		this.variantAid = variantAid;
 		var base = f.wtVal();
-		if( f.hasSkill(0x87) && Std.random(2) == 0 ) base += 50; // ぶきなげかくせい: 50% 概率基准+50 (L71519)
+		if( f.hasSkill(0x87) && Rnd.n(2) == 0 ) base += 50; // ぶきなげかくせい: 50% 概率基准+50 (L71519)
 		var dash = f.actionId == Aids.RUN && !f.airborne ? Std.int(f.agl * base / 250) : 0; // +237 冲刺 → 基准×(1+敏/250)
 		var air = f.airborne ? Std.int(f.jmp * base / 250) : 0;
 		var p = power + (isBall(wtype) && f.hasSkill(0x85) ? 50 : 0);
@@ -208,7 +208,7 @@ class WeaponEnt {
 			case 194: dmg = dmg + Std.int(dmg * 10 / 100);
 			case 195, 171: dmg = Std.int(dmg / 2);
 			case 172: dmg = Std.int(dmg * 3 / 4);
-			case 198: dmg = Std.int(dmg * (5 + Std.random(16)) / 10);
+			case 198: dmg = Std.int(dmg * (5 + Rnd.n(16)) / 10);
 			default:
 		}
 		kType = 5;
@@ -227,7 +227,7 @@ class WeaponEnt {
 		blink = false;
 		roll = 0; // 重掷清滚动位 (球滚中再拾再掷不得延续贴地滑)
 		bounces = 0;
-		if( isBomb(wtype) ) fuse = 300 + Std.random(300); // 引信 300..599 tick (L71579-71581)
+		if( isBomb(wtype) ) fuse = 300 + Rnd.n(300); // 引信 300..599 tick (L71579-71581)
 		dir = f.facing > 0 ? 1 : 0;
 		var dirS = dir == 0 ? -1 : 1; // +164 是 0/1 朝向码, 速度须用带符号朝向
 		snapAid = f.actionId;
@@ -288,7 +288,7 @@ class WeaponEnt {
 				if( spd < 200 ) spd = 200;
 				if( spd > 600 ) spd = 600;
 			} else if( variantAid == 198 ) {
-				spd = Std.random(2) == 0 ? 10 : -10;
+				spd = Rnd.n(2) == 0 ? 10 : -10;
 			} else {
 				spd = defaultThrowSpd(base, f.velX);
 			}
@@ -348,8 +348,8 @@ class WeaponEnt {
 				piercing = true; shootFlash = true; hitType = 2;
 			case 198:
 				shootFlash = true;
-				hitType = Std.random(14);
-				if( Std.random(3) == 0 ) piercing = true;
+				hitType = Rnd.n(14);
+				if( Rnd.n(3) == 0 ) piercing = true;
 			default:
 		}
 	}
@@ -364,7 +364,7 @@ class WeaponEnt {
 		}
 		if( variantAid == 172 && tgt != null ) {
 			track = tgt;
-			timer = 120 + Std.random(60);
+			timer = 120 + Rnd.n(60);
 			vx = 0; vy = 0; vz = -1500; az = 0;
 			state = RISE;
 			return true;
@@ -429,8 +429,8 @@ class WeaponEnt {
 				if( upperHit == 1 && phase >= 40 ) { vz = 1200; upperHit = 2; }
 			case 191:
 				if( phase % 6 == 1 ) {
-					var amp = 800 + Std.random(3) * 400;
-					vz = (Std.random(2) == 0 ? amp : -amp);
+					var amp = 800 + Rnd.n(3) * 400;
+					vz = (Rnd.n(2) == 0 ? amp : -amp);
 				}
 			case 192:
 				if( phase == 1 ) vz = -600;
@@ -464,11 +464,11 @@ class WeaponEnt {
 			case 198:
 				if( chaosLeft > 0 ) chaosLeft--;
 				if( chaosLeft <= 0 ) {
-					chaosLeft = 4 + Std.random(21);
+					chaosLeft = 4 + Rnd.n(21);
 					var dirS = dir == 0 ? -1 : 1;
-					vx = (10 + Std.random(400)) * (Std.random(2) == 0 ? dirS : -dirS);
-					vy = Std.random(201) - 100;
-					vz = Std.random(401) - 200;
+					vx = (10 + Rnd.n(400)) * (Rnd.n(2) == 0 ? dirS : -dirS);
+					vy = Rnd.n(201) - 100;
+					vz = Rnd.n(401) - 200;
 				}
 			default:
 		}
@@ -1092,7 +1092,7 @@ class WeaponEnt {
 							frame = switch( Std.int(phase / 4) % 3 ) { case 0: 175; case 1: 165; default: 177; };
 						case 198:
 							if( phase % 3 == 2 ) {
-								frame = switch( Std.random(6) ) {
+								frame = switch( Rnd.n(6) ) {
 									case 1: 174; case 2: 175; case 3: 176; case 4: 178; case 5: 185; default: 165;
 								};
 							} else if( frame < 165 ) frame = 165;
@@ -1268,7 +1268,7 @@ class WeaponEnt {
 
 	public function toRespawn() {
 		state = RESPAWN;
-		timer = 50 + Std.random(30); // 约 0.8 ~ 1.3 秒后天降新武器
+		timer = 50 + Rnd.n(30); // 约 0.8 ~ 1.3 秒后天降新武器
 		vx = vy = vz = ax = ay = az = 0;
 		blink = false;
 		variant = 0;

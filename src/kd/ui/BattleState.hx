@@ -71,6 +71,9 @@ class BattleState extends h2d.Object {
 		battle.rosterShowPoint = game.mode == 3 && game.knockout.showPoint;
 		battle.knockout = game.mode == 3 ? game.knockout : null;
 		battle.survivalDifficulty = game.survivalDifficulty;
+		// F4 回放 (C dword_4B9974): 编成快照直灌 + provider 输入; F3 (4B9978): 录制臂旗
+		battle.game = game;
+		if( game.replayMode && game.pendingReplay != null ) battle.replay = game.pendingReplay;
 		#if js
 		if( js.Browser.location.search.indexOf("readyhold=1") >= 0 ) holdReady = true;
 		if( js.Browser.location.search.indexOf("winhold=1") >= 0 ) holdWin = true;
@@ -165,9 +168,31 @@ class BattleState extends h2d.Object {
 		}
 	}
 
+	// ---- F4 回放本地控制 (C: Start=暂停, Select=暂停中逐帧步进, ←/→=speedStep 调速
+	//   由 BattleScene 全灭快进链驱动 + FRAME/SPEED 叠加层, F1=退标题) ----
+	var prevStart = false;
+	var prevSelect = false;
+	var prevF1 = false;
+
+	function pollReplayKeys() {
+		var kb = kd.core.Config.keyBindings[0];
+		var st = hxd.Key.isDown(kb[10]);
+		var sel = hxd.Key.isDown(kb[9]);
+		var f1 = hxd.Key.isDown(hxd.Key.F1);
+		if( st && !prevStart ) battle.pauseLogic = !battle.pauseLogic;
+		if( sel && !prevSelect && battle.pauseLogic ) {
+			battle.pauseLogic = false;
+			battle.tick(1 / 60); // 暂停中步进 1 tick
+			battle.pauseLogic = true;
+		}
+		if( f1 && !prevF1 ) game.gotoTitle();
+		prevStart = st; prevSelect = sel; prevF1 = f1;
+	}
+
 	public function tick() {
 		// 原版状态 10 / 状态 12: 准备期与结算期封锁人类与CPU输入设备
 		kd.core.Battle.inputLock = (phase == 0 || phase >= 2 || battle.battle.victoryPending || battle.battle.finished);
+		if( game.replayMode ) pollReplayKeys();
 		if( phase == 0 ) {
 			readyTick++;
 			if( holdReady ) readyTick = 20; // 定在 READY? 亮相位 (20/10=2 偶数亮)
@@ -188,6 +213,8 @@ class BattleState extends h2d.Object {
 			if( winTick >= WIN_LEN ) {
 				if( winVeil != null ) winVeil.visible = false;
 				if( winText != null ) winText.visible = false;
+				// F4 回放终局 → 直回标题 (C F1 退链; 回放无编成向导, 不进模式结算流)
+				if( game.replayMode ) { game.gotoTitle(); return; }
 				if( game.mode == 0 || game.mode == 4 ) {
 					phase = 4;
 					showEndMenu();
@@ -275,6 +302,12 @@ class BattleState extends h2d.Object {
 	}
 
 	public function cleanup() {
+		// F3 录像收尾 (C sub_484175 close): 冲刷流→Replay.bin; F4 回放状态复位
+		if( game != null ) {
+			game.finishRecording();
+			game.replayMode = false;
+			game.pendingReplay = null;
+		}
 		if( endMenuRoot != null ) {
 			endMenuRoot.remove();
 			endMenuRoot = null;

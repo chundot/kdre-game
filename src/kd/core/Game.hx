@@ -68,6 +68,18 @@ class Game {
 	public var storyEditIdx:Int = 0;
 	public var storySelectPhase:Int = -1;
 
+	// ---- F3 录像 / F4 回放 (C dword_4B9978 armed / dword_4B9974 replaying) ----
+	public var recordArmed:Bool = false;
+	public var replayMode:Bool = false;
+	public var pendingReplay:kd.parsers.ReplayFile = null;  // F4 载入待放
+	public var recording:kd.parsers.ReplayFile = null;      // 录制中头+快照
+	public var recorder:kd.parsers.ReplayFile.ReplayRecorder = null;   // 录制中输入流累积
+
+	// 限时横幅 (sub_48E8B8: 120 tick 画面下缘提示条)
+	var bannerObj:h2d.Object = null;
+	var bannerTick:Int = 0;
+	static inline var BANNER_LEN = 120;
+
 	/**
 	 * 人数向导开始时恢复原版缺省: 未进相位 4/5 直接开战 → 每人一队
 	 * (C +116==1 向导 L41682-41687, 默认 4 人 = 1v1v1v1); 进相位 4/5 才合并队伍。
@@ -206,7 +218,176 @@ class Game {
 			}
 		}
 
+		pollFnKeys();
+
+		// 横幅倒计时
+		if( bannerObj != null && --bannerTick <= 0 ) {
+			bannerObj.remove();
+			bannerObj = null;
+		}
+
 		if( stateTick != null ) stateTick();
+	}
+
+	// ---- F3/F4 录像/回放 (C: 标题/菜单期 F3 切录制臂旗, F4 仅标题可回放; 战斗中拒绝) ----
+
+	/** 原版横幅真文案 (KD.exe 数据段 word_4B33D4/4B3400/4B342C/4B3450/4B08EC) */
+	public static inline var BAN_REC_ON = "リプレイデータの　ほぞんを　かいしします";
+	public static inline var BAN_REC_OFF = "リプレイデータの　ほぞんを　やめました";
+	public static inline var BAN_REC_DENY = "げんざいは　へんこうできません";
+	public static inline var BAN_PLAY_DENY = "タイトルがめんいがいでは　さいせいできません";
+	public static inline var BAN_LOAD_FAIL = "ファイルの　ロードに　しっぱいしました";
+
+	public function banner(msg:String) {
+		if( bannerObj != null ) bannerObj.remove();
+		bannerObj = new h2d.Object(s2d);
+		var w = msg.length * 8;
+		var bg = new h2d.Graphics(bannerObj);
+		bg.beginFill(0x000000, 0.85);
+		bg.drawRect(0, 0, w + 8, 12);
+		bg.endFill();
+		kd.ui.KFont.drawText(bannerObj, 4, 2, msg);
+		bannerObj.x = Std.int((320 - w - 8) / 2);
+		bannerObj.y = 224;
+		bannerTick = BANNER_LEN;
+	}
+
+	var prevF3 = false;
+	var prevF4 = false;
+
+	function pollFnKeys() {
+		var f3 = hxd.Key.isDown(hxd.Key.F3);
+		var f4 = hxd.Key.isDown(hxd.Key.F4);
+		if( f3 && !prevF3 ) onF3();
+		if( f4 && !prevF4 ) onF4();
+		prevF3 = f3;
+		prevF4 = f4;
+	}
+
+	function onF3() {
+		// C: 战斗状态 (10/11/12 系) 拒绝 → 「げんざいは　へんこうできません」
+		if( Std.isOfType(stateObj, kd.ui.BattleState) ) {
+			banner(BAN_REC_DENY);
+			return;
+		}
+		recordArmed = !recordArmed;
+		if( !recordArmed ) cancelRecording();
+		banner(recordArmed ? BAN_REC_ON : BAN_REC_OFF);
+	}
+
+	function onF4() {
+		// C: F4 仅标题画面受理
+		if( !Std.isOfType(stateObj, kd.ui.TitleState) ) {
+			banner(BAN_PLAY_DENY);
+			return;
+		}
+		startReplayLoad();
+	}
+
+	/** 载入 Replay.bin: 优先 localStorage 内本场录制副本, 其次 KD/Replay.bin, 都没有则弹文件选择 */
+	function startReplayLoad() {
+		#if js
+		var stash = js.Browser.window.localStorage.getItem("kd_replay_bin");
+		if( stash != null ) {
+			try {
+				var bytes = haxe.crypto.Base64.decode(stash);
+				if( tryStartReplay(bytes) ) return;
+			} catch( e:Dynamic ) {}
+		}
+		kd.res.Kd.fetch("Replay.bin", bytes -> {
+			if( bytes != null && tryStartReplay(bytes) ) return;
+			pickReplayFile();
+		}, true);
+		#else
+		banner(BAN_LOAD_FAIL);
+		#end
+	}
+
+	#if js
+	function pickReplayFile() {
+		var input = js.Browser.document.createInputElement();
+		input.type = "file";
+		input.accept = ".bin";
+		input.onchange = function(_) {
+			var file = input.files[0];
+			if( file == null ) return;
+			var reader = new js.html.FileReader();
+			reader.onload = function(_) {
+				var bytes = haxe.io.Bytes.ofData(reader.result);
+				if( !tryStartReplay(bytes) ) banner(BAN_LOAD_FAIL);
+			};
+			reader.readAsArrayBuffer(file);
+		};
+		input.click();
+	}
+	#end
+
+	function tryStartReplay(bytes:haxe.io.Bytes):Bool {
+		var rp = kd.parsers.ReplayFile.parse(bytes);
+		if( rp == null ) { banner(BAN_LOAD_FAIL); return false; }
+		pendingReplay = rp;
+		replayMode = true;
+		applyReplayGlobals(rp);
+		gotoBattle();
+		return true;
+	}
+
+	/** C sub_484723 读侧: 头字段直写全局 (byte_4B9985..4B99CD + 队色表) */
+	public static final MODE_TO_C = [0, 1, 3, 4, 2];   // remake→C (+116): 生存2↔3, 勝抜き3↔4, 七面4↔2
+	public static final MODE_FROM_C = [0, 1, 4, 2, 3];
+
+	function applyReplayGlobals(rp:kd.parsers.ReplayFile) {
+		mode = rp.mode >= 0 && rp.mode <= 4 ? MODE_FROM_C[rp.mode] : 0;
+		stageId = rp.stage > 0 ? rp.stage : 1;
+		participants = rp.slotCount;
+		players = rp.providerCount;
+		kd.core.StoryData.finalSetup = rp.setup;
+		survivalDifficulty = rp.difficulty;
+		Config.weaponCount = rp.weaponCount;
+		if( rp.weaponProbs.length == 14 )
+			for( i in 0...14 ) Config.weaponPoints[i] = rp.weaponProbs[i];
+		// 旗标 byte_4B99C8..CD → Config (写序 = friendlyFire/comboMove/terrainDamage/deathTerrain/itemSpawn/sameChar)
+		Config.friendlyFire = rp.flags[0] != 0;
+		Config.comboMove = rp.flags[1] != 0;
+		Config.terrainDamage = rp.flags[2] != 0;
+		Config.deathTerrainMode = rp.flags[3];
+		Config.itemSpawn = rp.flags[4] != 0;
+		Config.sameChar = rp.flags[5] != 0;
+	}
+
+	/** 战斗开始时由 BattleScene 调用: 挂录制器 (armed 且非回放) */
+	public function beginRecording(rp:kd.parsers.ReplayFile) {
+		recording = rp;
+		recorder = new kd.parsers.ReplayFile.ReplayRecorder(rp.providerCount);
+	}
+
+	/** 离开战斗状态时调用: 冲刷录制 → localStorage + 下载 Replay.bin (C sub_484175 close) */
+	public function finishRecording() {
+		if( recorder == null ) return;
+		recorder.finish();
+		if( recording != null ) {
+			recording.providers = recorder.providers;
+			var bytes = recording.write();
+			#if js
+			try {
+				js.Browser.window.localStorage.setItem("kd_replay_bin", haxe.crypto.Base64.encode(bytes));
+			} catch( e:Dynamic ) {}
+			var blob = new js.html.Blob([bytes.getData()], { type: "application/octet-stream" });
+			var url = js.html.URL.createObjectURL(blob);
+			var a = js.Browser.document.createAnchorElement();
+			a.href = url;
+			a.download = "Replay.bin";
+			a.click();
+			js.html.URL.revokeObjectURL(url);
+			#end
+		}
+		recorder = null;
+		recording = null;
+	}
+
+	function cancelRecording() {
+		recorder = null;
+		recording = null;
 	}
 
 	public function switchTo(obj:h2d.Object, tick:Void->Void) {

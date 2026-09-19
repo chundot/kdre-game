@@ -4515,6 +4515,73 @@ class BatchFixTest {
 			keep.apply(); // 还原现场
 		}
 
+		// 111. Replay.bin (sub_483B1D 写 / sub_484723 读): 头 + 50B 快照 + RLE 流 + provider 回放
+		{
+			var rp = new kd.parsers.ReplayFile();
+			rp.seed = 0x12345678;
+			rp.slotCount = 2;
+			rp.providerMap = [0];
+			rp.teamCount = 2;
+			rp.mode = 0; rp.setup = 1; rp.difficulty = 2; rp.stage = 5;
+			rp.weaponCount = 4;
+			rp.weaponProbs = kd.core.Config.weaponPoints.copy();
+			rp.flags = [1, 0, 1, 2, 1, 0];
+			rp.teamPals = [7, 6, 5, 4, 3, 2, 1, 0];
+			var sf = new kd.parsers.ReplayFile.ReplayFighter();
+			sf.name = "くにお"; sf.charId = 0; sf.level = 9; sf.skinId = 1; sf.type = 0;
+			sf.stats = [200, 10, 11, 12, 13, 14, 15, 16, 17, 18, 210, 0];
+			sf.specials = [0x12, 0x34, 0x56];
+			sf.team = 0; sf.palette = 0; sf.hp16 = 200; sf.bossType = 0; sf.human = 1;
+			var sf2 = new kd.parsers.ReplayFile.ReplayFighter();
+			sf2.name = "りき"; sf2.charId = 1; sf2.level = 9; sf2.skinId = 2; sf2.type = 3;
+			sf2.stats = [180, 20, 21, 22, 23, 24, 25, 26, 27, 28, 190, 0];
+			sf2.team = 1; sf2.palette = 1; sf2.hp16 = 180; sf2.bossType = 0; sf2.human = 0;
+			rp.fighters = [sf, sf2];
+			// 录制流: dir=4 持续 40 tick 后中立; A 于 t3..5 按下; C 常按
+			var rec = new kd.parsers.ReplayFile.ReplayRecorder(1);
+			for( t in 0...80 ) rec.tick(0, t < 40 ? 4 : 1, t >= 3 && t <= 5, false, true, false);
+			rec.finish();
+			rp.providers = rec.providers;
+
+			var bytes = rp.write();
+			check("bin 头 = KD_Replay_File\\0 + ver3", bytes.getString(0, 14) == "KD_Replay_File"
+				&& bytes.get(14) == 0 && bytes.get(15) == 3);
+			check("bin 头: seed@16 / slots@20 / providers@21 / map@22",
+				bytes.getInt32(16) == 0x12345678 && bytes.get(20) == 2 && bytes.get(21) == 1 && bytes.get(22) == 0);
+			check("bin 头: mode/setup/stage @24..27", bytes.get(24) == 0 && bytes.get(25) == 1
+				&& bytes.get(26) == 2 && bytes.get(27) == 5 && bytes.get(28) == 4);
+
+			var d = kd.parsers.ReplayFile.parse(bytes);
+			check("bin 往返: 头字段全保真", d != null && d.seed == 0x12345678 && d.slotCount == 2
+				&& d.providerMap.length == 1 && d.providerMap[0] == 0
+				&& d.teamCount == 2 && d.mode == 0 && d.setup == 1 && d.difficulty == 2 && d.stage == 5
+				&& d.weaponCount == 4 && d.weaponProbs.length == 14
+				&& d.flags[0] == 1 && d.flags[3] == 2 && d.teamPals[0] == 7 && d.teamPals[7] == 0);
+			check("bin 往返: 快照50B (名/数值/队/色/boss/human)", d.fighters.length == 2
+				&& d.fighters[0].name == "くにお" && d.fighters[0].stats[1] == 10 && d.fighters[0].stats[10] == 210
+				&& d.fighters[0].team == 0 && d.fighters[0].palette == 0 && d.fighters[0].human == 1
+				&& d.fighters[1].name == "りき" && d.fighters[1].type == 3 && d.fighters[1].human == 0);
+			// 盘上尺寸 = count+16-count%16 (C close; 2 条目→16, 16 条目→32 即整倍数多挂一空块)
+			check("bin 流条目数=16倍数补零", d.providers[0].dirCount.length == 16
+				&& d.providers[0].btnBytes[0].length == 16 && d.providers[0].btnBytes[2].length == 16);
+			// provider 回放: 逐 tick 输出应与录制输入逐 tick 一致 (tick() 后读本 tick 输出)
+			var pv = d.providers[0];
+			pv.prefetch();
+			var okDir = true; var okA = true; var okC = true;
+			for( t in 0...80 ) {
+				pv.tick();
+				if( pv.outDir != (t < 40 ? 4 : 1) ) okDir = false;
+				if( pv.outA != (t >= 3 && t <= 5) ) okA = false;
+				if( !pv.outC ) okC = false;
+			}
+			check("bin 回放: dir/btn 流逐 tick 一致", okDir && okA && okC);
+			// 耗尽 → 中立 (C 流尽输出 neutral)
+			for( t in 0...30 ) pv.tick();
+			check("bin 回放: 流耗尽→中立 dir=1/btn=0", pv.outDir == 1 && !pv.outA && !pv.outC);
+			// 坏头拒绝
+			check("bin 坏头拒绝", kd.parsers.ReplayFile.parse(haxe.io.Bytes.ofString("NOPE")) == null);
+		}
+
 		Battle.inputLock = false;
 
 		var ok = failed == 0;

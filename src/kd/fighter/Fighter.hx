@@ -2,6 +2,7 @@ package kd.fighter;
 
 import kd.fighter.Aids;
 import kd.fighter.SeqTable;
+import kd.core.Rnd;
 
 /**
  * Fighter — 战斗个体。
@@ -33,6 +34,8 @@ class Fighter {
 	public var specialOverlay:Bool = false;    // +212 (0=基础库, 1=流派专属库)
 	public var type:Int = 0;                   // +195 流派 0..4
 	public var bossType:Int = 0;               // +188 (0=普通, 1=美铃, 2=双截龙)
+	public var skinId:Int = 0;                 // CharData Skin 列 (+498 覆盖键; 回放快照用)
+	public var palette:Int = 0;                // 编成时调色板桶 (回放快照 +194)
 	public var holdPartner:Null<Fighter> = null; // +288 背负/举起 (64 链搬运者侧)
 	public var carriedBy:Fighter = null;   // +292 被举 (头顶 24px 同步 sub_417780)
 	public var glueTo:Fighter = null;      // 73 挣脱期吸附引用 (+304 保留而 +292 已清, L15518-15520)
@@ -233,6 +236,7 @@ class Fighter {
 	public function setChar(def:kd.parsers.Types.CharacterDef, idx:Int, styleBonus:Bool = true) {
 		name = def.name;
 		charId = idx;
+		skinId = def.skinId;
 		type = def.typeId;
 		maxHp = def.hp;
 		hp = def.hp;
@@ -437,7 +441,7 @@ class Fighter {
 				input.pressedA = input.pressedB = input.pressedC = false;
 				if( brain != null ) input.aDown = input.bDown = false;
 			} else if( brain == null ) {
-				taunt(Std.random(3) + 1);
+				taunt(Rnd.n(3) + 1);
 			}
 		}
 
@@ -2798,7 +2802,7 @@ class Fighter {
 		var vicAid = Aids.HELD_AIR;
 		if( bossType == 1 ) {
 			// 与 grab() 同链 (sub_41B6F5 唯一受害配对点): 美铃 rand%2 → 86/87
-			atkAid = Std.random(2) == 0 ? Aids.MATE_THROW : Aids.GRAB_MOUNT;
+			atkAid = Rnd.n(2) == 0 ? Aids.MATE_THROW : Aids.GRAB_MOUNT;
 			vicAid = atkAid == Aids.MATE_THROW ? Aids.MATE_HELD : Aids.HELD_AIR;
 		} else if( bossType == 2 || bossType == 3 ) {
 			atkAid = Aids.KUBIKARI_THROW;
@@ -2956,7 +2960,7 @@ class Fighter {
 		171, 172, 173, 180, 183, 184, 185, 186, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198
 	];
 	function kickThrowVariant(air:Bool):Int {
-		if( hasSkill(0x46) ) return KICK_THROW_RAND[Std.random(KICK_THROW_RAND.length)];
+		if( hasSkill(0x46) ) return KICK_THROW_RAND[Rnd.n(KICK_THROW_RAND.length)];
 		if( air ) {
 			if( hasSkill(0x1E) ) return 172; // 30 もずおとししゅーと
 			if( hasSkill(0x32) ) return 184; // 50 あっしゅくしゅーと
@@ -4148,7 +4152,7 @@ class Fighter {
 		var vicAid = (atkAid == Aids.THROW_HOLDON) ? Aids.HELD_GROUND : Aids.HELD_AIR;
 		if( bossType == 1 ) {
 			// C sub_41B6F5 L19969: 美铃 rand%2 → 86 同伴投链 (受害 87), 否则 57 (美铃不走背后 58)
-			atkAid = Std.random(2) == 0 ? Aids.MATE_THROW : Aids.GRAB_MOUNT;
+			atkAid = Rnd.n(2) == 0 ? Aids.MATE_THROW : Aids.GRAB_MOUNT;
 			vicAid = atkAid == Aids.MATE_THROW ? Aids.MATE_HELD : Aids.HELD_AIR;
 		} else if( bossType == 2 || bossType == 3 ) {
 			atkAid = Aids.KUBIKARI_THROW;

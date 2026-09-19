@@ -50,6 +50,7 @@ class AutoTest {
 
 	static function run3(mapData:kd.parsers.Types.StageMapData) {
 		// 构造战斗 (无渲染): 挂接真实 Stage01 地形表
+		kd.core.Rnd.initRandom(); // 战斗域确定性 RNG — 测试取随机种, 回放路径用文件种
 		var battle = new Battle();
 		battle.viewW = 496;
 		battle.map = new kd.stage.StageMap(mapData, mapData.widthInTiles * 8);

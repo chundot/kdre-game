@@ -24,6 +24,9 @@ class Battle {
 	public var stage:kd.stage.StageView;      // 渲染视图 (相机用)
 	public var tick:Int = 0;
 	public var finished:Bool = false;
+	// F3 录像 (C manager 录制器): 槽位号→provider 号映射; 非录制中 = null
+	public var recorder:kd.parsers.ReplayFile.ReplayRecorder = null;
+	public var recProvOf:Array<Int> = null;
 	public var winnerTeam:Int = -1;
 	public var onFinish:(Int)->Void = null;   // 胜利队伍回调
 	public var victoryPending:Bool = false;   // 终局姿势窗口 (sub_448929 L40812-40863: 全员入 81 才转结算)
@@ -213,7 +216,7 @@ class Battle {
 		var cand:Array<Int> = [];
 		for( k in 0...22 ) {
 			var type = k + 1;
-			if( noHeavy && k >= 7 && k <= 13 && Std.random(2) == 0 ) continue;
+			if( noHeavy && k >= 7 && k <= 13 && Rnd.n(2) == 0 ) continue;
 			if( noWeapon && (type == 16 || type == 17) ) continue;
 			if( !hasDuo && type == 21 ) continue;
 			cand.push(type);
@@ -225,7 +228,7 @@ class Battle {
 			var g = map.groundPx(xPx, yPx);
 			if( g != kd.stage.StageMap.PIT && g != kd.stage.StageMap.WALL ) gz = g;
 		}
-		items.push({ x: f.wx / 100.0, y: f.wy / 100.0, z: gz, type: cand[Std.random(cand.length)], age: 0 });
+		items.push({ x: f.wx / 100.0, y: f.wy / 100.0, z: gz, type: cand[Rnd.n(cand.length)], age: 0 });
 	}
 
 	/** 近距索敌 (sub_456B0D a3=1, 45247-45250): |dx|≤16 |dy|≤5 |dz|≤4, 首个命中即返回 */
@@ -268,7 +271,7 @@ class Battle {
 			case 5: f.punch += 15 * v5; msg = 6; // PUNCH Up!!
 			case 6: f.thw += 15 * v5; msg = 7; // THROW Up!!
 			case 7: // HP ±64v 各 50% (21088-21097) → HP Up!!/Down!!
-				var up = Std.random(2) == 0;
+				var up = Rnd.n(2) == 0;
 				f.healHp((up ? 64 : -64) * v5);
 				msg = up ? 8 : 9;
 			case 8, 9, 10, 11, 12, 13: f.healHp(Std.int(255 * 100 * (it.type - 7) / 7 / 100)); msg = 8; // HP Up!! (21188)
@@ -281,7 +284,7 @@ class Battle {
 			case 17: f.wt += 15 * v5; msg = 12; // WEAPON THROW Up!!
 			case 18: { f.punch += 10 * v5; f.kick += 10 * v5; f.thw += 10 * v5; f.weapon += 10 * v5; } msg = 13; // ALL ATTACK Up!!
 			case 19: // 3(或开武器数 4)选一 +15 → 对应文字 6/5/7/11 (L21133-21147)
-				var k = Std.random(kd.core.Config.weaponCount > 0 ? 4 : 3);
+				var k = Rnd.n(kd.core.Config.weaponCount > 0 ? 4 : 3);
 				if( k == 0 ) { f.punch += 15 * v5; msg = 6; }
 				else if( k == 1 ) { f.kick += 15 * v5; msg = 5; }
 				else if( k == 2 ) { f.thw += 15 * v5; msg = 7; }
@@ -289,10 +292,10 @@ class Battle {
 			case 20: f.jmp += 10 * v5; msg = 14; // JUMP Up!!
 			case 21: { // 复活同队 AID==80 死体 (sub_4659A5 51183-51222 满状态重置)
 				var deads = fighters.filter(t -> t != f && t.dead && t.actionId == Aids.DEAD_GONE && t.team == f.team);
-				if( deads.length > 0 ) { var d = deads[Std.random(deads.length)]; d.revive(d.maxHp); }
+				if( deads.length > 0 ) { var d = deads[Rnd.n(deads.length)]; d.revive(d.maxHp); }
 			}
 			case 22: { // 全属性 ±(15/10) 毒/药双效 (21156-21182) → ALL Up!!/Down!!
-				var good = Std.random(2) == 0;
+				var good = Rnd.n(2) == 0;
 				var a = good ? 15 : -15;
 				var b = good ? 10 : -10;
 				f.punch += a; f.kick += a; f.thw += a; f.weapon += a; f.defense += a;
@@ -368,10 +371,10 @@ class Battle {
 	public function randomGroundCell():{ x:Int, y:Int } {
 		var wpx = fieldWidth(), dpx = fieldDepth();
 		for( tries in 0...64 ) {
-			var xp = 40 + Std.random(wpx - 80);
+			var xp = 40 + Rnd.n(wpx - 80);
 			var d2 = dpx - 20;
 			if( d2 < 1 ) d2 = 1;
-			var yp = 10 + Std.random(d2);
+			var yp = 10 + Rnd.n(d2);
 			var g = map != null && map.data != null ? map.groundPx(xp, yp) : 0;
 			if( g != kd.stage.StageMap.PIT && g != kd.stage.StageMap.WALL ) return { x: xp * 100, y: yp * 100 };
 		}
@@ -665,12 +668,20 @@ class Battle {
 
 		// 1. 输入采样 + 意图/状态逻辑 (CPU 的 input 由 CpuBrain 填充; sub_402C05)
 		// 败者死亡链照常走完 (78/79→80 掉落/消滅, 见下方 finished 早退注释); 胜者由 81 姿势锁输入
+		var fi = 0;
 		for( f in fighters ) {
 			if( f.playerIdx >= 0 && f.input != null && f.brain == null ) {
+				// C provider 恒流设备输入 (录制点 = provider 输出), READY/结算锁只门控 fighter 消费侧
+				f.input.sample();
 				if( inputLock ) f.input.reset();
-				else f.input.sample();
+				// F3 录像: provider 输出 → RLE 流 (sub_4844AE 对偶)
+				if( recorder != null && recProvOf != null ) {
+					var pi = fi < recProvOf.length ? recProvOf[fi] : -1;
+					if( pi >= 0 ) recorder.tick(pi, f.input.rawDir, f.input.rawA, f.input.rawB, f.input.rawC, f.input.rawSel);
+				}
 			}
 			f.tick();
+			fi++;
 			if( f.catchTimer > 0 ) f.catchTimer--; // +222 接击窗口 (L10801-10811)
 		}
 
@@ -739,7 +750,7 @@ class Battle {
 				respawnQueue.splice(i, 1);
 				if( onSurvivalRespawn != null ) onSurvivalRespawn(entry.f);
 				entry.f.revive(entry.f.maxHp);
-				placeFighter(entry.f, Std.int(60 + Math.random() * ((stage != null ? stage.stageW : 496) - 120)));
+				placeFighter(entry.f, 60 + Rnd.n((stage != null ? stage.stageW : 496) - 120));
 				entry.f.hitStop = 40;
 				entry.f.invuln = 120;
 			}
@@ -795,7 +806,7 @@ class Battle {
 		// 受害 +469≠0 (美铃受害 +188==1 另需 rand%3≥2) → 攻方翻面→98 收尾, 受害强制 →112 飞行体
 		// (+242=40%×投 延迟伤害, +304=攻方, +440=攻方槽); 不合格 → +264 中和 83 走普通命中
 		if( atk.actionId == Aids.BOSS_COMBO && atk.forcedVictimAid == Aids.COUNTER_VICTIM ) {
-			if( tgt.counterStock != 0 && (tgt.bossType != 1 || Std.random(3) >= 2) ) {
+			if( tgt.counterStock != 0 && (tgt.bossType != 1 || Rnd.n(3) >= 2) ) {
 				var preFacing = atk.facing; // a3+12 = 命中时攻方面向 (翻面前捕获)
 				atk.facing = -atk.facing; // +424=(+424==0) 翻面 (98 t1 再翻一次, 净面向受害)
 				atk.holding = tgt;        // +304 = 受害
@@ -866,7 +877,7 @@ class Battle {
 		if( atk.actionId == Aids.AIR_KICK_DASH && atk.hasSkill(6) ) {
 			var hasX = atk.input != null && (atk.input.left || atk.input.right);
 			var hasUp = atk.input != null && atk.input.up;
-			if( hasX || hasUp || (atk.brain != null && Math.random() < 0.5) ) {
+			if( hasX || hasUp || (atk.brain != null && Rnd.chance(0.5)) ) {
 				atk.stateArg0 = 1;
 				atk.setState(Aids.TORNADO_ATTACK);
 				var vx = 200 * atk.facing;
@@ -891,7 +902,7 @@ class Battle {
 		// sub_41261C 直扣 rand%10+1 (无反应) + 待执行 34 (+436=(a3+12==0) → 反向) = 反向撞飞
 		// (34 入场 ±200/-500/g40; 复刻缺此支时 135 冲满 240 tick 才停)
 		if( atk.actionId == Aids.CONVULSE ) {
-			atk.hp -= Std.random(10) + 1;
+			atk.hp -= Rnd.n(10) + 1;
 			if( atk.hp < 0 ) atk.hp = 0;
 			if( atk.hp == 0 ) atk.ko();
 			var launchDir = (tgt.wx - atk.wx) * atk.facing <= 0 ? atk.facing : -atk.facing;
@@ -1619,15 +1630,15 @@ class Battle {
 		}
 		if( brain.combineTimer > 0 && brain.combineFocus == inviter
 			&& ((kind == 1 && brain.mode == 6) || (kind == 2 && brain.mode == 7)) ) {
-			best.taunt(132 + Std.random(2)); // あわてんな/わかってる
+			best.taunt(132 + Rnd.n(2)); // あわてんな/わかってる
 			return best;
 		}
 		if( brain.combineTimer > 0 && brain.combineFocus != null && brain.combineFocus != inviter
 			&& (brain.mode == 6 || brain.mode == 7 || brain.mode == 8) ) {
-			best.taunt(130 + Std.random(2)); // ムリ/ヤダ
+			best.taunt(130 + Rnd.n(2)); // ムリ/ヤダ
 			return null;
 		}
-		best.taunt(128 + Std.random(2)); // ＯＫ/りょうかい
+		best.taunt(128 + Rnd.n(2)); // ＯＫ/りょうかい
 		brain.setCombineInvite(inviter, kind);
 		if( inviter.brain != null ) inviter.brain.setCombineIssuer(best, kind);
 		return best;
@@ -1640,7 +1651,7 @@ class Battle {
 			var br = t.brain;
 			if( br.combineFocus == inviter && (br.mode == 6 || br.mode == 7 || br.mode == 8) ) {
 				br.clearCombineInvite();
-				t.taunt(128 + Std.random(2));
+				t.taunt(128 + Rnd.n(2));
 			}
 		}
 		if( inviter.brain != null ) inviter.brain.clearCombineInvite();
@@ -1689,7 +1700,7 @@ class Battle {
 			pool.push(t);
 		}
 		if( pool.length == 0 ) return null;
-		return pool[Std.random(pool.length)];
+		return pool[Rnd.n(pool.length)];
 	}
 
 	/** 查找最近的存活敌方斗士 */
@@ -1867,24 +1878,24 @@ class Battle {
 
 		switch( pat ) {
 			case 0: // SHOOT1: 普通球
-				w.y = (24 + Std.int(Math.random() * 56)) * 100;
+				w.y = (24 + Rnd.n(Std.int(56))) * 100;
 				w.vx = 500 * dirS;
 				w.vy = 0; w.vz = 0; w.az = 0;
 				w.dmg = 50;
 				kd.res.SoundBank.playSe("Special04");
 			case 1: // SHOOT2: 贯通球
-				w.y = (24 + Std.int(Math.random() * 56)) * 100;
+				w.y = (24 + Rnd.n(Std.int(56))) * 100;
 				w.vx = 650 * dirS;
 				w.vy = 0; w.vz = 0; w.az = 0;
 				w.dmg = 50;
 				w.piercing = true;
 				kd.res.SoundBank.playSe("Dash");
 			case 2: // SHOOT3: 坚果球 (高空重力下砸)
-				w.y = (24 + Std.int(Math.random() * 56)) * 100;
+				w.y = (24 + Rnd.n(Std.int(56))) * 100;
 				w.z = -9200;
 				w.vx = 750 * dirS;
-				w.vy = Std.int(Math.random() * 100) - 50;
-				w.vz = -(Std.int(Math.random() * 10) + 1) * 30;
+				w.vy = Rnd.n(Std.int(100)) - 50;
+				w.vz = -(Rnd.n(Std.int(10)) + 1) * 30;
 				w.az = 30;
 				w.dmg = 75;
 				kd.res.SoundBank.playSe("Jump");
@@ -1893,7 +1904,7 @@ class Battle {
 				w.z = -1200;
 				w.vx = 150 * dirS;
 				w.ax = 30 * dirS;
-				var up = (Std.random(2) == 0);
+				var up = (Rnd.n(2) == 0);
 				w.vy = (up ? 300 : -300);
 				w.ay = (up ? -20 : 20);
 				w.vz = 0; w.az = 0;
@@ -1901,11 +1912,11 @@ class Battle {
 				w.piercing = true;
 				kd.res.SoundBank.playSe("Dash");
 			default: // SHOOT5: 压缩球 (高空超高速重击压杀)
-				w.y = (24 + Std.int(Math.random() * 56)) * 100;
+				w.y = (24 + Rnd.n(Std.int(56))) * 100;
 				w.z = -9200;
 				w.vx = 500 * dirS;
-				w.vy = Std.int(Math.random() * 100) - 50;
-				w.vz = -(Std.int(Math.random() * 10) + 1) * 30;
+				w.vy = Rnd.n(Std.int(100)) - 50;
+				w.vz = -(Rnd.n(Std.int(10)) + 1) * 30;
 				w.az = 30;
 				w.dmg = 150;
 				w.hitType = 11; // 强压重击
@@ -1928,7 +1939,7 @@ class Battle {
 					if( targets == null || targets.length == 0 ) break;
 					var slot = trig.targetSlot;
 					if( slot == 0 ) {
-						slot = Std.random(targets.length) + 1;
+						slot = Rnd.n(targets.length) + 1;
 					}
 					var tgt = null;
 					if( slot > 0 && slot <= targets.length ) {
