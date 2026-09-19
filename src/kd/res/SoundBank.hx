@@ -18,10 +18,10 @@ class SoundBank {
 	public static var bgmVolume = 1.0;
 	public static var seVolume = 1.0;
 
-	/** SE 播放 (KD/Sound/{name}.wav) */
-	public static function playSe(name:String) {
+	/** SE 播放 (KD/Sound/{name}.wav); volMul = 演示脚本音量% (cmd16 op3) */
+	public static function playSe(name:String, ?volMul:Float = 1.0) {
 		if( muted ) return;
-		ensure("Sound/" + name + ".wav", s -> s.play(false, seVolume, null, null));
+		ensure("Sound/" + name + ".wav", s -> s.play(false, seVolume * volMul, null, null));
 	}
 
 	/** BGM 播放 (KD/BGM/{name}.wav); 同名不重启; 404 时回退 Stage00 */

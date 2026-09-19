@@ -56,6 +56,26 @@ class DemoPlayer extends h2d.Object {
 	var actors:Array<Actor> = [];
 	var camX:Float = 0; // cmd34 显式设置 (sub_486947), 默认 0
 	var camY:Float = 0;
+	// cmd15 字幕窗使能 (demo+1292, sub_48E0D0): 0 → 窗体隐藏且打字机暂停
+	var winEnable:Int = 1;
+	// cmd20 arg2: 非 0 → 白幕渐变 (默认黑)
+	var fadeColor:Int = 0;
+	// cmd39 BGM 渐变 (sub_440CD0): mode1=淡出 mode2=淡入, 按 ticks 线性调 bgmChannel.volume
+	var bgmFadeMode = 0; var bgmFadeTotal = 0; var bgmFadeLeft = 0;
+	// 调色板对象槽 (sub_4A0B26 作用的 4952720 段): 资源按 #INIT 声明序注册; CopyPalettes 克隆, cmd32 改写
+	var demoPals:Array<ColorPalette> = [];
+	var palVer:Array<Int> = [];               // 槽版本号 — cmd32 写入后重建引用贴图
+	var palDecls:Array<{ op:String, a:Int, b:Int }> = []; // 声明序: "cg"|"bg"|"back"|"copy"
+	var bgPal:ColorPalette = null;
+	var backPals:Array<ColorPalette> = [];
+	var patSourceBmp:BMPImage = null;         // LoadBmp 原图 (cmd32 改写调色板后重建 tile 用)
+	var bgPalSlot:Int = -1;                   // LoadBmp 调色板注册到的槽号
+	var bgPalVerUsed:Int = -1;                // 已渲染所用槽版本
+	// cmd27 特效槽 (sub_442863): {x,y,type} 极简近似渲染
+	var fxs:Array<{ x:Float, y:Float, type:Int, tick:Int }> = [];
+	var fxGfx:h2d.Graphics;
+	var shadowG:h2d.Graphics;                 // cmd28 影子层 (精灵之下)
+	var dialogOn = false;                     // 字幕内容标志 (cmd14/19); 可见性 = dialogOn && winEnable
 	var backBmps:Array<h2d.Bitmap> = [];
 	// EntryPat 全局帧表: 帧 id = 声明序累加 (cmd1 帧号即全局 id), op = 切片源 tile
 	var frames:Array<{ x:Int, y:Int, w:Int, h:Int, op:h2d.Tile }> = [];
@@ -82,7 +102,7 @@ class DemoPlayer extends h2d.Object {
 	public var onNextDemo:String->Void = null;
 	/** A/ESC 快进脚本 (故事演示用); 结果演示由宿主驱动节奏 → 关 (C sub_476DC7 门)。 */
 	public var allowSkip:Bool = true;
-	/** 原版 dword_4B9AEC 起的共享 v0.. 变量；多个 actor 与连续故事演示共用。 */
+	/** 原版 dword_4B9AEC 起的共享 v0..v8 变量 (9 槽)；多个 actor 与连续故事演示共用。 */
 	public var demoVars:Array<Int>;
 	var pendingLoads = 0;
 	var started = false;
@@ -90,8 +110,8 @@ class DemoPlayer extends h2d.Object {
 	public function new(scriptName:String, ?vars:Array<Int>, ?parent:h2d.Object) {
 		super(parent);
 		this.scriptName = scriptName;
-		demoVars = vars == null ? [0, 0, 0, 0, 0, 0, 0, 0] : vars;
-		while( demoVars.length < 8 ) demoVars.push(0);
+		demoVars = vars == null ? [for( i in 0...9 ) 0] : vars;
+		while( demoVars.length < 9 ) demoVars.push(0); // dword_4B9AEC 起共享 v0..v8 共 9 槽
 	}
 
 	public function loadAndStart() {
@@ -219,8 +239,8 @@ class DemoPlayer extends h2d.Object {
 			switch( section ) {
 				case "INIT":
 					switch( tok[0] ) {
-						case "LoadBmp": bgPath = path(tok[1]);
-						case "LoadBackBmp": backBmpPaths.push(path(tok[1]));
+						case "LoadBmp": bgPath = path(tok[1]); palDecls.push({ op: "bg", a: 0, b: 0 });
+						case "LoadBackBmp": palDecls.push({ op: "back", a: backBmpPaths.length, b: 0 }); backBmpPaths.push(path(tok[1]));
 						case "NextDemoFileName": nextDemo = path(tok[1]);
 						case "BgmFileName": bgmName = tok[1];
 						case "EntryPat":
@@ -238,6 +258,8 @@ class DemoPlayer extends h2d.Object {
 							pendingLibLoads.push({ slot: slot, body: path(tok[2]), tp: path(tok[3]), cg: path(tok[4]),
 								flag: tok.length > 5 ? pi(tok[5]) : 0,
 								face: tok.length > 7 ? path(tok[7]) : null });
+							if( tok[2] != null && StringTools.endsWith(tok[2].toLowerCase(), ".bmp") )
+								palDecls.push({ op: "cg", a: slot, b: 0 });
 						case "LoadCGTP":
 							// LoadCGTP, 槽, TP.dat, CG.dat [,flag] — flag→+25 颜面路径 (0=普通)
 							var slot = pi(tok[1]);
@@ -245,7 +267,8 @@ class DemoPlayer extends h2d.Object {
 							cgLibs[slot] = { body: null, tp: null, cg: null, face: null, flag: 0 };
 							pendingLibLoads.push({ slot: slot, body: null, tp: path(tok[2]), cg: path(tok[3]),
 								flag: tok.length > 4 ? pi(tok[4]) : 0, face: null });
-						case "CopyPalettes": // 调色板拷贝: 复刻侧 Bmp2Tile 各组独立, 跳过
+						case "CopyPalettes": // 调色板槽克隆: CopyPalettes, 源槽, 目标槽 → 载入完成后应用
+							if( tok.length > 2 ) palDecls.push({ op: "copy", a: pi(tok[1]), b: pi(tok[2]) });
 						default:
 					}
 				case "PUT":
@@ -259,6 +282,7 @@ class DemoPlayer extends h2d.Object {
 							dx: tok.length > 5 ? pi(tok[5]) : 0,
 							dy: tok.length > 6 ? pi(tok[6]) : 0,
 							group: group,
+							pal: tok.length > 8 ? pi(tok[8]) : 0, // 第9列 → +85 初始调色板槽
 							name: tok[4].substr(1),
 						};
 						puts.push(p);
@@ -292,10 +316,16 @@ class DemoPlayer extends h2d.Object {
 		}
 		// MAIN 标签缺省 (无 MOVE 段脚本)
 		if( !labels.exists("MAIN") ) labels.set("MAIN", cmds.length);
-		// 第二遍: 解析 *NAME 引用 (cmd11 gosub / cmd17 goto 的目标操作数)
+		// 第二遍: 解析 *NAME 引用 (cmd11 gosub / cmd17 goto 的目标操作数); *this±N = 当前命令号+N
+		var thisRe = ~/^this([+-]\d+)?$/;
 		for( r in labelRefs ) {
 			if( r.ci < cmds.length && r.field < cmds[r.ci].length ) {
-				cmds[r.ci][r.field] = labels.exists(r.name) ? labels.get(r.name) : 0;
+				if( thisRe.match(r.name) ) {
+					var off = thisRe.matched(1);
+					cmds[r.ci][r.field] = r.ci + (off == null ? 0 : Std.parseInt(off));
+				} else {
+					cmds[r.ci][r.field] = labels.exists(r.name) ? labels.get(r.name) : 0;
+				}
 			}
 		}
 		// 绑定 puts 的起始指令 (原版 sub_486B0E 查表)
@@ -417,6 +447,8 @@ class DemoPlayer extends h2d.Object {
 		if( bgPath != null ) {
 			Kd.load(bgPath, b -> Bmp.parse(b), bmp -> {
 				if( bmp != null ) {
+					bgPal = bmp.palette;
+					patSourceBmp = bmp;
 					// LoadBmp 不渲染 (sub_49B9E0 只登记切图源): Opening.bmp 全图是 EntryPat 素材集。
 					// transp=0 → 调色板索引0 透明键; transp=-1 → 不透明切片 (sub_49D318 L76192)
 					patSource = Bmp2Tile.get('demo_bg_$scriptName', bmp, bmp.palette, 0);
@@ -428,6 +460,7 @@ class DemoPlayer extends h2d.Object {
 		for( i => p in backBmpPaths ) {
 			Kd.load(p, b -> Bmp.parse(b), bmp -> {
 				if( bmp != null ) {
+					backPals[i] = bmp.palette;
 					var t = Bmp2Tile.get('demo_back_${scriptName}_$i', bmp, bmp.palette, -1);
 					var bm = new h2d.Bitmap(t, this);
 					// LoadBackBmp 即场景背景 (KK_Result1/3 底图): 首图立即显示, 后续槽由 cmd10 系命令切换
@@ -464,25 +497,11 @@ class DemoPlayer extends h2d.Object {
 	function start() {
 		if( started ) return;
 		started = true;
+		registerPalettes();
 		// EntryPat → 全局帧表: 帧 id = 声明序累加编址 (sub_49D318 L76139: 行优先,
 		// 每行 ceil((图宽-srcX)/w) 列; w/h=-1 取图宽高; num=-1 = floor(图高/h)*floor(图宽/w))。
 		// 渲染 CG id = demo+304(EP0 基址) + cmd1 帧号 → 复刻基址 0, cmd1 帧号即全局帧 id
-		frames = [];
-		if( patSource != null ) {
-			var bw = Std.int(patSource.width), bh = Std.int(patSource.height);
-			for( ep in entryPats ) {
-				var w = ep.w < 0 ? bw : ep.w;
-				var h = ep.h < 0 ? bh : ep.h;
-				if( w <= 0 || h <= 0 ) continue;
-				var cols = Std.int(Math.ceil((bw - ep.x) / w));
-				if( cols < 1 ) cols = 1;
-				var n = ep.num >= 0 ? ep.num : Std.int(bh / h) * Std.int(bw / w);
-				// transp=调色板索引透明键(0=索引0), -1=整块不透明 (L76192-76208)
-				var src = ep.transp < 0 ? patSourceOpaque : patSource;
-				for( i in 0...n )
-					frames.push({ x: ep.x + (i % cols) * w, y: ep.y + Std.int(i / cols) * h, w: w, h: h, op: src });
-			}
-		}
+		buildFrames();
 		// 空白 320x240 背景槽 (sub_49CB92, LoadBmp 不渲染): cmd10 前的唯一底层画面
 		// 置于最底 — LoadBackBmp 底图 (加载期已入列) 与 cmd10 替换图均盖其上
 		base = new h2d.Bitmap(h2d.Tile.fromColor(0xffffff, 320, 240), this);
@@ -493,6 +512,8 @@ class DemoPlayer extends h2d.Object {
 		// cmd8 闪屏覆盖层 (背景之上/精灵之下, ~2 ticks 自清 — BACKFLASH 交替节奏推断)
 		flashG = new h2d.Graphics(this);
 		flashG.visible = false;
+		// cmd28 影子层 (精灵之下); cmd27 特效层在 PUT 循环后创建 (精灵之上)
+		shadowG = new h2d.Graphics(this);
 		// PUT 精灵 → Actor: 位置 x,y 为 1/100 单位 (×100); 锚点偏移 dx,dy 为像素
 		for( p in puts ) {
 			var startCmd = p.cmdStart >= 0 ? p.cmdStart : (labels.exists(p.name) ? labels.get(p.name) : 0);
@@ -503,7 +524,10 @@ class DemoPlayer extends h2d.Object {
 				dx: p.dx, dy: p.dy,
 				frame: -1, wait: 0, // +44 初值 -1 = 未收到 cmd1 前不画本体 (sub_49D318 L69385)
 				flip: false, flip56: false, flip60: false,
-				flag48: 0, charIdx: -1, teamId: -1,
+				charIdx: -1,
+				pal: p.pal, shadow: 0, tileX: false, tileY: false,
+				parX: 100, parY: 100, ovl84: 0,
+				palUsed: -1, palVerUsed: -1, tg: null, bitVFlip: false,
 				hidden: false, frozen: false,
 				gosubCount: 0, gosubTarget: 0, gosubRet: 0, gosubTicks: 0,
 				loopTarget: startCmd, // 255 回 PUT 起始命令 (+16)
@@ -516,6 +540,8 @@ class DemoPlayer extends h2d.Object {
 			buildVisual(a);
 			actors.push(a);
 		}
+		// cmd27 特效层 (精灵之上/幕布之下)
+		fxGfx = new h2d.Graphics(this);
 		// cmd20 黑幕 (64 级 alpha, 精灵之上/字幕之下; sub_457408)
 		fadeB = new h2d.Bitmap(h2d.Tile.fromColor(0x000000, 320, 240), this);
 		fadeB.visible = false;
@@ -529,6 +555,43 @@ class DemoPlayer extends h2d.Object {
 		g.endFill();
 		dialogContainer = new h2d.Object(dialog);
 		dialog.visible = false;
+	}
+
+	/** 调色板对象槽注册 (C: 4952720+8*idx 全局调色板对象): 资源按 #INIT 声明序取首个空槽,
+	 *  CopyPalettes 向显式目标槽写克隆; cmd32 就地改写槽内容 (palVer 版本号触发贴图重建)。 */
+	function registerPalettes() {
+		demoPals = []; palVer = [];
+		var next = 0;
+		function alloc(pal:ColorPalette) {
+			while( next < demoPals.length && demoPals[next] != null ) next++;
+			while( palVer.length <= next ) palVer.push(0);
+			demoPals[next] = pal;
+			next++;
+		}
+		for( d in palDecls ) {
+			switch( d.op ) {
+				case "cg":
+					var lib = d.a < cgLibs.length ? cgLibs[d.a] : null;
+					if( lib != null && lib.body != null ) alloc(lib.body.palette);
+				case "bg":
+					if( bgPal != null ) { bgPalSlot = next; alloc(bgPal); bgPalVerUsed = 0; }
+				case "back":
+					if( d.a < backPals.length && backPals[d.a] != null ) alloc(backPals[d.a]);
+				case "copy":
+					while( demoPals.length <= d.b ) demoPals.push(null);
+					while( palVer.length <= d.b ) palVer.push(0);
+					if( d.a >= 0 && d.a < demoPals.length && demoPals[d.a] != null )
+						demoPals[d.b] = kd.parsers.Palette.clone(demoPals[d.a]);
+				default:
+			}
+		}
+	}
+
+	/** actor 当前调色板 (C +86 槽 → 调色板对象); 无槽/越界 → CG 库自带调色板。 */
+	function palOf(a:Actor):ColorPalette {
+		if( a.pal >= 0 && a.pal < demoPals.length && demoPals[a.pal] != null ) return demoPals[a.pal];
+		var lib = a.libSlot < cgLibs.length ? cgLibs[a.libSlot] : null;
+		return lib != null && lib.body != null ? lib.body.palette : null;
 	}
 
 	function kindOf(p:PutDef):Int {
@@ -545,21 +608,69 @@ class DemoPlayer extends h2d.Object {
 		return 0;
 	}
 
+	/** 帧表构建/重建 (cmd32 改写 LoadBmp 调色板槽后 patSource 换肤 → 全帧 op 换底)。 */
+	function buildFrames() {
+		frames = [];
+		if( patSource == null ) return;
+		var bw = Std.int(patSource.width), bh = Std.int(patSource.height);
+		for( ep in entryPats ) {
+			var w = ep.w < 0 ? bw : ep.w;
+			var h = ep.h < 0 ? bh : ep.h;
+			if( w <= 0 || h <= 0 ) continue;
+			var cols = Std.int(Math.ceil((bw - ep.x) / w));
+			if( cols < 1 ) cols = 1;
+			var n = ep.num >= 0 ? ep.num : Std.int(bh / h) * Std.int(bw / w);
+			// transp=调色板索引透明键(0=索引0), -1=整块不透明 (L76192-76208)
+			var src = ep.transp < 0 ? patSourceOpaque : patSource;
+			for( i in 0...n )
+				frames.push({ x: ep.x + (i % cols) * w, y: ep.y + Std.int(i / cols) * h, w: w, h: h, op: src });
+		}
+	}
+
+	/** actor 用体图 tile (调色板槽+版本入 key — cmd29 换槽 / cmd32 改写后重建)。 */
+	function bodyTileOf(a:Actor, lib:{ body:BMPImage, tp:Array<TilePattern>, cg:Array<CharGraphicFrame>, face:BMPImage, flag:Int }):h2d.Tile {
+		var pal = palOf(a);
+		a.palUsed = a.pal;
+		a.palVerUsed = a.pal >= 0 && a.pal < palVer.length ? palVer[a.pal] : 0;
+		return Bmp2Tile.get('demo_body_${scriptName}_${a.libSlot}_p${a.pal}_v${a.palVerUsed}',
+			lib.body, pal != null ? pal : lib.body.palette, 0);
+	}
+
 	function buildVisual(a:Actor) {
-		if( a.kind == 1 ) {
-			var lib = cgLibs[a.libSlot];
+		if( a.kind >= 1 ) {
+			var lib = a.libSlot < cgLibs.length ? cgLibs[a.libSlot] : null;
 			if( lib != null && lib.body != null && lib.tp != null && lib.cg != null ) {
 				var sp = new FighterSprite(this);
-				sp.bodyTile = Bmp2Tile.get('demo_body_${scriptName}_${a.libSlot}', lib.body, lib.body.palette, 0);
+				sp.bodyTile = bodyTileOf(a, lib);
 				sp.faceTile = lib.face != null ? Bmp2Tile.get('demo_face_${scriptName}_${a.libSlot}', lib.face, lib.face.palette, 0) : null;
 				sp.headTile = null;
 				sp.cgFace = lib.flag == 1; // renderRec+25 → sub_478607 32x16 颜面格
 				sp.faceId = a.charIdx >= 0 ? a.charIdx : 0;
+				// kind≥2 = 角色合成渲染 (sub_4788FA): charIdx(+80) → CharData 的 Face/Head 合成
+				if( a.kind >= 2 && a.charIdx >= 0 ) {
+					var cDef = a.charIdx < kd.res.Assets.chars.length ? kd.res.Assets.chars[a.charIdx] : null;
+					if( cDef != null && kd.res.Assets.faceBmp != null ) {
+						sp.cgFace = false;
+						sp.faceTile = Bmp2Tile.get('face', kd.res.Assets.faceBmp, kd.res.Assets.faceBmp.palette, 0);
+						sp.faceId = cDef.faceId;
+						if( kd.res.Assets.headBmp != null ) {
+							var hp = palOf(a);
+							sp.headTile = Bmp2Tile.get('demo_head_${scriptName}_${a.pal}_v${a.palVerUsed}',
+								kd.res.Assets.headBmp, hp != null ? hp : kd.res.Assets.headBmp.palette, 0);
+							sp.headId = cDef.headId;
+						}
+					}
+				}
 				sp.patterns = lib.tp;
 				sp.setFrame(lib.cg[0]);
 				a.sp = sp;
 				return;
 			}
+		}
+		// +64/+68 平铺 → TileGroup (renderAll 按帧宽/高环绕平铺)
+		if( a.tileX || a.tileY ) {
+			a.tg = new h2d.TileGroup(null, this);
+			return;
 		}
 		var bm = new h2d.Bitmap(null, this);
 		a.bit = bm;
@@ -607,13 +718,27 @@ class DemoPlayer extends h2d.Object {
 			}
 		}
 		// cmd8 闪屏为持续填充 (开机白/手紙黑), 仅 cmd10 或下一条 cmd8 更换/清除
-		// cmd20 黑幕 64 级 alpha: mode1 淡入黑 / mode2 淡出黑 (sub_457408)
+		// cmd20 幕布 64 级 alpha: mode1 淡入 / mode2 淡出 (sub_457408; arg2 非0 → 白幕)
 		if( fadeLeft > 0 ) {
 			fadeLeft--;
 			var level = Std.int(fadeLeft * 64 / Math.max(1, fadeTotal));
 			var a64 = fadeMode == 1 ? 64 - level : level;
 			fadeB.visible = a64 > 0;
 			fadeB.alpha = a64 / 64;
+		}
+		// cmd39 BGM 渐变 (sub_440CD0): pct=100*counter/ticks; mode1 淡出=100-pct / mode2 淡入=pct
+		if( bgmFadeLeft > 0 && SoundBank.bgmChannel != null ) {
+			bgmFadeLeft--;
+			var pct = Std.int(100 * (bgmFadeTotal - bgmFadeLeft) / Math.max(1, bgmFadeTotal));
+			var vol = (bgmFadeMode == 1 ? 100 - pct : pct) / 100;
+			SoundBank.bgmChannel.volume = SoundBank.bgmVolume * (vol < 0 ? 0 : (vol > 1 ? 1 : vol));
+		}
+		// cmd27 特效槽生命周期 (sub_442863 极简近似): 扩散环 ~12 tick 消隐
+		if( fxs.length > 0 ) {
+			for( i in 0...fxs.length ) {
+				var f = fxs[fxs.length - 1 - i];
+				if( ++f.tick > 12 ) fxs.remove(f);
+			}
 		}
 		renderAll();
 	}
@@ -632,7 +757,7 @@ class DemoPlayer extends h2d.Object {
 		if( a.smTicks > 0 && --a.smTicks == 0 ) { a.vx = 0; a.vy = 0; a.vz = 0; }
 	}
 
-	/** 命令解释 (sub_48A94C): 每 tick 一条 */
+	/** 命令解释 (sub_48A94C): 每 tick 一条；execCmd 抽出供 cmd33 区间派发复用。 */
 	function stepCommand(a:Actor) {
 		if( a.frozen ) return;
 		// gosub 限时 (+152): 倒计时到 → 清计数返回调用点 (无限循环的 *Run/*JumpLoop 由此退出)
@@ -650,209 +775,296 @@ class DemoPlayer extends h2d.Object {
 			if( a.cur < 0 || a.cur >= cmds.length ) {
 				a.cur = a.loopTarget; // 原版越界回绕到 PUT 起始命令, 不终止演示
 			}
-			var c = cmds[a.cur];
-			var op = c[0];
-			var adv = true;
-			switch( op ) {
-				case 1: // 帧+等待: 1, frame, ticks (原版 *(this+10) = ticks，sub_48A94C L68400)
-					a.frame = c[1];
-					var ticks = c.length > 2 ? c[2] : 0;
-					a.cur++;
-					adv = false;
-					if( ticks > 0 ) {
-						a.wait = ticks;
-						return;
-					}
-				case 3: // 物理槽对 (op,val)×6 (sub_48A94C L68411-68450): 槽=+116..136 [vx,vy,vz,ax,ay,az];
-					// op 0=不写 1=设 2=*v/100 3=+=v 4=*=v 5=设且槽0/3(vx,ax)按 +52 朝向取负
-					var slots = [a.vx, a.vy, a.vz, a.ax, a.ay, a.az];
-					for( i in 0...6 ) {
-						var op  = 2*i+1 < c.length ? c[2*i+1] : 0;
-						var val = 2*i+2 < c.length ? c[2*i+2] : 0;
-						switch( op ) {
-							case 1: slots[i] = val;
-							case 2: slots[i] = Std.int(slots[i] * val / 100);
-							case 3: slots[i] += val;
-							case 4: slots[i] *= val;
-							case 5: slots[i] = ((i == 0 || i == 3) && a.flip) ? -val : val;
-							default:
-						}
-					}
-					a.vx = slots[0]; a.vy = slots[1]; a.vz = slots[2];
-					a.ax = slots[3]; a.ay = slots[4]; a.az = slots[5];
-				case 4: // 事件槽: 4, 类型,*标签 [,类型,*标签...] (L68452-68474: +160+8*type=pc); 全 0 → 清空
-					var anyEvt = false;
-					for( i in 1...c.length ) if( c[i] != 0 ) { anyEvt = true; break; }
-					if( anyEvt ) {
-						for( j in 0...8 ) {
-							var ty = 2*j+1 < c.length ? c[2*j+1] : 0;
-							var pc = 2*j+2 < c.length ? c[2*j+2] : 0;
-							if( ty > 0 && ty <= 7 ) a.evt[ty] = pc;
-						}
-					} else {
-						a.evt = [for( i in 0...8 ) 0];
-					}
-				case 8: // 背景槽填充 (DDBLT_COLORFILL): 8, r, g, b [, left, top, right, bottom]
-					// 整槽填充(无矩形)=重置槽内容; 矩形填充累积在已有内容上 (sub_4A0337 逐矩形改写):
-					// 参数为 Windows API RECT (left, top, right, bottom)，非 (x, y, w, h)
-					// 手紙段黑槽 + *BACKFLASH (0,68,320,132) 紫色条带 => 高度 132-68=64 与特写对齐
-					var col = ((c.length > 1 ? c[1] : 255) << 16) | ((c.length > 2 ? c[2] : 255) << 8) | (c.length > 3 ? c[3] : 255);
-					var hasRect = c.length > 7;
-					if( !hasRect ) flashG.clear();
-					flashG.beginFill(col, 1);
-					var rx = hasRect ? c[4] : 0;
-					var ry = hasRect ? c[5] : 0;
-					var rw = hasRect ? (c[6] - c[4]) : 320;
-					var rh = hasRect ? (c[7] - c[5]) : 240;
-					flashG.drawRect(rx, ry, rw, rh);
-					flashG.endFill();
-					flashG.visible = true;
-				case 9: // 播 WAV: 9, resIdx, ch
-					playRes(c[1]);
-				case 10: // 背景槽替换: 10, resIdx (整图 1 帧不透明, sub_48941E → sub_49DA45)
-					showBack(c[1], true);
-				case 11: // gosub: 11, *目标, 次数 [,tick 上限] — 255=无限循环, +152 上限到自动返回 (L68525-68536)
-					a.gosubRet = a.cur + 1;
-					a.gosubTarget = c[1];
-					a.gosubCount = c.length > 2 ? c[2] : 1;
-					a.gosubTicks = c.length > 3 ? c[3] : 0;
-					a.cur = c[1];
-					adv = false;
-				case 12: // 锚点直置: 12, dx, dy (像素 +140/+144); 第 3 参 C 侧为 +52 水平翻转 (sub_48A94C case 0xCu)
-					// 1=取反(toggle), 2=正向(unflip), 3=镜像(flip)
-					a.dx = c[1]; a.dy = c[2];
-					if( c.length > 3 ) {
-						if( c[3] == 1 ) a.flip = !a.flip;
-						else if( c[3] == 2 ) a.flip = false;
-						else if( c[3] == 3 ) a.flip = true;
-					}
-				case 13: // 坐标: 13, x, y, z [,flag] — flag≠0 相对加, 否则绝对 (×100, case 0xD)
-					if( c.length > 4 && c[4] != 0 ) {
-						a.x += c[1] * 100; a.y += c[2] * 100; a.z += c[3] * 100;
-					} else {
-						a.x = c[1] * 100; a.y = c[2] * 100;
-						if( c.length > 3 ) a.z = c[3] * 100;
-					}
-				case 14: // 字幕: 14, stringId [,持续ticks] — 无 op1 时保持到下一条 14/19 清除 (sub_48A94C L68564)
-					showDialog(c[1]);
-					if( c.length > 2 && c[2] > 0 ) {
-						var ticks = c[2];
-						a.cur++;
-						adv = false;
-						a.wait = ticks;
-						return;
-					}
-				case 15: // 淡入淡出标志: 忽略 (无屏幕渐变管线)
-				case 16: // 音效: 16, op0, #SOUND id [,参数...] — op0≠0 查 #SOUND 播放 (L68587-68614);
-					// 2026-09 勘正: 非 CG 组动画 (*????2 的 16,1,0 = 播 Smile.wav 冷笑)
-					if( c.length > 1 && c[1] != 0 ) playSoundEntry(c[2]);
-				case 17: // goto
-					if( c[1] != a.cur ) { a.cur = c[1]; adv = false; }
-				case 18: // 批量显隐与冻结 (sub_489530 / sub_48A94C)
-					// op0!=0: 显示且解冻; op0==0: 冻结 (op1==2 时显, 其余隐)
-					var op0 = c.length > 1 ? c[1] : 0;
-					var op1 = c.length > 2 ? c[2] : 0;
-					var op2 = c.length > 3 ? c[3] : 0;
-					var op3 = c.length > 4 ? c[4] : 0;
-					var show = op0 != 0 || op1 == 2;
-					var frozen = op0 == 0;
-					if( op2 < 0 ) {
-						for( s in actors ) {
-							if( s.def.group == op3 ) {
-								s.hidden = !show;
-								s.frozen = frozen;
-							}
-						}
-					} else {
-						var last = op3 < actors.length - 1 ? op3 : actors.length - 1;
-						var gi = op2;
-						while( gi <= last ) {
-							actors[gi].hidden = !show;
-							actors[gi].frozen = frozen;
-							gi++;
-						}
-					}
-				case 19: // 清除字幕窗口 (sub_48A94C case 0x13 → sub_47FA81)
-					dialog.visible = false;
-					if( dialogContainer != null ) dialogContainer.removeChildren();
-					dialogQueue = [];
-					dialogCountdown = 0;
-				case 22: // dest = storyValue(selector, arg)
-					if( c.length > 2 ) setVar(c[1], storyValue(c[2], c.length > 3 ? evalOperand(c[3]) : 0));
-				case 23: // if lhs cmp rhs → label
-					if( c.length > 4 ) {
-						var lhs = evalOperand(c[1]), rhs = evalOperand(c[3]);
-						var yes = switch( c[2] ) {
-							case 0: lhs == rhs; case 1: lhs != rhs; case 2: lhs < rhs;
-							case 3: lhs > rhs; case 4: lhs <= rhs; case 5: lhs >= rhs; default: false;
-						};
-						if( yes ) { a.cur = c[4]; adv = false; }
-					}
-				case 24: // dest op= rhs
-					if( c.length > 3 ) {
-						var i = c[1], old = i >= 0 && i < demoVars.length ? demoVars[i] : 0;
-						var rhs = evalOperand(c[3]);
-						var value = switch( c[2] ) {
-							case 0: rhs; case 1: old + rhs; case 2: old - rhs; case 3: old * rhs;
-							case 4: Std.int(old / (rhs == 0 ? 1 : rhs)); case 5: old % (rhs == 0 ? 1 : rhs); default: old;
-						};
-						setVar(i, value);
-					}
-				case 20: // 黑幕淡入淡出 (sub_4573CB): 20, 0=淡入黑/1=淡出黑, ticks(-1→缺省 8)
-					fadeMode = c[1] + 1;
-					fadeTotal = c.length > 2 && c[2] > 0 ? c[2] : 8;
-					fadeLeft = fadeTotal;
-				case 21: // +48 旗标: 21, 值 (case 0x15)
-					a.flag48 = c.length > 1 ? c[1] : 0;
-				case 25: // 演员区间跳标签: 25, first, last, *pc (sub_489629; first=-1 → 组号==last 全部)
-					if( c.length > 3 ) jumpActorRange(c[1], c[2], c[3]);
-				case 29: // +86 队/调色板槽号: 29, id (case 0x1D)
-					a.teamId = c.length > 1 ? c[1] : 0;
-				case 30: // 平滑移动: 30, enX,tgtX, enY,tgtY, enZ,tgtZ, ticks, flag (case 0x1E)
-					// 使能轴速度 = (目标*100-位置)/ticks 写入速度槽; flag → +164 自动停计时
-					var mvTicks = c.length > 7 ? c[7] : 0;
-					if( mvTicks == 0 ) mvTicks = 1;
-					if( c.length > 2 && c[1] != 0 ) a.vx = Std.int((c[2] * 100 - a.x) / mvTicks);
-					if( c.length > 4 && c[3] != 0 ) a.vy = Std.int((c[4] * 100 - a.y) / mvTicks);
-					if( c.length > 6 && c[5] != 0 ) a.vz = Std.int((c[6] * 100 - a.z) / mvTicks);
-					if( c.length > 8 && c[8] != 0 ) a.smTicks = mvTicks < 0 ? -mvTicks : mvTicks;
-				case 31: // 朝向/翻转槽 (case 0x1F): 31, +52 [,+56 [,+60]] — +52: 2=取反,≠3 → =arg==1;
-					// +56/+60: 1=取反, 其余非 0 → =arg==3
-					var f0 = c.length > 1 ? c[1] : 0;
-					if( f0 == 2 ) a.flip = !a.flip; else if( f0 != 3 ) a.flip = (f0 == 1);
-					var f1 = c.length > 2 ? c[2] : 0;
-					if( f1 == 1 ) a.flip56 = !a.flip56; else if( f1 != 0 ) a.flip56 = (f1 == 3);
-					var f2 = c.length > 3 ? c[3] : 0;
-					if( f2 == 1 ) a.flip60 = !a.flip60; else if( f2 != 0 ) a.flip60 = (f2 == 3);
-				case 38: // +80 角色/啦啦队索引: 38, idx (case 0x26, sub_475DB0)
-					a.charIdx = c.length > 1 ? c[1] : -1;
-				case 26, 27, 28, 33, 34, 35, 36, 37, 39, 40:
-					// 复刻未用到的系统/变量命令: 跳过
-				case 32: // 调色板单色设置 (sub_4A0B26, 2026-09 勘正: 非翻转镜像) — Opening 未用, 跳过
-				case 253: // 切场景: 253, 名字索引 → nextDemo
-					finish();
-					return;
-				case 254: // 演示结束
-					finish();
-					return;
-				case 255: // 循环 (+148): 255=无限 → 回主体起点 (由 +152 限时退出); >1 → 减计跳回;
-					// =1 → 返回 gosubRet; 顶层 → 回 PUT 起始命令 (+16)
-					if( a.gosubCount == 255 ) {
-						a.cur = a.gosubTarget;
-					} else if( a.gosubCount > 1 ) {
-						a.gosubCount--;
-						a.cur = a.gosubTarget;
-					} else if( a.gosubCount == 1 ) {
-						a.gosubCount = 0;
-						a.cur = a.gosubRet;
-					} else {
-						a.cur = a.loopTarget;
-					}
-					adv = false;
-				default:
-			}
-			if( adv ) a.cur++;
+			var r = execCmd(a, cmds[a.cur], 0);
+			if( r == 2 ) return;
+			if( r == 0 ) a.cur++;
 		}
+	}
+
+	/** 执行一条命令。返回 0=游标前进继续 / 1=游标已改写继续 / 2=本 tick 停止 (等待或结束)。
+	 *  fromRange!=0 时由 cmd33 派发 — 等待/跳转语义落到目标演员上 (C 同)。 */
+	function execCmd(a:Actor, c:Array<Int>, fromRange:Int):Int {
+		function C(i:Int):Int return i < c.length ? evalOperand(c[i]) : 0;
+		switch( c[0] ) {
+			case 1: // 帧+等待: 1, frame, ticks (原版 *(this+10) = ticks，sub_48A94C L68400)
+				a.frame = C(1);
+				var ticks = C(2);
+				a.cur++;
+				if( ticks > 0 ) {
+					a.wait = ticks;
+					return 2;
+				}
+				return 1;
+			case 3: // 物理槽对 (op,val)×6 (sub_48A94C L68411-68450): 槽=+116..136 [vx,vy,vz,ax,ay,az];
+				// op 0=不写 1=设 2=*v/100 3=+=v 4=*=v 5=设且槽0/3(vx,ax)按 +52 朝向取负
+				var slots = [a.vx, a.vy, a.vz, a.ax, a.ay, a.az];
+				for( i in 0...6 ) {
+					var op  = C(2*i+1);
+					var val = C(2*i+2);
+					switch( op ) {
+						case 1: slots[i] = val;
+						case 2: slots[i] = Std.int(slots[i] * val / 100);
+						case 3: slots[i] += val;
+						case 4: slots[i] *= val;
+						case 5: slots[i] = ((i == 0 || i == 3) && a.flip) ? -val : val;
+						default:
+					}
+				}
+				a.vx = slots[0]; a.vy = slots[1]; a.vz = slots[2];
+				a.ax = slots[3]; a.ay = slots[4]; a.az = slots[5];
+			case 4: // 事件槽: 4, 类型,*标签 [,类型,*标签...] (L68452-68474: +160+8*type=pc); 全 0 → 清空
+				var anyEvt = false;
+				for( i in 1...c.length ) if( c[i] != 0 ) { anyEvt = true; break; }
+				if( anyEvt ) {
+					for( j in 0...8 ) {
+						var ty = C(2*j+1);
+						var pc = C(2*j+2);
+						if( ty > 0 && ty <= 7 ) a.evt[ty] = pc;
+					}
+				} else {
+					a.evt = [for( i in 0...8 ) 0];
+				}
+			case 8: // 背景槽填充 (DDBLT_COLORFILL): 8, r, g, b [, left, top, right, bottom]
+				// 整槽填充(无矩形)=重置槽内容; 矩形填充累积在已有内容上 (sub_4A0337 逐矩形改写):
+				// 参数为 Windows API RECT (left, top, right, bottom)，非 (x, y, w, h)
+				// 手紙段黑槽 + *BACKFLASH (0,68,320,132) 紫色条带 => 高度 132-68=64 与特写对齐
+				var col = ((c.length > 1 ? C(1) : 255) << 16) | ((c.length > 2 ? C(2) : 255) << 8) | (c.length > 3 ? C(3) : 255);
+				var hasRect = c.length > 7;
+				if( !hasRect ) flashG.clear();
+				flashG.beginFill(col, 1);
+				var rx = hasRect ? C(4) : 0;
+				var ry = hasRect ? C(5) : 0;
+				var rw = hasRect ? (C(6) - C(4)) : 320;
+				var rh = hasRect ? (C(7) - C(5)) : 240;
+				flashG.drawRect(rx, ry, rw, rh);
+				flashG.endFill();
+				flashG.visible = true;
+			case 9: // 播 WAV: 9, resIdx, ch
+				playRes(C(1));
+			case 10: // 背景槽替换: 10, resIdx (整图 1 帧不透明, sub_48941E → sub_49DA45)
+				showBack(C(1), true);
+			case 11: // gosub: 11, *目标, 次数 [,tick 上限] — 255=无限循环, +152 上限到自动返回 (L68525-68536)
+				a.gosubRet = a.cur + 1;
+				a.gosubTarget = C(1);
+				a.gosubCount = C(2) != 0 ? C(2) : 1;
+				a.gosubTicks = C(3);
+				a.cur = C(1);
+				return 1;
+			case 12: // 锚点直置: 12, dx, dy (像素 +140/+144); 第 3 参 C 侧为 +52 水平翻转 (sub_48A94C case 0xCu)
+				// 1=取反(toggle), 2=正向(unflip), 3=镜像(flip)
+				a.dx = C(1); a.dy = C(2);
+				if( c.length > 3 ) {
+					if( C(3) == 1 ) a.flip = !a.flip;
+					else if( C(3) == 2 ) a.flip = false;
+					else if( C(3) == 3 ) a.flip = true;
+				}
+			case 13: // 坐标: 13, x, y, z [,flag] — flag≠0 相对加, 否则绝对 (×100, case 0xD)
+				if( c.length > 4 && C(4) != 0 ) {
+					a.x += C(1) * 100; a.y += C(2) * 100; a.z += C(3) * 100;
+				} else {
+					a.x = C(1) * 100; a.y = C(2) * 100;
+					if( c.length > 3 ) a.z = C(3) * 100;
+				}
+			case 14: // 字幕: 14, stringId [,持续ticks] — 无 op1 时保持到下一条 14/19 清除 (sub_48A94C L68564)
+				showDialog(C(1));
+				if( c.length > 2 && C(2) > 0 ) {
+					a.cur++;
+					a.wait = C(2);
+					return 2;
+				}
+			case 15: // 字幕窗使能 (demo+1292, sub_48E0D0): 15, flag — 0 → 窗隐藏且打字机暂停
+				winEnable = C(1);
+				syncDialogVis();
+			case 16: // 音效 (L68587-68614): 16, mode, snd, freq%, vol%, reuse —
+				// mode==0 → 系统 SE 槽 0..59 (SE_TABLE); mode!=0 → #SOUND id (Smile.wav 冷笑等)
+				var vol = c.length > 4 && C(4) > 0 ? C(4) / 100 : 1.0; // op3=音量% (频率%/重用近似忽略)
+				if( C(1) != 0 ) {
+					playSoundEntry(C(2), vol);
+				} else {
+					var n = kd.fighter.Fighter.seNameFor(C(2));
+					if( n != null && n != "" ) SoundBank.playSe(n, vol);
+				}
+			case 17: // goto
+				if( C(1) != a.cur ) { a.cur = C(1); return 1; }
+			case 18: // 批量显隐与冻结 (sub_489530 / sub_48A94C)
+				// op0!=0: 显示且解冻; op0==0: 冻结 (op1==2 时显, 其余隐)
+				var show = C(1) != 0 || C(2) == 2;
+				var frozen = C(1) == 0;
+				if( C(3) < 0 ) {
+					for( s in actors ) {
+						if( s.def.group == C(4) ) {
+							s.hidden = !show;
+							s.frozen = frozen;
+						}
+					}
+				} else {
+					var last = C(4) < actors.length - 1 ? C(4) : actors.length - 1;
+					var gi = C(3);
+					while( gi <= last ) {
+						actors[gi].hidden = !show;
+						actors[gi].frozen = frozen;
+						gi++;
+					}
+				}
+			case 19: // 清除字幕窗口 (sub_48A94C case 0x13 → sub_47FA81)
+				dialogOn = false;
+				syncDialogVis();
+				if( dialogContainer != null ) dialogContainer.removeChildren();
+				dialogQueue = [];
+				dialogCountdown = 0;
+			case 22: // dest = storyValue(selector, arg)
+				if( c.length > 2 ) setVar(C(1), storyValue(C(2), C(3)));
+			case 23: // if lhs cmp rhs → label
+				if( c.length > 4 ) {
+					var lhs = C(1), rhs = C(3);
+					var yes = switch( C(2) ) {
+						case 0: lhs == rhs; case 1: lhs != rhs; case 2: lhs < rhs;
+						case 3: lhs > rhs; case 4: lhs <= rhs; case 5: lhs >= rhs; default: false;
+					};
+					if( yes ) { a.cur = C(4); return 1; }
+				}
+			case 24: // dest op= rhs
+				if( c.length > 3 ) {
+					var i = C(1), old = i >= 0 && i < demoVars.length ? demoVars[i] : 0;
+					var rhs = C(3);
+					var value = switch( C(2) ) {
+						case 0: rhs; case 1: old + rhs; case 2: old - rhs; case 3: old * rhs;
+						case 4: Std.int(old / (rhs == 0 ? 1 : rhs)); case 5: old % (rhs == 0 ? 1 : rhs); default: old;
+					};
+					setVar(i, value);
+				}
+			case 20: // 幕布淡入淡出 (sub_4573CB): 20, 0=淡入/1=淡出, ticks(-1→缺省 8), color(≠0→白幕)
+				fadeMode = C(1) + 1;
+				fadeTotal = C(2) > 0 ? C(2) : 8;
+				fadeLeft = fadeTotal;
+				var fc = C(3) != 0 ? 0xffffff : 0x000000;
+				if( fc != fadeColor ) {
+					fadeColor = fc;
+					fadeB.tile = h2d.Tile.fromColor(fc, 320, 240);
+				}
+			case 21: // +48 渲染种类 (case 0x15): 0=EntryPat / 1=CG库精灵 / ≥2=角色合成
+				// (StaffRoll 21,2|21,3 切带调色板变体的合成渲染; DD_EndDemo02 21,1 回 CG 库)
+				var nk = C(1);
+				if( nk != a.kind ) { a.kind = nk; rebuildVisual(a); }
+			case 25: // 演员区间跳标签: 25, first, last, *pc (sub_489629; first=-1 → 组号==last 全部)
+				if( c.length > 3 ) jumpActorRange(C(1), C(2), C(3));
+			case 26: // 组坐标同步 (sub_48A2C2): 26, group — 同组全员对齐到本 actor 的 x/y/z
+				for( s in actors ) if( s != a && s.def.group == C(1) ) {
+					s.x = a.x; s.y = a.y; s.z = a.z;
+				}
+			case 27: // 特效槽 (sub_442863): 27, type, abs, ox, oy — abs=0 偏移叠加到调用者坐标
+				var fx = { x: C(3) + (C(2) == 0 ? a.dx + a.x / 100 : 0.0),
+					y: C(4) + (C(2) == 0 ? a.dy + a.y / 100 - a.z / 100 : 0.0),
+					type: C(1), tick: 0 };
+				fxs.push(fx);
+			case 28: // 影子开关 (+92, case 0x1C): 28, flag — 非0 → 脚下绘制椭圆影
+				a.shadow = C(1);
+			case 29: // +86 调色板槽号: 29, id (case 0x1D) — 换槽后重建贴图
+				var np = C(1);
+				if( np != a.pal ) { a.pal = np; a.palUsed = -1; }
+			case 30: // 平滑移动: 30, enX,tgtX, enY,tgtY, enZ,tgtZ, ticks, flag (case 0x1E)
+				// 使能轴速度 = (目标*100-位置)/ticks 写入速度槽; flag → +164 自动停计时
+				var mvTicks = C(7);
+				if( mvTicks == 0 ) mvTicks = 1;
+				if( c.length > 2 && C(1) != 0 ) a.vx = Std.int((C(2) * 100 - a.x) / mvTicks);
+				if( c.length > 4 && C(3) != 0 ) a.vy = Std.int((C(4) * 100 - a.y) / mvTicks);
+				if( c.length > 6 && C(5) != 0 ) a.vz = Std.int((C(6) * 100 - a.z) / mvTicks);
+				if( c.length > 8 && C(8) != 0 ) a.smTicks = mvTicks < 0 ? -mvTicks : mvTicks;
+			case 31: // 朝向/翻转槽 (case 0x1F): 31, +52 [,+56 [,+60]] — +52: 2=取反,≠3 → =arg==1;
+				// +56/+60: 1=取反, 其余非 0 → =arg==3; 有效水平镜像 = +52 XOR +56, +60=垂直翻转
+				var f0 = C(1);
+				if( f0 == 2 ) a.flip = !a.flip; else if( f0 != 3 ) a.flip = (f0 == 1);
+				var f1 = C(2);
+				if( f1 == 1 ) a.flip56 = !a.flip56; else if( f1 != 0 ) a.flip56 = (f1 == 3);
+				var f2 = C(3);
+				if( f2 == 1 ) a.flip60 = !a.flip60; else if( f2 != 0 ) a.flip60 = (f2 == 3);
+			case 32: // 调色板单色填充 (sub_4A0B26): 32, 槽, r, g, b [, flag] — 就地改写槽并 bump 版本
+				var pi32 = C(1);
+				if( pi32 >= 0 && pi32 < demoPals.length && demoPals[pi32] != null ) {
+					var pal = demoPals[pi32];
+					var r = C(2) < 0 ? 0 : (C(2) > 255 ? 255 : C(2));
+					var g = C(3) < 0 ? 0 : (C(3) > 255 ? 255 : C(3));
+					var b = C(4) < 0 ? 0 : (C(4) > 255 ? 255 : C(4));
+					for( i in 1...256 ) pal[i] = { r: r, g: g, b: b, a: 255 };
+					palVer[pi32]++;
+				}
+			case 33: // 范围命令 (sub_489B1D): 33, first, last [,行数] — 对 PUT 下标区间执行后续 n 条;
+				// first=-1 → 组号==last 的全部。派发命令副作用落在目标演员上 (C 同)。
+				var n = c.length > 3 && C(3) > 0 ? C(3) : 1;
+				var lo = C(1), hi = C(2);
+				for( k in 1...n + 1 ) {
+					var ci = a.cur + k;
+					if( ci < 0 || ci >= cmds.length ) break;
+					if( lo == -1 ) {
+						for( s in actors ) if( s.def.group == hi ) execCmd(s, cmds[ci], 1);
+					} else {
+						var lastI = hi < actors.length - 1 ? hi : actors.length - 1;
+						for( gi in lo...lastI + 1 ) if( gi >= 0 ) execCmd(actors[gi], cmds[ci], 1);
+					}
+				}
+				a.cur += n; // 跳过被派发的 n 行
+			case 34: // 相机 X (sub_486947 派生): 34, mode, val — mode1: camX=val-160; mode2: camX+=val
+				if( C(1) == 2 ) camX += C(2);
+				else camX = C(2) - 160;
+			case 35: // 平铺开关 (+64/+68, case 0x23): 35, xOp, yOp — 0=保持 1=开 2=关 3=取反
+				a.tileX = flagOp(a.tileX, C(1));
+				a.tileY = flagOp(a.tileY, C(2));
+				var tiled = a.tileX || a.tileY;
+				if( (tiled && a.tg == null && a.bit != null) || (!tiled && a.tg != null) ) rebuildVisual(a);
+			case 36: // 视差率 (+72/+74, case 0x24): 36, enX, sx, enY, sy — 非0使能, 默认 100%
+				if( c.length > 2 && C(1) != 0 ) a.parX = C(2);
+				if( c.length > 4 && C(3) != 0 ) a.parY = C(4);
+			case 37: // +84 合成叠层 id (case 0x25, sub_4788FA 末参) — 存槽备查
+				a.ovl84 = C(1);
+			case 38: // +80 角色/啦啦队索引: 38, idx (case 0x26, sub_475DB0)
+				a.charIdx = C(1);
+				if( a.kind >= 2 ) rebuildVisual(a); // 合成渲染的颜面/头随 charIdx 变
+			case 39: // BGM 渐变 (sub_440CD0): 39, dir, ticks — dir0=淡出 dir1=淡入
+				bgmFadeMode = C(1) + 1;
+				bgmFadeTotal = C(2) > 0 ? C(2) : 8;
+				bgmFadeLeft = bgmFadeTotal;
+			case 40, 41, 42, 43: // 舞台对象/地图属性编辑 — 演示 VM 内无舞台对象表, 脚本亦未用 → 跳过
+			case 253: // 切场景: 253, 名字索引 → nextDemo
+				finish();
+				return 2;
+			case 254: // 演示结束
+				finish();
+				return 2;
+			case 255: // 循环 (+148): 255=无限 → 回主体起点 (由 +152 限时退出); >1 → 减计跳回;
+				// =1 → 返回 gosubRet; 顶层 → 回 PUT 起始命令 (+16)
+				if( a.gosubCount == 255 ) {
+					a.cur = a.gosubTarget;
+				} else if( a.gosubCount > 1 ) {
+					a.gosubCount--;
+					a.cur = a.gosubTarget;
+				} else if( a.gosubCount == 1 ) {
+					a.gosubCount = 0;
+					a.cur = a.gosubRet;
+				} else {
+					a.cur = a.loopTarget;
+				}
+				return 1;
+			default:
+		}
+		return 0;
+	}
+
+	inline function flagOp(cur:Bool, op:Int):Bool {
+		return switch( op ) { case 1: true; case 2: false; case 3: !cur; default: cur; };
+	}
+
+	/** 字幕窗可见性 = 有内容 && cmd15 使能 (demo+1292 门控绘制与打字机)。 */
+	function syncDialogVis() {
+		if( dialog != null ) dialog.visible = dialogOn && winEnable != 0;
+	}
+
+	/** cmd21 渲染种类切换 / cmd29 调色板切换后的视觉重建 (kind0→位图, ≥1→CG/合成精灵)。 */
+	function rebuildVisual(a:Actor) {
+		if( a.sp != null ) { a.sp.remove(); a.sp = null; }
+		if( a.bit != null ) { a.bit.remove(); a.bit = null; }
+		a.tg = null;
+		a.palUsed = -1; a.lastFrame = -999;
+		buildVisual(a);
 	}
 
 	// cmd12 = 锚点 dx/dy 直置 (+翻转), cmd13 = 绝对坐标瞬移; Actor.dx 承放脚本内锚点 (PUT dx 起步)
@@ -879,14 +1091,14 @@ class DemoPlayer extends h2d.Object {
 	}
 
 	/** cmd16 op0≠0: 播 #SOUND 表条目 (原版解析期预载, 复刻即时经 SoundBank). */
-	function playSoundEntry(id:Int) {
+	function playSoundEntry(id:Int, ?vol:Float = 1.0) {
 		var p = id >= 0 && id < soundNames.length ? soundNames[id] : null;
 		if( p == null ) return;
 		p = StringTools.replace(p, "\\", "/");
 		var low = p.toLowerCase();
 		if( StringTools.endsWith(low, ".wav") ) {
 			var n = p.substr(p.lastIndexOf("/") + 1);
-			SoundBank.playSe(n.substr(0, n.length - 4));
+			SoundBank.playSe(n.substr(0, n.length - 4), vol);
 		}
 	}
 
@@ -907,7 +1119,8 @@ class DemoPlayer extends h2d.Object {
 
 	function showDialog(id:Int) {
 		if( id < 0 || id >= strings.length || strings[id] == null ) {
-			dialog.visible = false;
+			dialogOn = false;
+			syncDialogVis();
 			if( dialogContainer != null ) dialogContainer.removeChildren();
 			dialogQueue = [];
 			return;
@@ -973,14 +1186,15 @@ class DemoPlayer extends h2d.Object {
 			col++;
 			i++;
 		}
-		dialog.visible = true;
+		dialogOn = true;
+		syncDialogVis();
 		dialogCountdown = 0;
 	}
 
 	// ================= 渲染 =================
 
 	function renderAll() {
-		// 相机: 默认 0, cmd34 显式设置 (Opening 不用卷动, camX 恒 0)
+		// 相机: 默认 0, cmd34 显式设置 (StaffRoll 滚动等; 精灵侧按 +72/+74 视差率折减)
 		if( base != null ) {
 			base.x = -Std.int(camX);
 			base.y = -Std.int(camY);
@@ -989,58 +1203,129 @@ class DemoPlayer extends h2d.Object {
 			backBitmap.x = -Std.int(camX);
 			backBitmap.y = 0;
 		}
+		// LoadBmp 调色板槽被 cmd32 就地改写 → 切图源换肤 + 全帧表 op 重建
+		if( bgPalSlot >= 0 && bgPalSlot < palVer.length && palVer[bgPalSlot] != bgPalVerUsed ) {
+			bgPalVerUsed = palVer[bgPalSlot];
+			rebuildPatSource();
+		}
+		// cmd28 影子层与 cmd27 特效层每帧重绘
+		shadowG.clear();
+		fxGfx.clear();
 		for( a in actors ) {
-			if( a.kind == 2 ) { hideVisual(a); continue; }
-			// +44 == -1 (未收到 cmd1) 或 cmd18 隐藏: 只画影不画本体 (+92=0 → 影也没有)
-			if( a.frame < 0 || a.hidden ) { hideVisual(a); continue; }
-			// 渲染 (sub_48D421): 精灵左上角 = (dx + x/100, dy + y/100 − z/100) − camX/camY
+			var bodyHidden = a.frame < 0 || a.hidden;
+			// +86 调色板槽变更/被 cmd32 改写 → CG 体图重建 (kind≥1)
+			if( !bodyHidden && a.kind >= 1 && a.sp != null ) {
+				var pv = a.pal >= 0 && a.pal < palVer.length ? palVer[a.pal] : 0;
+				if( a.palUsed != a.pal || a.palVerUsed != pv ) {
+					var lib = a.libSlot < cgLibs.length ? cgLibs[a.libSlot] : null;
+					if( lib != null && lib.body != null ) a.sp.bodyTile = bodyTileOf(a, lib);
+				}
+			}
+			// 渲染 (sub_48D421): 精灵左上角 = (dx + x/100, dy + y/100 − z/100) − camX/camY×视差率
 			// 严格按原版 C 整数坐标截断运算 (sub_48D421 L69407-69420: idiv 整除截断), 杜绝浮点亚像素导致的 WebGL 纹理滤波黑线
-			var sx = a.dx + Std.int(a.x / 100) - Std.int(camX);
-			var sy = a.dy + Std.int(a.y / 100) - Std.int(a.z / 100) - Std.int(camY);
-			// EntryPat: 帧 +44 = 全局帧 id (EP0 基址 demo+304, 复刻取 0)
-			if( a.kind == 0 && a.bit != null ) {
-				if( a.frame != a.lastFrame || a.flip != a.bitFlip || a.bit.tile == null ) {
-					a.lastFrame = a.frame;
-					a.bitFlip = a.flip;
-					var f = a.frame >= 0 && a.frame < frames.length ? frames[a.frame] : null;
-					if( f != null ) {
-						var t = f.op.sub(f.x, f.y, f.w, f.h);
-						if( a.flip ) {
-							t.flipX();
-							t.dx = 0;
-						}
-						a.bit.tile = t;
-					}
-				}
-			} else if( a.kind == 1 && a.sp != null ) {
-				var lib = cgLibs[a.libSlot];
+			var sx = a.dx + Std.int(a.x / 100) - Std.int(camX * a.parX / 100);
+			var sy = a.dy + Std.int(a.y / 100) - Std.int(a.z / 100) - Std.int(camY * a.parY / 100);
+			// +92 影子 (frame=-1 时只画影 — 地面 z=0 平面椭圆近似)
+			if( a.shadow != 0 && !a.hidden ) {
+				var gy = a.dy + Std.int(a.y / 100) - Std.int(camY * a.parY / 100);
+				shadowG.beginFill(0x000000, 0.45);
+				shadowG.drawEllipse(sx + 12, gy + 2, 11, 3);
+				shadowG.endFill();
+			}
+			if( bodyHidden ) { hideVisual(a); continue; }
+			var fx = a.flip != a.flip56; // 有效水平镜像 = +52 XOR +56 (cmd31)
+			if( a.kind >= 1 && a.sp != null ) {
+				var lib = a.libSlot < cgLibs.length ? cgLibs[a.libSlot] : null;
 				if( lib != null && lib.cg != null && a.frame < lib.cg.length ) {
-					if( a.sp.frameId != a.frame || a.sp.flipped != a.flip ) a.sp.setFrame(lib.cg[a.frame], a.flip);
+					if( a.sp.frameId != a.frame || a.sp.flipped != fx ) a.sp.setFrame(lib.cg[a.frame], fx);
 				}
-			}
-			if( a.bit != null ) {
-				// 左上角直置 (EntryPat 绘制水平镜像支持: cmd12 控制)
-				a.bit.x = sx;
-				a.bit.y = sy;
-				a.bit.visible = !a.hidden;
-			}
-			if( a.sp != null ) {
 				a.sp.x = sx;
 				a.sp.y = sy;
+				if( a.flip60 ) { // +60 垂直翻转 (blit MIRRORUPDOWN)
+					a.sp.scaleY = -1;
+					a.sp.y += 40; // 近似帧高 (CG 帧 ~40px)
+				} else if( a.sp.scaleY != 1 ) a.sp.scaleY = 1;
 				a.sp.visible = !a.hidden;
+			} else if( a.tg != null ) {
+				// +64/+68 平铺 (sub_48D421 L69491-69514): 按帧宽/高取模环绕铺满屏
+				var f = a.frame >= 0 && a.frame < frames.length ? frames[a.frame] : null;
+				if( f != null ) {
+					a.tg.clear();
+					var t = f.op.sub(f.x, f.y, f.w, f.h);
+					if( fx ) { t.flipX(); t.dx = 0; }
+					var w = a.tileX ? f.w : 0, h = a.tileY ? f.h : 0;
+					var ox = w > 0 ? sx % w : sx; if( w > 0 && ox > 0 ) ox -= w;
+					var oy = h > 0 ? sy % h : sy; if( h > 0 && oy > 0 ) oy -= h;
+					var px = ox;
+					while( px < 320 ) {
+						var py = oy;
+						while( py < 240 ) {
+							a.tg.add(px, py, t);
+							if( h <= 0 ) break;
+							py += h;
+						}
+						if( w <= 0 ) break;
+						px += w;
+					}
+					a.tg.visible = !a.hidden;
+				}
+			} else if( a.bit != null ) {
+				// EntryPat: 帧 +44 = 全局帧 id (EP0 基址 demo+304, 复刻取 0)
+				var f = a.frame >= 0 && a.frame < frames.length ? frames[a.frame] : null;
+				if( f != null && (a.frame != a.lastFrame || fx != a.bitFlip || a.bit.tile == null) ) {
+					a.lastFrame = a.frame;
+					a.bitFlip = fx;
+					var t = f.op.sub(f.x, f.y, f.w, f.h);
+					if( fx ) {
+						t.flipX();
+						t.dx = 0;
+					}
+					a.bit.tile = t;
+				}
+				// 左上角直置 (EntryPat 绘制水平镜像支持: cmd12/31 控制; +60 垂直翻转)
+				a.bit.x = sx;
+				a.bit.y = sy;
+				if( a.flip60 != a.bitVFlip ) {
+					a.bitVFlip = a.flip60;
+					a.bit.scaleY = a.flip60 ? -1 : 1;
+				}
+				if( a.flip60 && f != null ) a.bit.y += f.h;
+				a.bit.visible = !a.hidden;
 			}
+		}
+		// cmd27 特效 (sub_441DB3 全渲染近似): 扩散白环 ~12 tick
+		for( f in fxs ) {
+			fxGfx.lineStyle(1, 0xffffff, 1 - f.tick / 12);
+			fxGfx.drawCircle(f.x - Std.int(camX), f.y - Std.int(camY), 4 + f.tick * 2);
+		}
+	}
+
+	/** cmd32 改写 LoadBmp 调色板槽后: 重建切图源 tile (帧表 op 随之更新)。 */
+	function rebuildPatSource() {
+		// patSource tile 已按 (key|paletteHash|transp) 缓存 — 调色板对象内容变化后 hash 变 → 重建
+		if( bgPal == null ) return;
+		// 需保留原 BMPImage: bgPal 就地改写, 重建 tile 需原像素 — patSourceBmp 缓存之
+		if( patSourceBmp != null ) {
+			patSource = Bmp2Tile.get('demo_bg_$scriptName', patSourceBmp, bgPal, 0);
+			patSourceOpaque = Bmp2Tile.get('demo_bg_${scriptName}_op', patSourceBmp, bgPal, -1);
+			buildFrames();
 		}
 	}
 
 	function hideVisual(a:Actor) {
 		if( a.bit != null ) a.bit.visible = false;
 		if( a.sp != null ) a.sp.visible = false;
+		if( a.tg != null ) a.tg.visible = false;
 	}
 
 	function finish() {
 		if( finished ) return;
 		finished = true;
-		dialog.visible = false;
+		dialogOn = false;
+		if( dialog != null ) dialog.visible = false;
+		// BGM 渐变状态复位, 音量交还 bgmVolume
+		bgmFadeMode = 0; bgmFadeLeft = 0;
+		if( SoundBank.bgmChannel != null ) SoundBank.bgmChannel.volume = SoundBank.bgmVolume;
 		if( nextDemo != null && onNextDemo != null ) {
 			var n = nextDemo;
 			onNextDemo(n);
@@ -1056,6 +1341,7 @@ typedef PutDef = {
 	var cmdStart:Int;
 	var dx:Int; var dy:Int;
 	var group:Int;
+	var pal:Int;                          // 第9列 → +85 初始调色板槽 (cmd29 写 +86 活动槽)
 	var name:String;
 }
 
@@ -1069,10 +1355,14 @@ typedef Actor = {
 	var frame:Int;
 	var wait:Int;
 	var flip:Bool;                        // +52 (cmd12/31)
-	var flip56:Bool; var flip60:Bool;     // +56/+60 (cmd31, 渲染未用)
-	var flag48:Int;                       // +48 (cmd21)
+	var flip56:Bool;                      // +56 (cmd31): 有效水平镜像 = +52 XOR +56
+	var flip60:Bool;                      // +60 (cmd31): 垂直翻转 (blit MIRRORUPDOWN)
 	var charIdx:Int;                      // +80 (cmd38 / sub_475DB0, girl/member 索引)
-	var teamId:Int;                       // +86 (cmd29 / sub_475E30)
+	var pal:Int;                          // +86 活动调色板槽 (PUT +85 初始化; cmd29 写)
+	var shadow:Int;                       // +92 (cmd28): 影子开关 (frame=-1 时只画影)
+	var tileX:Bool; var tileY:Bool;       // +64/+68 (cmd35): 屏面平铺环绕
+	var parX:Int; var parY:Int;           // +72/+74 (cmd36): 相机视差率% (默认100)
+	var ovl84:Int;                        // +84 (cmd37): 合成叠层 id (sub_4788FA 末参)
 	var hidden:Bool;
 	var frozen:Bool;
 	var gosubCount:Int; var gosubTarget:Int; var gosubRet:Int; var loopTarget:Int;
@@ -1082,9 +1372,11 @@ typedef Actor = {
 	var cur:Int;
 	var kind:Int;
 	var libSlot:Int;
+	var palUsed:Int; var palVerUsed:Int;  // 已建贴图所用调色板槽+版本 (palette 突变重建)
 	var sp:Null<FighterSprite>;
 	var bit:Null<h2d.Bitmap>;
-	var bitFlip:Bool;
+	var tg:Null<h2d.TileGroup>;           // +64/+68 平铺路径用
+	var bitFlip:Bool; var bitVFlip:Bool;
 	var lastFrame:Int;
 }
 
