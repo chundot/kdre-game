@@ -4521,7 +4521,8 @@ class Fighter {
 		var aid = 0;
 		if( def.damageType > 0 ) {
 			aid = def.damageType <= 10 ? FLOOR_AID[def.damageType - 1] : Aids.S38;
-			// C 前置 (L24038-24064): 掉武器(复刻未实现掉落, 与命中管线一致) + 释放抓/持/被持关系
+			// C 前置 (L24038-24064): 掉武器(sub_41F6DE——FLOOR_AID 不在受害掉武器清单, 此处须显式) + 释放抓/持/被持关系
+			if( holdWeapon && battle != null ) battle.dropWeapon(this);
 			if( holding != null ) dropHeld();
 			if( heldBy != null ) {
 				heldBy.holding = null;
@@ -4589,7 +4590,7 @@ class Fighter {
 		"Special01", "Special02", "Special03", "Special04", "Down02", "Taihou",
 		"Special05", "Special06", "Special07", "Hit04", "Special08", "Hit05",
 		"Special09", "Special10", "Special11", "WeaponGet", "Bound01", "Bound02",
-		"Bound03", "Bound04", "Karaburi", "Bound05", "Special12", "Special13",
+		"Bound03", "Bound04", "Karaburi2", "Bound05", "Special12", "Special13",
 		"Special14", "Special15", "Special16", "Special17", "Special18", "Special19",
 		"Special20", "Command01", "Special21", "Hit06", "Hit07", "Explosion02",
 		"Dash", "Bound06", "Throw01", "LvUp!!", "Cheer", "Hit08", "SuperCombo",
