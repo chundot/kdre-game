@@ -52,6 +52,42 @@ class SaveSelectState extends h2d.Object {
 		refreshDescription();
 	}
 
+	/** E: 槽内容按原版 Save%02d.dat 逐字节导出下载 (二进制兼容 KD.exe) */
+	function exportSlot() {
+		var b = kd.core.StoryData.slotBytes(sel);
+		if( b == null ) return;
+		#if js
+		var blob = new js.html.Blob([b.getData()], { type: "application/octet-stream" });
+		var url = js.html.URL.createObjectURL(blob);
+		var a = js.Browser.document.createAnchorElement();
+		a.href = url;
+		a.download = "Save0" + sel + ".dat";
+		a.click();
+		js.html.URL.revokeObjectURL(url);
+		#end
+		kd.res.SoundBank.playSe("Click");
+	}
+
+	/** I: 从文件选原版 .dat 导入当前槽 (SaveDat.parse 校验头) */
+	function importSlot() {
+		#if js
+		var inp = js.Browser.document.createInputElement();
+		inp.type = "file";
+		inp.accept = ".dat";
+		inp.onchange = function(_) {
+			var f = inp.files != null && inp.files.length > 0 ? inp.files[0] : null;
+			if( f == null ) return;
+			var r = new js.html.FileReader();
+			r.onload = function(_) {
+				var ok = kd.core.StoryData.importBytes(sel, haxe.io.Bytes.ofData(cast r.result));
+				if( ok ) { kd.res.SoundBank.playSe("Click"); renderSlots(); }
+			};
+			r.readAsArrayBuffer(f);
+		};
+		inp.click();
+		#end
+	}
+
 	/**
 	 * 六槽绘制 (原版 sub_461335 L49413-49461)。
 	 * 保存完成后 C 会**再次调用本段**(L49531 `sub_461335(this)`) 立即刷出新内容 —— 复刻同样重绘。
@@ -126,6 +162,7 @@ class SaveSelectState extends h2d.Object {
 		switch( mode ) {
 			case 0:
 				KFont.drawText(descRoot, 16, 208, "よみこむ　ファイルを　えらんでください");
+				KFont.drawHalf(descRoot, 160, 224, "E:EXPORT .DAT  I:IMPORT", 0);
 			case 2:
 				// byte_4B2F38 @(16,208) + byte_4B2F64 @(16,224) (全角空白×5 + いいよ！ + ×2 + だめだ！)
 				KFont.drawText(descRoot, 16, 208, "ほんとうに　きろくして　よろしいですか？");
@@ -140,6 +177,7 @@ class SaveSelectState extends h2d.Object {
 			default:
 				// mode 1 与覆盖确认取消后 (byte_4B2FA4) 同文案
 				KFont.drawText(descRoot, 16, 208, "きろくする　ファイルを　えらんでください");
+				KFont.drawHalf(descRoot, 160, 224, "E:EXPORT .DAT  I:IMPORT", 0);
 		}
 	}
 
@@ -182,6 +220,10 @@ class SaveSelectState extends h2d.Object {
 			} else if( cancel ) { mode = 1; refreshDescription(); }
 			return;
 		}
+
+		// E/I = .dat 导出/导入 (复刻扩展, 原版无此键; 槽内容即原版二进制)
+		if( kd.core.InputEdge.pressed(hxd.Key.E) ) { exportSlot(); return; }
+		if( kd.core.InputEdge.pressed(hxd.Key.I) ) { importSlot(); return; }
 
 		// 光标音 (原版故事菜单态同模式: 光标移动播 Cursour)
 		if( kd.core.UiInput.up() ) {

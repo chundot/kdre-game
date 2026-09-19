@@ -4443,6 +4443,78 @@ class BatchFixTest {
 			Assets.kkTeams = keepKK;
 		}
 
+		// 110. Save%02d.dat 二进制兼容 (sub_460758/sub_460412/sub_460089 写序; sub_4611A8/sub_460D5F/sub_460813 版本降级读)
+		{
+			var S = kd.core.StoryData;
+			var keep = kd.parsers.SaveDat.parse(kd.parsers.SaveDat.capture().write()); // 往返深拷贝备份, 测后 apply() 还原
+			// 固定现场
+			S.editMode = 2; S.playerRank = 3; S.round = 9; S.pitCount = 4; S.clearCount = 1;
+			S.difficulty = 3; S.enemyBaseLevel = 17; S.friendlyFire = true; S.cpuCombo = 1;
+			S.weaponCount = 6; S.battleTeams = 2; S.combineMove = false; S.groundDamage = false;
+			S.instantKillGround = true;
+			S.teams = [[0, 0], [5, 7], [20, 16]]; S.points = [9, 4, 2]; S.teamColors = [0, 5, 9];
+			S.profiles[0].name = "くにお"; S.profiles[0].baseCharId = 1; S.profiles[0].created = false;
+			S.profiles[0].hp = 210; S.profiles[0].punch = 33; S.profiles[0].level = 7;
+			S.profiles[0].month = 11; S.profiles[0].day = 27; S.profiles[0].blood = 2;
+			S.profiles[0].hidden = [3, 0, 12, 0, 0];
+			S.profiles[1].name = "りき"; S.profiles[1].created = true; S.profiles[1].baseCharId = -1;
+			S.profiles[1].growthCarry = [1,2,3,4,5,6,7,8,9,10];
+
+			var b = kd.parsers.SaveDat.capture().write();
+			check("dat 头 = KDSAVEDATA + ver7", b.getString(0, 10) == "KDSAVEDATA" && b.get(10) == 7);
+			check("dat 总长 = 11+20+7N+146 (N=3 → 188)", b.length == 11 + 20 + 7 * 3 + 146);
+			var d = kd.parsers.SaveDat.parse(b);
+			check("dat 往返: 体字段全保真", d != null
+				&& d.players == 2 && d.playerRank == 3 && d.round == 9 && d.pitCount == 4
+				&& d.clearCount == 1 && d.difficulty == 3 && d.avgLv == 17
+				&& d.friendlyFire && d.cpuCombo == 1 && d.weaponCount == 6 && d.battleTeams == 2
+				&& !d.combineMove && !d.groundDamage && d.instantKill);
+			check("dat 往返: 队记录 {编码+2, point, color}", d.teams.length == 3
+				&& d.teams[0].m0 == 0 && d.teams[0].m1 == 1 // 玩家队 profile 标记
+				&& d.teams[1].m0 == 7 && d.teams[1].m1 == 9 && d.teams[1].point == 4 && d.teams[1].color == 5
+				&& d.teams[2].m0 == 22 && d.teams[2].m1 == 18);
+			check("dat 往返: profile0 名/CharId/数值", d.profiles[0].name == "くにお"
+				&& d.profiles[0].baseCharId == 1 && !d.profiles[0].created
+				&& d.profiles[0].hp == 210 && d.profiles[0].punch == 33 && d.profiles[0].level == 7
+				&& d.profiles[0].month == 11 && d.profiles[0].day == 27 && d.profiles[0].blood == 2);
+			check("dat 往返: 隐藏技计数", d.profiles[0].hidden[0] == 3 && d.profiles[0].hidden[2] == 12);
+			check("dat 往返: 自创 profile baseCharId=0→-1", d.profiles[1].created && d.profiles[1].baseCharId == -1);
+			check("dat 往返: 成长端数组序=stat序", d.profiles[1].growthCarry[3] == 4 && d.profiles[1].growthCarry[9] == 10);
+			// 17章未夺冠存0 hack (L49097-49103)
+			S.round = 17; S.playerRank = 2;
+			check("chapter17 未夺冠 → 盘存 round=0", kd.parsers.SaveDat.capture().write().get(13) == 0);
+			S.playerRank = 1;
+			check("chapter17 夺冠 → 盘存 round=17", kd.parsers.SaveDat.capture().write().get(13) == 17);
+			// 版本降级: 造 v4 档 (无 pitCount/avgLv/groundDmg/ikg/hidden/skin)
+			var o = new haxe.io.BytesOutput();
+			o.writeString("KDSAVEDATA"); o.writeByte(4);
+			o.writeByte(1); o.writeByte(2); o.writeByte(12); // players/rank/round
+			o.writeByte(2); o.writeByte(1); // clear/difficulty
+			o.writeByte(1); o.writeByte(0); o.writeByte(8); o.writeByte(4); o.writeByte(0); // FF/cpuCombo/wcnt/bTeams/combine
+			for( i in 0...4 ) o.writeByte(0); // 持武器
+			o.writeByte(2); // N=2
+			for( t in 0...2 ) { o.writeUInt16(0); o.writeUInt16(1); o.writeUInt16(t * 3); o.writeByte(t); }
+			for( pi in 0...2 ) { // v4 profile = 73-5(hidden) = 68B
+				var nb = kd.parsers.Sjis.encode("さがた");
+				for( i in 0...11 ) o.writeByte(i < nb.length ? nb.get(i) : 0);
+				o.writeByte(3); o.writeByte(14); o.writeByte(1); // 生日/血型
+				o.writeUInt16(22); // face → v<6 skin=1
+				o.writeUInt16(4); o.writeByte(2); o.writeUInt16(6); // head/type/charId+1
+				o.writeUInt16(11); o.writeByte(0); // lv/exp
+				for( i in 0...10 ) o.writeUInt16(100 + i); // stats
+				for( i in 0...10 ) o.writeByte(10 + i);     // rates
+				for( i in 0...10 ) o.writeByte(i);          // fracs
+				for( i in 0...3 ) o.writeByte(7 + i);       // specials
+			}
+			var d4 = kd.parsers.SaveDat.parse(o.getBytes());
+			check("v4 档: pitCount=round/2, avgLv=30×周回 (v<5 合成)", d4 != null && d4.pitCount == 6 && d4.avgLv == 60);
+			check("v4 档: groundDamage=1/即死=0 (v<7 默认)", d4.groundDamage && !d4.instantKill);
+			check("v4 档: skin=(face==22)→1, 隐藏计数=0 (v<6)", d4.profiles[0].skinId == 1 && d4.profiles[0].hidden[0] == 0);
+			check("v4 档: 名/队色/编成还原", d4.profiles[0].name == "さがた" && d4.teams[1].color == 1 && d4.profiles[1].baseCharId == 6);
+			check("坏头拒绝", kd.parsers.SaveDat.parse(haxe.io.Bytes.ofString("NOTASAVEDAT")) == null);
+			keep.apply(); // 还原现场
+		}
+
 		Battle.inputLock = false;
 
 		var ok = failed == 0;

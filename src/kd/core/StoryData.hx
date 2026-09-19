@@ -38,6 +38,7 @@ class StoryProfile {
 	public var pendingLevelUps:Int = 0;
 	public var growthRate:Array<Int> = [12, 12, 12, 12, 12, 12, 9, 12, 12, 12];
 	public var growthCarry:Array<Int> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+	public var hidden:Array<Int> = [0, 0, 0, 0, 0]; // +71..75 隐藏技计数 (达阈 34/17×4 习得被动 0x80..0x84)
 
 	public function new() {}
 
@@ -647,7 +648,8 @@ class StoryData {
 			rev: p.rev, agl: p.agl, jmp: p.jmp, def: p.def, typeId: p.typeId, faceId: p.faceId,
 			headId: p.headId, skinId: p.skinId,
 			specials: p.specials.copy(), created: p.created, baseCharId: p.baseCharId,
-			expCarry: p.expCarry, growthRate: p.growthRate.copy(), growthCarry: p.growthCarry.copy()
+			expCarry: p.expCarry, growthRate: p.growthRate.copy(), growthCarry: p.growthCarry.copy(),
+			hidden: p.hidden.copy()
 		};
 	}
 
@@ -680,6 +682,7 @@ class StoryData {
 		if( Reflect.hasField(o, "specials") ) p.specials = (cast Reflect.field(o, "specials") : Array<Int>).copy();
 		if( Reflect.hasField(o, "growthRate") ) p.growthRate = (cast Reflect.field(o, "growthRate") : Array<Int>).copy();
 		if( Reflect.hasField(o, "growthCarry") ) p.growthCarry = (cast Reflect.field(o, "growthCarry") : Array<Int>).copy();
+		if( Reflect.hasField(o, "hidden") ) p.hidden = (cast Reflect.field(o, "hidden") : Array<Int>).copy();
 		p.pendingLevelUps = 0;
 		return p;
 	}
@@ -687,21 +690,43 @@ class StoryData {
 	/** C sub_460412 L49087: chapter17 且联赛排名≥2 (未夺冠) → 临时按 round0 保存 (读档回状态4重建)。 */
 	public static function savedRound():Int return (round == 17 && playerRank >= 2) ? 0 : round;
 
+	/**
+	 * 存档 = 原版 Save%02d.dat 二进制 (SaveDat.write) 的 base64 串, 前缀 "KD7:"。
+	 * localStorage 槽内容与原版写盘文件逐字节一致 — E 键导出 .dat / I 键导入原版档。
+	 */
 	public static function saveSlot(slot:Int):Bool {
 		lastSaveSlot = slot;
 		#if js
 		try {
-			var data:Dynamic = {
-				version: 1, round: savedRound(),
-				pitCount: pitCount, clearCount: clearCount, enemyBaseLevel: enemyBaseLevel,
-				playerRank: playerRank,
-				difficulty: difficulty, friendlyFire: friendlyFire, cpuCombo: cpuCombo, weaponCount: weaponCount,
-				totalTeams: totalTeams, battleTeams: battleTeams, combineMove: combineMove,
-				groundDamage: groundDamage, instantKillGround: instantKillGround, editMode: editMode,
-				profiles: [profileObject(profiles[0]), profileObject(profiles[1])],
-				points: points.copy(), teams: [for( t in teams ) t.copy()]
-			};
-			js.Browser.window.localStorage.setItem(saveKey(slot), haxe.Json.stringify(data));
+			var bytes = kd.parsers.SaveDat.capture().write();
+			js.Browser.window.localStorage.setItem(saveKey(slot), "KD7:" + haxe.crypto.Base64.encode(bytes));
+			return true;
+		} catch( e:Dynamic ) return false;
+		#else
+		return false;
+		#end
+	}
+
+	/** 槽内原始字节 (导出 .dat 用); 旧 JSON 槽 → null */
+	public static function slotBytes(slot:Int):haxe.io.Bytes {
+		#if js
+		try {
+			var raw = js.Browser.window.localStorage.getItem(saveKey(slot));
+			if( raw == null || !StringTools.startsWith(raw, "KD7:") ) return null;
+			return haxe.crypto.Base64.decode(raw.substr(4));
+		} catch( e:Dynamic ) return null;
+		#else
+		return null;
+		#end
+	}
+
+	/** 导入原版 .dat 字节到槽 (文件校验在 SaveDat.parse) */
+	public static function importBytes(slot:Int, b:haxe.io.Bytes):Bool {
+		if( kd.parsers.SaveDat.parse(b) == null ) return false;
+		#if js
+		try {
+			js.Browser.window.localStorage.setItem(saveKey(slot), "KD7:" + haxe.crypto.Base64.encode(b));
+			lastSaveSlot = slot;
 			return true;
 		} catch( e:Dynamic ) return false;
 		#else
@@ -724,7 +749,17 @@ class StoryData {
 	public static function saveSummary(slot:Int):Dynamic {		#if js
 		try {
 			var raw = js.Browser.window.localStorage.getItem(saveKey(slot));
-			return raw == null ? null : haxe.Json.parse(raw);
+			if( raw == null ) return null;
+			if( StringTools.startsWith(raw, "KD7:") ) {
+				// 二进制档探测 = C sub_461335 的 a3!=0 预览支 (解析不提交)
+				var d = kd.parsers.SaveDat.parse(haxe.crypto.Base64.decode(raw.substr(4)));
+				return d == null ? null : {
+					round: d.round,
+					points: [for( t in d.teams ) t.point],
+					profiles: [for( p in d.profiles ) { name: p.name, level: p.level }]
+				};
+			}
+			return haxe.Json.parse(raw); // 旧版 JSON 槽回退
 		} catch( e:Dynamic ) return null;
 		#else
 		return null;
@@ -734,6 +769,18 @@ class StoryData {
 	public static inline function hasSave(slot:Int):Bool return saveSummary(slot) != null;
 
 	public static function loadSlot(slot:Int):Bool {
+		#if js
+		// 二进制档 (C sub_4611A8 真读支 → sub_460D5F a3==0 直写运行时字段)
+		var raw0 = js.Browser.window.localStorage.getItem(saveKey(slot));
+		if( raw0 != null && StringTools.startsWith(raw0, "KD7:") ) {
+			var d = kd.parsers.SaveDat.parse(haxe.crypto.Base64.decode(raw0.substr(4)));
+			if( d == null ) return false;
+			lastSaveSlot = slot;
+			d.apply();
+			preserveMetaOnReset = round == 0;
+			return true;
+		}
+		#end
 		var o = saveSummary(slot);
 		if( o == null ) return false;
 		lastSaveSlot = slot;
