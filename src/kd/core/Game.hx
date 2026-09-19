@@ -493,13 +493,27 @@ class Game {
 	}
 
 	public function playKnockoutEnd() {
+		// 状态27入口 C 层直播 KK_End.wav 循环 (sub_473CFA L56844, a3=1); 脚本无 BgmFileName 声明
+		kd.res.SoundBank.playBgm("KK_End");
 		playStoryDemo("KK_End", () -> gotoTitle());
 	}
 
 	public function gotoBattle() {
 		transitionTo(() -> {
 			var n = StringTools.lpad(Std.string(stageId), "0", 2);
-			kd.res.SoundBank.playBgm("Stage" + n);
+			// C sub_44508E L38879-38896: 故事模式 (+116==0 ↔ remake mode==1) 且
+			// byte_4B9984 (=sub_462BA9 编成 setup 号直写, 复刻 StoryData.finalSetup) ∈{2,3,4}
+			// → Boss02/Boss03/DoubleDragon.wav; 其余 (含 setup1) 一律舞台曲
+			var bgm = "Stage" + n;
+			if( mode == 1 ) {
+				switch( kd.core.StoryData.finalSetup ) {
+					case 2: bgm = "Boss02";
+					case 3: bgm = "Boss03";
+					case 4: bgm = "DoubleDragon";
+					default:
+				}
+			}
+			kd.res.SoundBank.playBgm(bgm);
 			var s = new BattleState(this);
 			switchTo(s, () -> s.tick());
 		});

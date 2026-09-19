@@ -4769,7 +4769,16 @@ class Fighter {
 		if( def.maxVy != 0 && Math.abs(velY) > def.maxVy ) velY = velY > 0 ? def.maxVy : -def.maxVy;
 		if( def.damageType > 0 ) {
 			airborne = true; // +392=1 (reactTo 已置, 兜底; type 0 仅物理推力不打断)
-			kd.res.SoundBank.playSe(seNameFor(def.seNo));
+			// C sub_4747D2 (L57161-57172): seType0→系统表 dword_4B99FC[seNo] (<0x3C);
+			// seType1→舞台 #SOUND 表 id 匹配的用户 wav (sub_489473, 未命中静默); seType≥2 无分支不响
+			if( def.seType == 1 ) {
+				var sd = (battle != null && battle.stage != null) ? battle.stage.objData : null;
+				if( sd != null && sd.sounds != null ) {
+					for( snd in sd.sounds ) if( snd.id == def.seNo ) { kd.res.SoundBank.playSe(snd.path); break; }
+				}
+			} else if( def.seType == 0 ) {
+				kd.res.SoundBank.playSe(seNameFor(def.seNo));
+			}
 			battle.onHurt(this);
 		}
 		// flags&0xC → sub_451A0A：清条带 damageFloorId + 藏 type=1 物件 + 白闪 (地雷一次性)

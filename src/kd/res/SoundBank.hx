@@ -24,18 +24,42 @@ class SoundBank {
 		ensure("Sound/" + name + ".wav", s -> s.play(false, seVolume * volMul, null, null));
 	}
 
+	/**
+	 * BGM 循环点 (sub_456D33 L45268-45310): 播 BGM\<name>.wav 前探同名 .txt 的
+	 * `#LOOPPOS <ms>` → 循环回跳毫秒位 (sub_440C04 预设); 无文件整曲循环。
+	 * 原版仅三文件有循环点 (DoubleDragon/Stage02/KK_End); 复刻以查表等价, 用
+	 * 非循环播放 + onEnd 链回跳 position=loopSec 模拟 (Channel.position 可寻址)。
+	 */
+	static final LOOP_MS:Map<String,Int> = [
+		"DoubleDragon" => 667, "Stage02" => 3168, "KK_End" => 9225
+	];
+
 	/** BGM 播放 (KD/BGM/{name}.wav); 同名不重启; 404 时回退 Stage00 */
 	public static function playBgm(name:String, ?loop:Bool = true) {
 		if( name == currentBgm ) return;
+		var loopMs = loop && LOOP_MS.exists(name) ? LOOP_MS.get(name) : -1;
 		ensure("BGM/" + name + ".wav", s -> {
 			stopBgm();
 			currentBgm = name;
-			bgmChannel = s.play(loop, bgmVolume, null, null);
+			bgmChannel = s.play(loopMs < 0 && loop, bgmVolume, null, null);
+			if( loopMs >= 0 ) {
+				var loopSec = loopMs / 1000.0;
+				var replay:Void->Void = null;
+				replay = () -> {
+					if( currentBgm != name ) return; // stopBgm 后 onEnd 误触发防线
+					var ch = s.play(false, bgmVolume, null, null);
+					ch.position = loopSec;
+					ch.onEnd = replay;
+					bgmChannel = ch;
+				};
+				bgmChannel.onEnd = replay;
+			}
 		}, "Stage00");
 	}
 
 	public static function stopBgm() {
 		if( bgmChannel != null ) {
+			bgmChannel.onEnd = () -> {}; // 断循环链防 stop 触发回跳
 			bgmChannel.stop();
 			bgmChannel = null;
 		}
