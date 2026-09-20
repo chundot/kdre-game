@@ -30,9 +30,11 @@ class CharData {
 						faceId: p(parts[1]), headId: p(parts[2]), skinId: p(parts[3]), typeId: p(parts[4]),
 						hp: p(parts[5]), punch: p(parts[6]), kick: p(parts[7]), thw: p(parts[8]),
 						weapon: p(parts[9]), wt: p(parts[10]), agl: p(parts[11]), jmp: p(parts[12]),
-						// 列位订正 (sub_45B346 L47106-47107): 表头写作 Rev 的列13 实际是ぼうぎょ(+512 防御),
-						// 写作 Def 的列14 实际是りばーす(+518, 档案值 = 8×列/10)
-						rev: p(parts[14]), def: p(parts[13]),
+						// 列13(Rev)→+518 りばーす, 列14(Def)→+512 ぼうぎょ — 表头即语义。
+						// 原版装载器把两列内存序写反 (列13→rec+31, 列14→rec+30, sub_47EBF0/sub_47EBD0),
+						// 斗士初始化 +512←rec+30 / +518←rec+31 (L20893-20899);
+						// Replay.bin 快照实锤: kunio +518=80(列13), +512=47(列14)。
+						rev: p(parts[13]), def: p(parts[14]),
 						specials: specials
 					});
 				}

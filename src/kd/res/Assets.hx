@@ -69,6 +69,8 @@ class Assets {
 	public static var kkResult3Bodies:Array<Null<BMPImage>> = [null, null, null, null, null];
 	public static var kkResult2:Null<h2d.Tile> = null;          // 320x240 个人表彰式绿板 (KK_Result2.bmp, 状态25 底图)
 	public static var stageSelectTile:Null<h2d.Tile> = null;    // 64x32 地图选择与问号贴图 (StageSelect.bmp)
+	public static var replayBin:Null<haxe.io.Bytes> = null;     // 原版实盘 Replay.bin 样本 (可选, 回归测试对照用)
+	public static var replayBinTried = false;                   // 加载尝试已完成 (done 门闩)
 
 	public static var onLoaded:Void->Void = null;
 	/** 加载失败/超时回调 (参数=失败文件列表); 注册后失败时不再无限轮询白屏 */
@@ -173,6 +175,9 @@ class Assets {
 			if( t != null ) log('kk_team.txt ${kkTeams.length} 队');
 		}, true);
 
+		// 可选: 原版实盘回放样本 (回归测试对照; 非必须资源)
+		Kd.load("Replay.bin", b -> b, b -> { replayBin = b; replayBinTried = true; if( b != null ) log('Replay.bin ${b.length}B 样本'); }, true);
+
 		Kd.load("Graphic/Weapon.bmp", b -> Bmp.parse(b), bmp -> { weaponBmp = bmp; log('Weapon.bmp'); });
 		Kd.load("Graphic/Item.bmp", b -> Bmp.parse(b), bmp -> { itemBmp = bmp; log('Item.bmp'); });
 		Kd.load("Data/WeaponCG.dat", b -> CharGraphic.parse(b), cg -> { weaponCg = cg; log('WeaponCG.dat ${cg.length} 帧'); });
@@ -196,7 +201,7 @@ class Assets {
 			&& misuzuBmp != null && misuzuCg.length > 0 && ddBmp != null && ddCg.length > 0
 			&& weaponBmp != null && weaponCg.length > 0 && weaponTp.length > 0
 			&& system03 != null && anteroomBmp != null && anteroomCg.length > 0 && anteroomTp.length > 0
-			&& charSelBody != null;
+			&& charSelBody != null && replayBinTried;
 		if( done ) {
 			if( onLoaded != null ) {
 				var cb = onLoaded;

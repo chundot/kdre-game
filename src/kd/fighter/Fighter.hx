@@ -160,6 +160,7 @@ class Fighter {
 	public var charId:Int;                     // CharData 索引
 	public var team:Int = 0;                   // 队伍
 	public var playerIdx:Int = -1;             // -1 = CPU
+	public var hasProfile:Bool = false;        // +168 故事档案来源标记 (回放快照字段)
 	/** 已习得必杀指令 ID 列表 (C +520..522 三字节, sub_41BA53 查表; CharData.txt 列 15+) */
 	public var specials:Array<Int> = [];
 

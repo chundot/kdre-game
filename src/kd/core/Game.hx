@@ -333,8 +333,9 @@ class Game {
 	}
 
 	/** C sub_484723 读侧: 头字段直写全局 (byte_4B9985..4B99CD + 队色表) */
-	public static final MODE_TO_C = [0, 1, 3, 4, 2];   // remake→C (+116): 生存2↔3, 勝抜き3↔4, 七面4↔2
-	public static final MODE_FROM_C = [0, 1, 4, 2, 3];
+	// C +116: 0=ストーリー 1=バトル(对战) 2=快速对战(七面) 3=サバイバル 4=かちぬき (菜单写点 L41603/41618-41620/41650/41712)
+	public static final MODE_TO_C = [1, 0, 3, 4, 2];   // remake→C: 对战0↔1, 故事1↔0, 生存2↔3, 勝抜き3↔4, 七面4↔2
+	public static final MODE_FROM_C = [1, 0, 4, 2, 3];
 
 	function applyReplayGlobals(rp:kd.parsers.ReplayFile) {
 		mode = rp.mode >= 0 && rp.mode <= 4 ? MODE_FROM_C[rp.mode] : 0;

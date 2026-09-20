@@ -19,9 +19,9 @@ import haxe.io.Bytes;
  *   u8[6] 旗标 byte_4B99C8..CD
  *   v>0: u8[8] 队色表 (sub_485160)
  *   slotCount × 编成快照 (sub_4231E6 写 / sub_422C3A 读): v>2=50B, v<=2=48B
- *   providerCount × 5 × u32 流条目数 (流0=方向 {count,dir} 对, 流1..4=按钮 RLE)
+ *   providerCount × 5 × u32 流条目数 (流0=方向 {dir,count} 对, 流1..4=按钮 RLE)
  *   tagged 块: tag=(stream<<4)|provider, 每块 ≤16 条目;
- *     方向条目 2B [count,dir], 按钮条目 1B RLE (bit7=状态, 低7=run)
+ *     方向条目 2B [dir,count] (sub_4844AE 先读后向码再读重复数), 按钮条目 1B RLE (bit7=状态, 低7=run)
  */
 class ReplayFile {
 
@@ -60,7 +60,7 @@ class ReplayFile {
 		var nb = Sjis.encode(f.name == null ? "" : f.name);
 		for( i in 0...11 ) out.u8(i < nb.length ? nb.get(i) : 0);
 		out.u16(f.charId);            // +190
-		out.u8(f.level);              // +192
+		out.u8(f.headGrp);            // +192 = CharData rec+18 (对战路径=headId, sub_4016F0)
 		out.u16(f.skinId);            // → +498 (经 sub_47C20C/unknown_libname_22 类型表查换)
 		out.u8(f.type);               // +195 流派
 		// 12×u16 数值块 (C 写序 +496,+500,+214,+502..+510,+514,+516,+518,+512;
@@ -70,9 +70,9 @@ class ReplayFile {
 		for( i in 0...3 ) out.u8(i < f.specials.length ? f.specials[i] : 0); // +520..522
 		out.u8(f.team);               // +193
 		out.u8(f.palette);            // +194
-		out.u16(f.hp16);              // +186
+		out.u16(f.charId2);           // +186 charId 复本 (变身还原用; 非 HP)
 		out.u8(f.bossType);           // +188
-		out.u8(f.human);              // +168
+		out.u8(f.profile);            // +168 故事档案来源标记 (对战恒 0)
 	}
 
 	static function readSnap(inp:Bytes, pos:Int, ver:Int):{f:ReplayFighter, size:Int} {
@@ -83,7 +83,7 @@ class ReplayFile {
 		var z = f.name.indexOf("\x00");
 		if( z >= 0 ) f.name = f.name.substr(0, z);
 		f.charId = inp.getUInt16(pos); pos += 2;
-		f.level = inp.get(pos); pos += 1;
+		f.headGrp = inp.get(pos); pos += 1;
 		f.skinId = inp.getUInt16(pos); pos += 2;
 		f.type = inp.get(pos); pos += 1;
 		var n = ver > 2 ? 12 : 11;
@@ -94,9 +94,9 @@ class ReplayFile {
 		f.specials = [inp.get(pos), inp.get(pos + 1), inp.get(pos + 2)]; pos += 3;
 		f.team = inp.get(pos); pos += 1;
 		f.palette = inp.get(pos); pos += 1;
-		f.hp16 = inp.getUInt16(pos); pos += 2;
+		f.charId2 = inp.getUInt16(pos); pos += 2;
 		f.bossType = inp.get(pos); pos += 1;
-		f.human = inp.get(pos); pos += 1;
+		f.profile = inp.get(pos); pos += 1;
 		return { f: f, size: ver > 2 ? 50 : 48 };
 	}
 
@@ -138,8 +138,8 @@ class ReplayFile {
 				out.u8(0 << 4 | pi);
 				for( e in 0...16 ) {
 					var i = c * 16 + e;
-					out.u8(i < p.dirCount.length ? p.dirCount[i] : 0);
 					out.u8(i < p.dirVal.length ? p.dirVal[i] : 0);
+					out.u8(i < p.dirCount.length ? p.dirCount[i] : 0);
 				}
 			}
 			for( s in 0...4 ) {
@@ -222,8 +222,8 @@ class ReplayFile {
 				if( read >= total ) break;
 				if( st == 0 ) {
 					if( inp.length < pos + 2 ) break;
-					p.dirCount.push(inp.get(pos));
-					p.dirVal.push(inp.get(pos + 1));
+					p.dirVal.push(inp.get(pos));
+					p.dirCount.push(inp.get(pos + 1));
 					pos += 2;
 				} else {
 					if( pos >= inp.length ) break;
@@ -240,17 +240,19 @@ class ReplayFile {
 /** 编成快照 (sub_422C3A 读侧字段 → remake 语义映射) */
 class ReplayFighter {
 	public var name:String = "";
-	public var charId:Int = 0;
-	public var level:Int = 1;
-	public var skinId:Int = 0;
-	public var type:Int = 0;
-	public var stats:Array<Int> = [];      // 12×u16: hp,punch,kick,thw,weapon,wt,agl,jmp,rev,def,预留,预留
-	public var specials:Array<Int> = [0, 0, 0];
-	public var team:Int = 0;
-	public var palette:Int = 0;
-	public var hp16:Int = 0;
-	public var bossType:Int = 0;
-	public var human:Int = 0;              // 原控制者标记 (0=CPU)
+	public var charId:Int = 0;             // +190 (读侧越界钳 CharData 数)
+	public var headGrp:Int = 0;            // +192 = CharData rec+18 (对战=headId)
+	public var skinId:Int = 0;             // 盘上=皮肤表解析 id → +498 (sub_47C20C)
+	public var type:Int = 0;               // +195 流派
+	/** 12×u16 C 盘序: [+496等级, +500最大HP, +214当前HP, +502拳, +504踢, +506投,
+	 *  +508武器, +510武投, +514敏捷, +516跳力, +518りばーす, +512ぼうぎょ] */
+	public var stats:Array<Int> = [];
+	public var specials:Array<Int> = [0, 0, 0]; // +520..522 (CharData 列15..17)
+	public var team:Int = 0;               // +193
+	public var palette:Int = 0;            // +194
+	public var charId2:Int = 0;            // +186 charId 复本 (非 HP)
+	public var bossType:Int = 0;           // +188
+	public var profile:Int = 0;            // +168 档案来源标记 (非操作者标记; 对战恒 0)
 	public function new() {}
 }
 
@@ -260,9 +262,9 @@ class ReplayFighter {
  */
 class ReplayProvider {
 
-	// 流 0: 方向 {count,dir} 对; 流 1..4: 按钮 RLE 字节
-	public var dirCount:Array<Int> = [];
-	public var dirVal:Array<Int> = [];
+	// 流 0: 方向条目 (盘上 [dir,count] 序); 流 1..4: 按钮 RLE 字节
+	public var dirCount:Array<Int> = [];   // 重复 tick 数
+	public var dirVal:Array<Int> = [];     // 方向码 1..9 (byte_4B6CED 表)
 	public var btnBytes:Array<Array<Int>> = [[], [], [], []];
 
 	// 回放游标

@@ -4528,14 +4528,15 @@ class BatchFixTest {
 			rp.flags = [1, 0, 1, 2, 1, 0];
 			rp.teamPals = [7, 6, 5, 4, 3, 2, 1, 0];
 			var sf = new kd.parsers.ReplayFile.ReplayFighter();
-			sf.name = "くにお"; sf.charId = 0; sf.level = 9; sf.skinId = 1; sf.type = 0;
-			sf.stats = [200, 10, 11, 12, 13, 14, 15, 16, 17, 18, 210, 0];
+			sf.name = "くにお"; sf.charId = 0; sf.headGrp = 0; sf.skinId = 1; sf.type = 0;
+			// C 盘序 [等级,最大HP,当前HP,拳,踢,投,武器,武投,敏,跳,りばーす,ぼうぎょ]
+			sf.stats = [9, 210, 200, 10, 11, 12, 13, 14, 15, 16, 17, 18];
 			sf.specials = [0x12, 0x34, 0x56];
-			sf.team = 0; sf.palette = 0; sf.hp16 = 200; sf.bossType = 0; sf.human = 1;
+			sf.team = 0; sf.palette = 0; sf.charId2 = 0; sf.bossType = 0; sf.profile = 1;
 			var sf2 = new kd.parsers.ReplayFile.ReplayFighter();
-			sf2.name = "りき"; sf2.charId = 1; sf2.level = 9; sf2.skinId = 2; sf2.type = 3;
-			sf2.stats = [180, 20, 21, 22, 23, 24, 25, 26, 27, 28, 190, 0];
-			sf2.team = 1; sf2.palette = 1; sf2.hp16 = 180; sf2.bossType = 0; sf2.human = 0;
+			sf2.name = "りき"; sf2.charId = 4; sf2.headGrp = 0; sf2.skinId = 2; sf2.type = 1;
+			sf2.stats = [9, 190, 180, 20, 21, 22, 23, 24, 25, 26, 27, 28];
+			sf2.team = 1; sf2.palette = 1; sf2.charId2 = 4; sf2.bossType = 0; sf2.profile = 0;
 			rp.fighters = [sf, sf2];
 			// 录制流: dir=4 持续 40 tick 后中立; A 于 t3..5 按下; C 常按
 			var rec = new kd.parsers.ReplayFile.ReplayRecorder(1);
@@ -4557,13 +4558,21 @@ class BatchFixTest {
 				&& d.teamCount == 2 && d.mode == 0 && d.setup == 1 && d.difficulty == 2 && d.stage == 5
 				&& d.weaponCount == 4 && d.weaponProbs.length == 14
 				&& d.flags[0] == 1 && d.flags[3] == 2 && d.teamPals[0] == 7 && d.teamPals[7] == 0);
-			check("bin 往返: 快照50B (名/数值/队/色/boss/human)", d.fighters.length == 2
-				&& d.fighters[0].name == "くにお" && d.fighters[0].stats[1] == 10 && d.fighters[0].stats[10] == 210
-				&& d.fighters[0].team == 0 && d.fighters[0].palette == 0 && d.fighters[0].human == 1
-				&& d.fighters[1].name == "りき" && d.fighters[1].type == 3 && d.fighters[1].human == 0);
+			check("bin 往返: 快照50B (名/数值/队/色/boss/profile)", d.fighters.length == 2
+				&& d.fighters[0].name == "くにお" && d.fighters[0].stats[0] == 9 && d.fighters[0].stats[1] == 210
+				&& d.fighters[0].stats[2] == 200 && d.fighters[0].stats[10] == 17 && d.fighters[0].stats[11] == 18
+				&& d.fighters[0].team == 0 && d.fighters[0].palette == 0 && d.fighters[0].profile == 1
+				&& d.fighters[1].name == "りき" && d.fighters[1].type == 1 && d.fighters[1].profile == 0);
 			// 盘上尺寸 = count+16-count%16 (C close; 2 条目→16, 16 条目→32 即整倍数多挂一空块)
 			check("bin 流条目数=16倍数补零", d.providers[0].dirCount.length == 16
 				&& d.providers[0].btnBytes[0].length == 16 && d.providers[0].btnBytes[2].length == 16);
+			// 方向条目盘上序 = [dir,count] (sub_4844AE 先读向码再读重复数; Replay.bin 样本实锤)
+			{
+				var blk = 0x58 + 2 * 50 + 20; // v3 头 88B + 双快照 + 5×u32 计数表 → 首个 tagged 块
+				check("bin 方向条目盘上序 [dir,count]", bytes.get(blk) == 0
+					&& bytes.get(blk + 1) == 4 && bytes.get(blk + 2) == 40
+					&& d.providers[0].dirVal[0] == 4 && d.providers[0].dirCount[0] == 40);
+			}
 			// provider 回放: 逐 tick 输出应与录制输入逐 tick 一致 (tick() 后读本 tick 输出)
 			var pv = d.providers[0];
 			pv.prefetch();
@@ -4580,6 +4589,52 @@ class BatchFixTest {
 			check("bin 回放: 流耗尽→中立 dir=1/btn=0", pv.outDir == 1 && !pv.outA && !pv.outC);
 			// 坏头拒绝
 			check("bin 坏头拒绝", kd.parsers.ReplayFile.parse(haxe.io.Bytes.ofString("NOPE")) == null);
+		}
+
+		// 111b. 原版实盘样本 KD/Replay.bin (くにお vs りき, 对战 mode1, 82 秒) — 缺席则跳过
+		if( kd.res.Assets.replayBin != null ) {
+			var rb = kd.res.Assets.replayBin;
+			var d = kd.parsers.ReplayFile.parse(rb);
+			check("样本 Replay.bin 解析成功", d != null);
+			if( d != null ) {
+				check("样本: 头字段 (ver3/slots2/提供器1→槽0/队2/对战1/场景1/武器4)",
+					d.version == 3 && d.slotCount == 2 && d.providerMap.length == 1 && d.providerMap[0] == 0
+					&& d.teamCount == 2 && d.mode == 1 && d.stage == 1 && d.weaponCount == 4
+					&& d.flags[0] == 1 && d.flags[1] == 1 && d.flags[4] == 0);
+				var k = d.fighters[0]; var r = d.fighters[1];
+				check("样本: 国夫/力王快照 (名/charId/流派/队/调色板/特技)",
+					k.name == "くにお" && k.charId == 0 && k.type == 0 && k.team == 0 && k.palette == 1
+					&& k.specials[0] == 46 && k.specials[1] == 27 && k.specials[2] == 130
+					&& r.name == "りき" && r.charId == 4 && r.type == 1 && r.team == 1 && r.palette == 2
+					&& r.specials[0] == 47 && r.specials[1] == 6 && r.specials[2] == 45);
+				// 数值块盘序实锤: [等级,最大HP,当前HP,拳,踢,投,武器,武投,敏,跳,りばーす,ぼうぎょ]
+				check("样本: 数值块 C 序 (kunio 1/240/240/44/52/40/40/38/90/72/80/47)",
+					k.stats.length == 12 && k.stats[0] == 1 && k.stats[1] == 240 && k.stats[2] == 240
+					&& k.stats[3] == 44 && k.stats[4] == 52 && k.stats[5] == 40 && k.stats[6] == 40
+					&& k.stats[7] == 38 && k.stats[8] == 90 && k.stats[9] == 72
+					&& k.stats[10] == 80 && k.stats[11] == 47);
+				check("样本: 数值块 C 序 (riki 1/245/245/57/40/38/38/40/81/70/80/50)",
+					r.stats.length == 12 && r.stats[1] == 245 && r.stats[3] == 57
+					&& r.stats[10] == 80 && r.stats[11] == 50);
+				// 流尺寸补零表 = [288,176,304,48,48] → 总 864 条目 = 54 块, 时长 4924 tick
+				var pv = d.providers[0];
+				check("样本: 流尺寸 288/176/304/48/48 → 总时长 4924 tick",
+					pv.dirCount.length == 288 && pv.btnBytes[0].length == 176
+					&& pv.btnBytes[1].length == 304 && pv.btnBytes[2].length == 48 && pv.btnBytes[3].length == 48);
+				var ticks = 0; for( c in pv.dirCount ) ticks += c;
+				var validDir = true;
+				for( i in 0...pv.dirVal.length ) {
+					var dv = pv.dirVal[i];
+					if( pv.dirCount[i] > 0 && (dv < 1 || dv > 9) ) validDir = false; // count=0 为块内补零
+				}
+				check("样本: 方向流 4924 tick 且码值全在 1..9", ticks == 4924 && validDir);
+				// 首 tick: dir=4 (右移); 按钮流首条目 0x7f=松开×127 (录制于开赛前, 长空闲)
+				pv.prefetch();
+				pv.tick();
+				check("样本: 首 tick 输出 dir=4 / 键全松", pv.outDir == 4 && !pv.outA && !pv.outB && !pv.outC);
+			}
+		} else {
+			trace("[TEST] Replay.bin 样本缺席, 跳过 111b");
 		}
 
 		// ===== 112. KD.ini 原版配置兼容 (IniFile 解析 + applyIni/toIni 往返) =====

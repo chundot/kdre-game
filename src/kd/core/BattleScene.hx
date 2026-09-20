@@ -315,23 +315,26 @@ class BattleScene {
 			var base = A.chars.length > 0 ? A.chars[cid] : null;
 			var st = snap.stats;
 			inline function st_(i:Int):Int return i < st.length ? st[i] : 0;
+			// stats 盘序 (sub_4231E6): [0]+496等级 [1]+500最大HP [2]+214当前HP
+			//   [3..7]拳/踢/投/武器/武投 [8]敏 [9]跳 [10]りばーす(+518) [11]ぼうぎょ(+512)
 			var def:kd.parsers.Types.CharacterDef = {
 				name: snap.name,
 				faceId: base != null ? base.faceId : 0,
-				headId: base != null ? base.headId : 0,
+				headId: snap.headGrp,           // 快照 +192 = CharData rec+18 (对战=headId)
 				skinId: snap.skinId,
 				typeId: snap.type,
-				hp: st_(10) > 0 ? st_(10) : st_(0),
-				punch: st_(1), kick: st_(2), thw: st_(3), weapon: st_(4), wt: st_(5),
-				agl: st_(6), jmp: st_(7), rev: st_(8), def: st_(9),
-				specials: base != null ? base.specials : []
+				hp: st_(1) > 0 ? st_(1) : st_(2),
+				punch: st_(3), kick: st_(4), thw: st_(5), weapon: st_(6), wt: st_(7),
+				agl: st_(8), jmp: st_(9), rev: st_(10), def: st_(11),
+				specials: snap.specials.copy()  // 快照自带 +520..522 (CharData 列15..17)
 			};
 			var f = new Fighter();
 			f.setChar(def, cid, false); // 快照数值已定稿, 不重复流派补正
-			f.level = snap.level;
+			f.level = st_(0);           // +496 真等级 (快照 +192 是 headGrp 非等级)
 			f.bossType = snap.bossType;
 			f.team = snap.team;
-			if( snap.hp16 > 0 ) f.hp = Std.int(Math.min(f.maxHp, snap.hp16));
+			var hpv = st_(2) > 0 ? st_(2) : 0;
+			if( hpv > 0 ) f.hp = Std.int(Math.min(f.maxHp, hpv)); // +214 当前HP (v<=2 缺省→满血)
 			var pi = rp.providerMap.indexOf(s);
 			if( pi >= 0 && pi < rp.providers.length ) {
 				f.playerIdx = pi;
@@ -401,18 +404,20 @@ class BattleScene {
 			var sf = new kd.parsers.ReplayFile.ReplayFighter();
 			sf.name = f.name;
 			sf.charId = f.charId;
-			sf.level = f.level;
+			sf.headGrp = f.headId;         // +192 (对战路径 = CharData rec+18 headId)
 			sf.skinId = f.skinId;
 			sf.type = f.type;
-			sf.stats = [f.hp, f.punch, f.kick, f.thw, f.weapon, f.wt, f.agl, f.jmp, f.rev, f.defense, f.maxHp, 0];
+			// C 写序 (sub_4231E6): +496等级 +500最大HP +214当前HP +502..510攻防五连 +514敏 +516跳 +518りばーす +512ぼうぎょ
+			sf.stats = [f.level, f.maxHp, f.hp, f.punch, f.kick, f.thw, f.weapon, f.wt,
+				f.agl, f.jmp, f.rev, f.defense];
 			sf.specials = [f.specials.length > 0 ? f.specials[0] : 0,
 				f.specials.length > 1 ? f.specials[1] : 0,
 				f.specials.length > 2 ? f.specials[2] : 0];
 			sf.team = f.team;
 			sf.palette = f.palette;
-			sf.hp16 = f.hp;
+			sf.charId2 = f.charId;         // +186 charId 复本
 			sf.bossType = f.bossType;
-			sf.human = (f.playerIdx >= 0 && f.brain == null) ? 1 : 0;
+			sf.profile = f.hasProfile ? 1 : 0; // +168 故事档案来源标记
 			rp.fighters.push(sf);
 		}
 		return rp;
@@ -546,6 +551,7 @@ class BattleScene {
 		// 故事模式自创角色: profile 数值直灌 (原版 sub_41D84A 经 +168 从 +11816 profile 装配; 不做流派补正)
 		if( mode == 1 && idx == 0 && kd.core.StoryData.playerDef != null ) {
 			f.setChar(kd.core.StoryData.playerDef, charId, false);
+			f.hasProfile = true;   // C +168
 		} else {
 			f.setChar(def, charId);
 		}
@@ -584,6 +590,7 @@ class BattleScene {
 					// profile 已保存永久成长后的实值；原版直灌，不再按 LV 二次放大。
 					def = p.toDef();
 					cid = p.baseCharId > 0 ? p.baseCharId - 1 : 0;
+					f.hasProfile = true;   // C +168
 				} else {
 					cid = S.teams[teamIdx][m];
 					def = S.cpuDef(cid);
@@ -623,6 +630,7 @@ class BattleScene {
 			var cid = p.baseCharId > 0 ? p.baseCharId - 1 : 0;
 			var f = new Fighter();
 			f.setChar(p.toDef(), cid);
+			f.hasProfile = true;   // C +168
 			if( m == 0 ) { f.playerIdx = 0; f.input = input1; }
 			else if( S.editMode == 2 ) { f.playerIdx = 1; f.input = input2; }
 			else { f.playerIdx = -1; f.brain = new kd.fighter.CpuBrain(f, S.difficulty + 1); }
