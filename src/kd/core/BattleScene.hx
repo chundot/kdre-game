@@ -534,7 +534,7 @@ class BattleScene {
 		f.setChar(Assets.chars[charId], charId);
 		f.playerIdx = -1;
 		applySurvivalScale(f, true);
-		f.invuln = 120; // 120 ticks 无敌与闪烁 (KD.exe.c L20764-20768)
+		f.invuln = 120; f.invulnBlink = true; // 120 ticks 无敌与闪烁 (KD.exe.c L20764-20768)
 		spObject(f, f.sprite, 1); // 生存 CPU = 02p (C 38959-38962: +193=人类数); SkinColor 覆盖键仍随 Skin 列
 	}
 
@@ -935,7 +935,9 @@ class BattleScene {
 			}
 			// 78/79 死亡受身闪烁 (+176=tick/5%2, 15860/10151) 与 无敌生成极速闪烁 (+176=tick/2%2, 20768)
 			var deadBlink = (f.actionId == Aids.DEAD_PRONE || f.actionId == Aids.DEAD_SUPINE) && Std.int(f.animTick / 5) % 2 == 1;
-			var invulnBlink = f.invuln > 0 && Std.int(battle.tick / 2) % 2 == 1;
+			// +177 无敌与 +176 闪烁是独立标志: 生成保护期才闪 (L20764-20768),
+			// 85 合体无敌/反击飞行/S39 全程无敌但无 +176 → 不闪
+			var invulnBlink = f.invuln > 0 && f.invulnBlink && Std.int(battle.tick / 2) % 2 == 1;
 			sp.applyBlink(deadBlink || invulnBlink);
 			// 被持武器: 角色精灵内按当前帧姿势类/手部锚点插层绘制 (sub_40230C 10186-10197)
 			sp.syncHeldWeapon(f);

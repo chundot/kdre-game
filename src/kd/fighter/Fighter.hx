@@ -172,7 +172,8 @@ class Fighter {
 	public var hitSlide:Bool = false;          // +475 冻结源于被击 (受害侧隔 tick 滑动标记, L12629/L12634)
 	public var hitThisTick:Bool = false;       // +268 本 tick 被打过 (L12097 置/L10375 清, 交换判定用)
 	public var machineRan:Bool = false;        // 本 tick 提交机是否推进 (冻结停机 L12652; memset/帧机随之停)
-	public var invuln:Int = 0;                 // 无敌帧
+	public var invuln:Int = 0;                 // 无敌帧 (+177)
+	public var invulnBlink:Bool = false;       // +177 期间渲染闪烁 (C 仅生成保护期 +176 闪; 85/反击飞行/S39 无敌不闪)
 	public var drawOmit:Int = 0;               // +208 水面浸入截断像素 (KD.exe L18014-18015, 贴水面时为 8)
 	public var guardHits:Int = 0;              // +221 防御累计 (阈值 def/8+5)
 	public var koTick:Int = 0;
@@ -425,7 +426,9 @@ class Fighter {
 		if( input.pressedSelect ) {
 			var inviteBtn = input.pressedA || input.pressedB || input.pressedC
 				|| (brain != null && (input.aDown || input.bDown || input.cDown));
-			if( kd.core.Config.comboMove && (battle == null || battle.mode != 4) && inviteBtn ) {
+			// C 生存 (+116==3, 复刻 mode 2) 入口强制 byte_4B99C8=0 (L41713) — 全合体邀请禁用;
+			// 七面楚歌 (mode 4, 快速対戦系) 同式强制关 (L41672)
+			if( kd.core.Config.comboMove && (battle == null || (battle.mode != 4 && battle.mode != 2)) && inviteBtn ) {
 				var kind = (input.pressedA || input.aDown) ? 1
 					: ((input.pressedB || input.bDown) ? 2 : 3);
 				var paired = actionId == Aids.COMBINE_WAIT
@@ -2283,9 +2286,10 @@ class Fighter {
 						velZ = partnerTarget.velZ;
 						airborne = partnerTarget.airborne;
 					} else {
-						// 领队追踪段 (L28412-28587): 目标死/无敌→重选; X±150/Y±60 主轴限速 + 副轴千分比
+						// 领队追踪段 (L28412-28587): 目标死(78/79/80,sub_41BE56 不查hp)/无敌(+177)→重选;
+						// 被击倒未死(44-47, hp≤0) 仍是合法锁定 — 与 sub_466127 池一致
 						if( combineTarget != null
-							&& (combineTarget.gone() || combineTarget.dead || combineTarget.hp <= 0 || combineTarget.invuln > 0) ) {
+							&& (combineTarget.gone() || combineTarget.dead || combineTarget.invuln > 0) ) {
 							combineTarget.combineTargetMark = false;
 							var nt = battle != null ? battle.pickCombineTarget(this) : null;
 							combineTarget = nt;

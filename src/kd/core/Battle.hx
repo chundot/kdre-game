@@ -753,6 +753,7 @@ class Battle {
 				placeFighter(entry.f, 60 + Rnd.n((stage != null ? stage.stageW : 496) - 120));
 				entry.f.hitStop = 40;
 				entry.f.invuln = 120;
+				entry.f.invulnBlink = true; // +176 生成保护闪烁 (L20764-20768)
 			}
 			i--;
 		}
@@ -907,6 +908,20 @@ class Battle {
 			if( atk.hp == 0 ) atk.ko();
 			var launchDir = (tgt.wx - atk.wx) * atk.facing <= 0 ? atk.facing : -atk.facing;
 			atk.reactTo(Aids.LAUNCH_L, 2, launchDir);
+		}
+		// 84 追踪飞踢命中即退场 (sub_407756 L12479-12484): +432 = +392?51:13 — 单体一击终结
+		if( atk.actionId == Aids.COMBINE_FLY ) {
+			if( atk.combineTarget != null ) atk.combineTarget.combineTargetMark = false;
+			atk.combineTarget = null;
+			atk.setState(atk.airborne ? Aids.GRAB2 : Aids.HIT2);
+		}
+		// 85 合体命中 → +312=sub_466127 重选未被标敌 (L12486-12489, +320 领队):
+		// 池空 → +312==0 → tickState 出口链 combineExit85 (「打完最后不重复敌人即终」)
+		if( atk.actionId == Aids.COMBINE_ATTACK && atk.isCombineLeader ) {
+			if( atk.combineTarget != null ) atk.combineTarget.combineTargetMark = false;
+			var nt = pickCombineTarget(atk);
+			atk.combineTarget = nt;
+			if( nt != null ) nt.combineTargetMark = true;
 		}
 		// 注: 169 人体弹命中第三方时**不改弹体任何字段** (2026-09 勘误)。旧实现照 L12533/L12563 置
 		// +436=1 并 halve vx, 但这两行的条件键是 `+428 == 146` / `+428 == 147` (见 L12435/L12437 的
@@ -1570,7 +1585,7 @@ class Battle {
 	 * 距离: 800 <= |dx| <= 1600 (8px..16px), |dy| <= 500 (5px), |dz| <= 800 (8px).
 	 */
 	public function findCombinePartner(f:Fighter):Null<Fighter> {
-		if( !kd.core.Config.comboMove || mode == 4 ) return null; // がったいわざのしよう (mode4 快速対戦强制关, C L41661-41674)
+		if( !kd.core.Config.comboMove || mode == 4 || mode == 2 ) return null; // がったいわざのしよう (mode4 快速対戦/mode2 生存均强制关, C L41672/L41713)
 		var best:Fighter = null, bd = 0x7fffffff;
 		for( t in fighters ) {
 			if( t == f || t.team != f.team || t.gone() || t.dead || t.hp <= 0 ) continue;
@@ -1609,7 +1624,7 @@ class Battle {
 			inviter.dissolveCombine();
 			return null;
 		}
-		if( !kd.core.Config.comboMove || mode == 4 ) return null;
+		if( !kd.core.Config.comboMove || mode == 4 || mode == 2 ) return null;
 		if( kind != 1 && kind != 2 ) return null;
 		var best:Fighter = null;
 		var bd = 0x7fffffff;
@@ -1662,7 +1677,7 @@ class Battle {
 	 * 发起者搬运、同伴骑头顶, 水平同步后可走。
 	 */
 	public function startCombineLift(carrier:Fighter, rider:Fighter):Bool {
-		if( !kd.core.Config.comboMove || mode == 4 ) return false;
+		if( !kd.core.Config.comboMove || mode == 4 || mode == 2 ) return false;
 		if( carrier == null || rider == null || carrier == rider ) return false;
 		if( carrier.team != rider.team ) return false;
 		if( carrier.gone() || rider.gone() || carrier.hp <= 0 || rider.hp <= 0 ) return false;
@@ -1690,13 +1705,22 @@ class Battle {
 		return true;
 	}
 
-	/** 合体技目标选择 (sub_466127): 合格存活敌人中随机取一, 排除已被 +316 标记的冷却目标 */
+	// +453[槽] 命中标记等价物: lastHit 封锁条目即「已标不可重选」
+	// — 数值冷却(until>tick)或动作域 255 封锁(未 armed)都算已标
+	function combineHitMarked(atk:Fighter, tgt:Fighter):Bool {
+		var e = lastHit.get(fighters.indexOf(atk) + ":" + fighters.indexOf(tgt));
+		return e != null && (e.until > tick || !e.armed);
+	}
+
+	/** 合体技目标选择 (sub_466127): 合格敌人中随机取一 — 存活(sub_41BE56:78/79/80,不查hp)/异队/非无敌(+177)/未被标(+312锁, +453命中冷却) */
 	public function pickCombineTarget(f:Fighter):Null<Fighter> {
 		var pool:Array<Fighter> = [];
 		for( t in fighters ) {
-			if( t == f || t.gone() || t.dead || t.hp <= 0 ) continue;
+			if( t == f || t.gone() || t.dead ) continue; // C 不查 hp — 被击倒未死(44-47)仍可选可被打
 			if( t.team == f.team ) continue;
+			if( t.invuln > 0 ) continue;               // sub_4263D0 = +177
 			if( t.combineTargetMark ) continue;
+			if( combineHitMarked(f, t) ) continue;     // +453[槽] 命中冷却排除
 			pool.push(t);
 		}
 		if( pool.length == 0 ) return null;

@@ -4674,6 +4674,107 @@ class BatchFixTest {
 			check("锁期按住下→解锁无下冲", !pi2.dashDown && pi2.down);
 		}
 
+		// ===== 114. 合体技三修: 生存禁合体 / 无敌≠闪烁解耦 / 84·85 命中链 =====
+		{
+			var bCm = kd.core.Config.comboMove;
+			kd.core.Config.comboMove = true;
+
+			// (a) 生存模式 (复刻 mode 2 = C +116==3) 入口 byte_4B99C8=0 → 三处门全拒 (L41713)
+			{
+				var bs = new Battle();
+				bs.map = map;
+				bs.mode = 2;
+				var s1 = new Fighter(); s1.battle = bs; s1.team = 0; s1.hp = 100;
+				s1.wx = 10000; s1.wy = 5000; s1.actionId = Aids.IDLE; s1.subActionId = Aids.IDLE;
+				s1.facing = 1;
+				var s2 = new Fighter(); s2.battle = bs; s2.team = 0; s2.hp = 100;
+				s2.wx = 11000; s2.wy = 5000; s2.actionId = Aids.IDLE; s2.subActionId = Aids.IDLE;
+				s2.facing = -1; // 相向 (f.facing != t.facing, dx∈[800,1600])
+				bs.fighters = [s1, s2];
+				check("mode2 findCombinePartner 拒绝", bs.findCombinePartner(s1) == null);
+				check("mode2 startCombineLift 拒绝", !bs.startCombineLift(s1, s2));
+				bs.mode = 4;
+				check("mode4 同样拒绝", bs.findCombinePartner(s1) == null);
+				bs.mode = 0;
+				check("mode0 不拒绝 (有合格同伴→非null)", bs.findCombinePartner(s1) == s2);
+			}
+
+			// (b) invulnBlink 解耦: 85 入场 invuln=300 但不带闪烁标志 (C +177≠+176)
+			{
+				var bb = new Battle();
+				bb.map = map;
+				var lb = new Fighter(); lb.battle = bb; lb.team = 0; lb.hp = 100;
+				lb.wx = 10000; lb.wy = 5000;
+				var eb = new Fighter(); eb.battle = bb; eb.team = 1; eb.hp = 100;
+				eb.wx = 30000; eb.wy = 5000; eb.actionId = Aids.IDLE;
+				bb.fighters = [lb, eb];
+				lb.setState(Aids.COMBINE_ATTACK);
+				lb.commitState();
+				check("85 入场 invuln=300", lb.invuln == 300);
+				check("85 入场不挂 invulnBlink", !lb.invulnBlink);
+			}
+
+			// (c) 84 命中即退场 (sub_407756 L12479-12484): +432 = air?51:13
+			{
+				var bc = new Battle();
+				bc.map = map;
+				var fc = new Fighter(); fc.battle = bc; fc.team = 0; fc.hp = 100;
+				fc.wx = 20000; fc.wy = 5000; fc.airborne = true; fc.wz = -400;
+				var ec = new Fighter(); ec.battle = bc; ec.team = 1; ec.hp = 100;
+				ec.wx = 21000; ec.wy = 5000; ec.actionId = Aids.IDLE;
+				ec.combineTargetMark = true;
+				fc.actionId = Aids.COMBINE_FLY; fc.subActionId = Aids.COMBINE_FLY;
+				fc.combineTarget = ec;
+				bc.fighters = [fc, ec];
+				@:privateAccess bc.claimHit(fc, ec); // 真实扫描序: claim 写 +453 槽再 applyHit
+				@:privateAccess bc.applyHit(fc, ec);
+				check("84 命中 → air→51 退场", fc.subActionId == Aids.GRAB2);
+				check("84 命中清锁/标记", fc.combineTarget == null && !ec.combineTargetMark);
+			}
+
+			// (d) 85 命中 → +312=sub_466127 重选未标敌; 池空 → null → 出口链 (L12486-12489)
+			{
+				var bd = new Battle();
+				bd.map = map;
+				var ld = new Fighter(); ld.battle = bd; ld.team = 0; ld.hp = 100;
+				ld.wx = 20000; ld.wy = 5000;
+				ld.isCombineLeader = true;
+				ld.actionId = Aids.COMBINE_ATTACK; ld.subActionId = Aids.COMBINE_ATTACK;
+				var ed1 = new Fighter(); ed1.battle = bd; ed1.team = 1; ed1.hp = 100;
+				ed1.wx = 21000; ed1.wy = 5000; ed1.actionId = Aids.IDLE;
+				var ed2 = new Fighter(); ed2.battle = bd; ed2.team = 1; ed2.hp = 100;
+				ed2.wx = 40000; ed2.wy = 5000; ed2.actionId = Aids.IDLE;
+				bd.fighters = [ld, ed1, ed2];
+				ld.combineTarget = ed1; ed1.combineTargetMark = true;
+				@:privateAccess bd.claimHit(ld, ed1); // 扫描序: claim 写 +453 槽
+				@:privateAccess bd.applyHit(ld, ed1); // 命中 ed1 → 标记 → 重选 ed2
+				check("85 命中后重选未标敌", ld.combineTarget == ed2 && ed2.combineTargetMark && !ed1.combineTargetMark);
+				@:privateAccess bd.claimHit(ld, ed2);
+				@:privateAccess bd.applyHit(ld, ed2); // 命中 ed2 → 池空
+				check("85 打完最后不重复敌 → +312==0", ld.combineTarget == null);
+				check("85 同敌不可重选", bd.pickCombineTarget(ld) == null);
+			}
+
+			// (e) 被击倒未死 (hp≤0, AID 44-47) 仍是合法目标 — sub_41BE56 只排 78/79/80
+			{
+				var be = new Battle();
+				be.map = map;
+				var fe = new Fighter(); fe.battle = be; fe.team = 0; fe.hp = 100;
+				fe.wx = 10000; fe.wy = 5000;
+				var ee = new Fighter(); ee.battle = be; ee.team = 1; ee.hp = 0;
+				ee.wx = 30000; ee.wy = 5000; ee.actionId = Aids.HELD_FRONT; // 倒地未死 (44)
+				be.fighters = [fe, ee];
+				check("倒地 hp=0 敌人仍可被选 (C 不查 hp)", be.pickCombineTarget(fe) == ee);
+				var ei = new Fighter(); ei.battle = be; ei.team = 1; ei.hp = 100;
+				ei.wx = 31000; ei.wy = 5000; ei.actionId = Aids.IDLE; ei.invuln = 30;
+				be.fighters = [fe, ee, ei];
+				var picked = be.pickCombineTarget(fe);
+				check("无敌敌人不可被选 (+177)", picked != ei);
+			}
+
+			kd.core.Config.comboMove = bCm;
+		}
+
 		Battle.inputLock = false;
 
 		var ok = failed == 0;
