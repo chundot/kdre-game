@@ -4645,6 +4645,35 @@ class BatchFixTest {
 			Config.kkGroundDamage = bKkB[3]; Config.kkCombine = bKkB[4]; Config.kkHitSameTeam = bKkB[5];
 		}
 
+		// ===== 113. 输入锁期间按住的键不产伪双击 (READY 按住方向→走动非冲刺) =====
+		{
+			var pi = new PlayerInput(0);
+			// READY 期 (inputLock): 按住左, 每 tick sample→applyRaw→reset 循环
+			for( t in 0...30 ) {
+				pi.tick++;
+				pi.applyRaw(true, false, false, false, false, false, false, false, false);
+				pi.reset();
+			}
+			// 解锁后仍按住 → 新边沿只算第一击 → 走动, 无 dashed
+			pi.tick++;
+			pi.applyRaw(true, false, false, false, false, false, false, false, false);
+			check("锁期按住方向→解锁无冲刺", !pi.dashed && pi.left);
+			// 正常双击仍生效: 松开→再按 (14 tick 窗内) → dashed
+			pi.tick++; pi.applyRaw(false, false, false, false, false, false, false, false, false);
+			pi.tick++; pi.applyRaw(true, false, false, false, false, false, false, false, false);
+			check("解锁后真双击→冲刺", pi.dashed && pi.dashedDir == 1);
+			// 下/上双击追踪器同样被锁期 reset 清理
+			var pi2 = new PlayerInput(0);
+			for( t in 0...30 ) {
+				pi2.tick++;
+				pi2.applyRaw(false, false, false, true, false, false, false, false, false);
+				pi2.reset();
+			}
+			pi2.tick++;
+			pi2.applyRaw(false, false, false, true, false, false, false, false, false);
+			check("锁期按住下→解锁无下冲", !pi2.dashDown && pi2.down);
+		}
+
 		Battle.inputLock = false;
 
 		var ok = failed == 0;

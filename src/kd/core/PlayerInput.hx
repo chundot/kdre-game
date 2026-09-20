@@ -53,13 +53,13 @@ class PlayerInput {
 	var lastDirKey = 0;   // 1=左 2=右
 	var lastDirTick = 0;
 	public var dashed = false;
-	var dashedDir = 0;
+	public var dashedDir = 0;
 	public var dashDown = false;
 	var lastDownTick = 0;
 	public var dashUp = false;   // +420 上双击 (与 +419 下同式 1/2/-1 状态机, L11055 消费: 0x22→94 / 0x27→96)
 	var lastUpTick = 0;
 
-	var tick = 0;
+	public var tick = 0;
 
 	public function new(idx:Int) {
 		this.idx = idx;
@@ -216,6 +216,8 @@ class PlayerInput {
 		pressedC = false;
 		pressedStart = false;
 		pressedSelect = false;
+		pressedLeft = false;
+		pressedRight = false;
 		pressedUp = false;
 		pressedDown = false;
 		recentA = false;
@@ -230,6 +232,12 @@ class PlayerInput {
 		dashed = false;
 		dashDown = false;
 		dashUp = false;
+		// 双击追踪器必须一并清: READY/结算锁期间 reset 每 tick 跑,
+		// 不清则按住的键每 tick 产生伪边沿 → 解锁当 tick 误判第二击 = 冲刺
+		lastDirKey = 0;
+		lastDirTick = 0;
+		lastDownTick = 0;
+		lastUpTick = 0;
 		prevLeft = false;
 		prevRight = false;
 		prevUp = false;
