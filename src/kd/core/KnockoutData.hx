@@ -2,7 +2,7 @@ package kd.core;
 
 import kd.res.Assets;
 
-/** 勝抜き候补的跨回合数据。第二阶段再补原版应援与精确伤害统计。 */
+/** 勝抜き候补的跨回合数据。应援/回复/战绩按 C sub_470596/sub_43EE02/L41233-41272 实装。 */
 class KnockoutMember {
 	public var charId:Int = 0;
 	public var name:String = "";
@@ -11,8 +11,6 @@ class KnockoutMember {
 	public var currentHp:Int = 200;
 	public var maxHp:Int = 200;
 	public var matches:Int = 0;
-	public var damage:Int = 0;
-	public var kos:Int = 0;
 	public var type:Int = 0;
 	// C 候补记录 +1392+28m: +6 累计得分(可负), +22/+24 单场最佳/最差, +26 道具拾取数 — 状态25 五项奖惩的判定源
 	public var cumScore:Int = 0;
@@ -462,16 +460,6 @@ class KnockoutData {
 		w = pick(eachMember((t, mi, m) -> true, (t, mi, m) -> m.bestScore - 2 * m.worstScore + teamRank[t]), true);
 		awards.push({ name: "しんさいんとくべつしょう", delta: 100, team: w.t, member: w.m });
 		return awards;
-	}
-
-	/** 总分降序；同分保持低队号优先，第二阶段再对照原版 tie-break。 */
-	public function overallRank():Array<Int> {
-		var ids = [0, 1, 2, 3];
-		ids.sort(function(a, b) {
-			var d = teams[b].score - teams[a].score;
-			return d != 0 ? d : a - b;
-		});
-		return ids;
 	}
 
 	public inline function isFinished():Bool return playedCount >= gameCount;

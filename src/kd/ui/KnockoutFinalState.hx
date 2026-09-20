@@ -222,8 +222,12 @@ class KnockoutFinalState extends h2d.Object {
 						cDef.faceId, cDef.headId);
 				}
 			}
-			// 并列 x 偏移 (+140): n 队同名次居中展开 ±8 步进 (C count2/3/4 各式, 近似)
-			if( tied.length > 1 ) demo.setActorOffset(podActor, 16 * k - 8 * (tied.length - 1));
+			// 并列 x 偏移 actor+140 (C L56371-56388): 并列数 v39 × 名次 v41 查表, 非对称
+			var off = 0;
+			if( tied.length == 2 ) off = r == 2 ? 16 * k - 12 : 16 * k - 4;
+			else if( tied.length == 3 ) off = r == 1 ? 16 * k - 16 : 10 * k - 16;
+			else if( tied.length >= 4 ) off = 12 * k - 16;
+			if( off != 0 ) demo.setActorOffset(podActor, off);
 			demo.commandLabel(podActor, ["", "1st", "2nd", "3rd"][r]);
 			podActor++;
 		}

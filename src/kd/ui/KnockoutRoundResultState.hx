@@ -22,6 +22,7 @@ class KnockoutRoundResultState extends h2d.Object {
 	var banner:h2d.Object = null;
 	var bannerText = "";
 	var bannerLen = 0;         // 打字机已显字符数
+	var bannerWait = 0;        // \w[N] 停顿计数 (C sub_47F98B)
 
 	public function new(game:kd.core.Game) {
 		super();
@@ -75,8 +76,8 @@ class KnockoutRoundResultState extends h2d.Object {
 		refreshOverlay();
 	}
 
-	/** 台词转义: $1=换行, \TN[n]/¥TN[n]=队名, \.\|\w[N]\W[N]\s[N]\S[N]=等待/速度(略),
-	 *  \N[n]=CharData 名 (略去)。 */
+	/** 台词转义: $1=换行, \TN[n]/¥TN[n]=队名, \w[N]=停顿保留入串,
+	 *  \.\|\W[N]\s[N]\S[N]\N[n]=速度/名引用等 (略)。 */
 	function decodeMes(s:String, teamName:String):String {
 		var out = "";
 		var i = 0;
@@ -94,7 +95,12 @@ class KnockoutRoundResultState extends h2d.Object {
 					}
 				}
 				if( nx == "." || nx == "|" ) { i += 2; continue; }
-				if( (nx == "w" || nx == "W" || nx == "s" || nx == "S" || nx == "N") && i + 2 < s.length && s.charAt(i + 2) == "[" ) {
+				// \w[N] 等待码保留入串, 打字机推进时消费 (C sub_47F98B 控制码)
+				if( nx == "w" && i + 2 < s.length && s.charAt(i + 2) == "[" ) {
+					var wclose = s.indexOf("]", i + 3);
+					if( wclose > i + 3 ) { out += s.substr(i, wclose - i + 1); i = wclose + 1; continue; }
+				}
+				if( (nx == "W" || nx == "s" || nx == "S" || nx == "N") && i + 2 < s.length && s.charAt(i + 2) == "[" ) {
 					var close2 = s.indexOf("]", i + 3);
 					i = close2 > i + 3 ? close2 + 1 : i + 2; continue;
 				}
@@ -106,7 +112,7 @@ class KnockoutRoundResultState extends h2d.Object {
 	}
 
 	function setBanner(s:String) {
-		bannerText = s; bannerLen = 0;
+		bannerText = s; bannerLen = 0; bannerWait = 0;
 		if( banner != null ) { banner.remove(); banner = null; }
 	}
 
@@ -117,7 +123,7 @@ class KnockoutRoundResultState extends h2d.Object {
 		var g = new h2d.Graphics(banner);
 		g.beginFill(0x000000); g.drawRect(16, 200, 288, 32); g.endFill();
 		// 打字机: 字形格 (8*col, 16*row+8) → 屏 (16+8c, 208/224), 36 列换行 (sub_47F211 L62792-62804)
-		var show = bannerText.substr(0, bannerLen);
+		var show = ~/\\w\[\d+\]/g.replace(bannerText.substr(0, bannerLen), "");
 		var col = 0, row = 0, i = 0;
 		while( i < show.length ) {
 			var ch = show.charAt(i);
@@ -164,9 +170,17 @@ class KnockoutRoundResultState extends h2d.Object {
 		}
 		if( !built || game.inTransition() ) return;
 
-		// 打字机推进 (4t/字)
-		if( bannerText != "" && bannerLen < bannerText.length && segTick % 4 == 0 ) {
-			bannerLen++;
+		// 打字机推进 (4t/字); \w[N] 立即吃掉停 N tick (C sub_47F98B)
+		if( bannerWait > 0 ) bannerWait--;
+		else if( bannerText != "" && bannerLen < bannerText.length && segTick % 4 == 0 ) {
+			var rest = bannerText.substr(bannerLen);
+			if( StringTools.startsWith(rest, "\\w[") ) {
+				var end = rest.indexOf("]");
+				if( end > 3 ) {
+					bannerLen += end + 1;
+					bannerWait += Std.parseInt(rest.substr(3, end - 3)) ?? 0;
+				} else bannerLen++;
+			} else bannerLen++;
 			drawBanner();
 		}
 

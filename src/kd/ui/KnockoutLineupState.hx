@@ -58,6 +58,7 @@ class KnockoutLineupState extends h2d.Object {
 			teamRunTick[t] = 0;
 			sprites[t] = null;
 		}
+		kd.res.SoundBank.playBgm("undoukai_charsel"); // 状态23 init L54653
 		KFont.ensure(() -> build());
 	}
 
