@@ -29,6 +29,8 @@ class ConfigState extends h2d.Object {
 		"ランダムかくとうタイプ",
 		"ぶきのしゅつげんりつ",
 		"キーコンフィグ",
+		"ＫＤ．ｉｎｉの　エクスポート",
+		"ＫＤ．ｉｎｉの　インポート",
 	];
 
 	static final DESCS = [
@@ -42,6 +44,8 @@ class ConfigState extends h2d.Object {
 		"ＯＮにすると　キャラを　ランダムで　けっていしたとき\nかくとうタイプも　ランダムで　けっていされるように　なります",
 		"ぶきの　しゅつげんする　かくりつを　へんこうできます",
 		"キーコンフィグモードに　うつります",
+		"げんざいの　せっていを　ＫＤ．ｉｎｉとして　ほぞんします",
+		"ファイルから　ＫＤ．ｉｎｉを　よみこみます",
 	];
 
 	// 14 种武器对应的 CG 帧号 (KD.exe dword_4B719C)
@@ -469,6 +473,8 @@ class ConfigState extends h2d.Object {
 						keyRoot.visible = true;
 						refreshKeyMenu();
 						updateDesc();
+					case 10: exportIni();
+					case 11: importIni();
 				}
 			}
 
@@ -577,5 +583,42 @@ class ConfigState extends h2d.Object {
 				}
 			}
 		}
+	}
+
+	/** 项 10: 当前设置导出为原版格式 KD.ini 下载 (C sub_44FE88 写盘等价物) */
+	function exportIni() {
+		kd.res.SoundBank.playSe("Click");
+		#if js
+		var blob = new js.html.Blob([kd.core.Config.toIni()], { type: "text/plain" });
+		var url = js.html.URL.createObjectURL(blob);
+		var a = js.Browser.document.createAnchorElement();
+		a.href = url;
+		a.download = "KD.ini";
+		a.click();
+		js.html.URL.revokeObjectURL(url);
+		#end
+	}
+
+	/** 项 11: 文件选择器导入原版 KD.ini (C sub_450FF8 读盘等价物) */
+	function importIni() {
+		#if js
+		var inp = js.Browser.document.createInputElement();
+		inp.type = "file";
+		inp.accept = ".ini";
+		inp.onchange = function(_) {
+			var f = inp.files != null && inp.files.length > 0 ? inp.files[0] : null;
+			if( f == null ) return;
+			var r = new js.html.FileReader();
+			r.onload = function(_) {
+				kd.core.Config.loadIni(cast r.result);
+				kd.core.Config.save();
+				kd.res.SoundBank.playSe("Click");
+				refreshMainItems();
+				updateDesc();
+			};
+			r.readAsText(f);
+		};
+		inp.click();
+		#end
 	}
 }

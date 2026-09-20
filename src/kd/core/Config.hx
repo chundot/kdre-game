@@ -15,7 +15,8 @@ package kd.core;
 class Config {
 
 	public static var fpsDisplay:Bool = false;
-	public static var speedIndex:Int = 0;       // 0..9 → SPEEDS 表
+	/** GameSpeed (KD.ini [Config], C +2496): 0..9 → 除数 idx+1; 逻辑帧 `frame%N!=0` 跳过 → 速度=100/N% */
+	public static var speedIndex:Int = 0;
 	public static var hitStop:Bool = true;
 	public static var sameChar:Bool = false;
 	public static var damageDisplay:Bool = true;
@@ -55,7 +56,30 @@ class Config {
 	static function get_deathTerrain():Bool return deathTerrainMode == 0;
 	static function set_deathTerrain(v:Bool):Bool { deathTerrainMode = v ? 0 : 1; return v; }
 
-	public static final SPEEDS:Array<String> = ["100%", " 50%", " 66%", " 75%", " 80%", " 83%", " 85%", " 87%", " 88%", " 90%"];
+	// ---- KD.ini 其余段落 (浏览器无对应设备, 解析存储以保读写往返) ----
+	/** [JoyStickAssignNP] 8×11 (C +11176): 轴 -1..-4 / 按钮号 */
+	public static var joyBindings:Array<Array<Int>> = [for( p in 0...8 ) [-1, -2, -3, -4, 1, 2, 3, 4, 5, 6, 7]];
+	/** [InitDevice] 1P..8P = 摇杆号, -1=键盘 (C sub_47652C) */
+	public static var initDevices:Array<Int> = [-1, -1, -1, -1, -1, -1, -1, -1];
+	/** [DirectDrawConfig] */
+	public static var ddFullScreen:Bool = false;
+	public static var ddBackGroundRun:Bool = false;
+	public static var ddVsyncWait:Bool = false;
+	public static var ddZoom:Int = 1;
+
+	// ---- [KKConfig] 勝抜き组局缺省 (KnockoutData.resetDefaults 消费) ----
+	public static var kkGameNum:Int = 3;        // GameNum %10
+	public static var kkIsTag:Bool = false;     // IsTag
+	public static var kkPlayerNum:Int = 1;      // PlayerNum
+	public static var kkUseItem:Bool = true;    // IsUseItem
+	public static var kkWeaponNum:Int = 4;      // WeaponNum %9
+	public static var kkShowPoint:Bool = false; // ShowPoint
+	public static var kkGroundDamage:Bool = true;  // GroundDamage
+	public static var kkBlackHole:Int = 0;      // BlackHoleType %3
+	public static var kkCombine:Bool = true;    // UseCombineMove
+	public static var kkHitSameTeam:Bool = false;  // HitSameTeam
+
+	public static final SPEEDS:Array<String> = ["100%", "50%", "33%", "25%", "20%", "16%", "14%", "12%", "11%", "10%"];
 
 	static var loaded = false;
 
@@ -66,10 +90,28 @@ class Config {
 		#if js
 		try {
 			var s:String = js.Browser.window.localStorage.getItem("kd.cfg");
-			if( s != null && s.length > 0 ) {
-				var o:haxe.DynamicAccess<Dynamic> = haxe.Json.parse(s);
+			if( s != null && s.length > 0 ) applyJson(haxe.Json.parse(s));
+		} catch( e:Dynamic ) { trace('[CFG] load fail: $e'); }
+		#end
+	}
+
+	#if js
+	/** 应用 localStorage JSON 存档 (KD.ini 导入后重放, 保持「ini 打底 < 本地改动」优先级) */
+	static function applyJson(o:haxe.DynamicAccess<Dynamic>) {
+		{
 				if( o.exists("fps") ) fpsDisplay = o.get("fps") == true;
-				if( o.exists("spd") ) speedIndex = o.get("spd");
+				if( o.exists("spd") ) {
+					// 旧档 spd = 旧百分比表索引 {100,50,66,75,80,83,85,87,88,90} → 迁移到 100/N 除数索引
+					var oldPct = [100, 50, 66, 75, 80, 83, 85, 87, 88, 90];
+					var v:Int = o.get("spd");
+					var pct = v >= 0 && v < oldPct.length ? oldPct[v] : 100;
+					var best = 0, bd = 1e9;
+					for( i in 0...10 ) {
+						var d = Math.abs(100.0 / (i + 1) - pct);
+						if( d < bd ) { bd = d; best = i; }
+					}
+					speedIndex = best;
+				}
 				if( o.exists("hs") ) hitStop = o.get("hs") == true;
 				if( o.exists("sc") ) sameChar = o.get("sc") == true;
 				if( o.exists("dd") ) damageDisplay = o.get("dd") == true;
@@ -102,9 +144,116 @@ class Config {
 						for( k in 0...11 ) if( row != null && k < row.length ) keyBindings[p][k] = row[k];
 					}
 				}
-			}
-		} catch( e:Dynamic ) { trace('[CFG] load fail: $e'); }
+		}
+	}
+	#end
+
+	/** 载入原版 KD.ini 文本并应用 (localStorage 改动在其后重放, 本地优先) */
+	public static function loadIni(text:String) {
+		applyIni(text);
+		#if js
+		try {
+			var s:String = js.Browser.window.localStorage.getItem("kd.cfg");
+			if( s != null && s.length > 0 ) applyJson(haxe.Json.parse(s));
+		} catch( e:Dynamic ) {}
 		#end
+	}
+
+	// ---- KD.ini 读写兼容 (C sub_450FF8 读 L43050 / sub_44FE88 写 L42768) ----
+
+	static final INI_KEYS = ["Up", "Down", "Left", "Right", "Trigger1", "Trigger2", "Trigger3", "Trigger4", "Trigger5", "Select", "Start"];
+	static final SURV_NAMES = ["VeryEasy", "Easy", "Normal", "Hard", "VeryHard"];
+
+	/** 应用原版 KD.ini 文本; 缺键保留现值。GameSpeed=除数(1..10)→speedIndex=除数-1。 */
+	public static function applyIni(text:String) {
+		if( text == null ) return;
+		var ini = kd.parsers.IniFile.parse(text);
+		inline function b(sec:String, k:String, cur:Bool, def:Bool):Bool {
+			var v = ini.get(sec, k); return v == null ? cur : v != "0";
+		}
+		fpsDisplay = b("Config", "ShowFPS", fpsDisplay, false);
+		damageDisplay = b("Config", "PutDamage", damageDisplay, true);
+		speedIndex = ini.getInt("Config", "GameSpeed", speedIndex + 1) - 1;
+		if( speedIndex < 0 || speedIndex > 9 ) speedIndex = 0;
+		hitStop = b("Config", "HitStop", hitStop, true);
+		sameChar = b("Config", "SameChar", sameChar, false);
+		itemSpawn = b("Config", "UseItem", itemSpawn, true);
+		friendlyFire = b("Config", "HitSameTeam", friendlyFire, false);
+		weaponCount = ini.getInt("Config", "UseWeaponNum", weaponCount) % 9;
+		comboMove = b("Config", "UseCombineMove", comboMove, true);
+		attackButtonGuard = b("Config", "AttackButtonGuard", attackButtonGuard, true);
+		terrainDamage = b("Config", "GroundDamage", terrainDamage, true);
+		deathTerrainMode = ini.getInt("Config", "BlackHoleType", deathTerrainMode) % 3;
+		randomMartialType = b("Config", "RandomSelectFightType", randomMartialType, false);
+		for( i in 0...5 )
+			survivalRecords[i] = ini.getInt("Config", "SurvivalRecord" + SURV_NAMES[i], survivalRecords[i]);
+		// [KKConfig] → 勝抜き组局缺省 (k=mode4 存储 +2477..+2452)
+		kkGameNum = ini.getInt("KKConfig", "GameNum", kkGameNum) % 10;
+		kkIsTag = b("KKConfig", "IsTag", kkIsTag, false);
+		kkPlayerNum = ini.getInt("KKConfig", "PlayerNum", kkPlayerNum);
+		kkUseItem = b("KKConfig", "IsUseItem", kkUseItem, true);
+		kkWeaponNum = ini.getInt("KKConfig", "WeaponNum", kkWeaponNum) % 9;
+		kkShowPoint = b("KKConfig", "ShowPoint", kkShowPoint, false);
+		kkGroundDamage = b("KKConfig", "GroundDamage", kkGroundDamage, true);
+		kkBlackHole = ini.getInt("KKConfig", "BlackHoleType", kkBlackHole) % 3;
+		kkCombine = b("KKConfig", "UseCombineMove", kkCombine, true);
+		kkHitSameTeam = b("KKConfig", "HitSameTeam", kkHitSameTeam, false);
+		// [DirectDrawConfig] / [InitDevice] — 浏览器无对应后端, 存值保往返
+		ddFullScreen = b("DirectDrawConfig", "FullScreen", ddFullScreen, true);
+		ddBackGroundRun = b("DirectDrawConfig", "BackGroundRun", ddBackGroundRun, false);
+		ddVsyncWait = b("DirectDrawConfig", "VsyncWait", ddVsyncWait, false);
+		ddZoom = ini.getInt("DirectDrawConfig", "Zoom", ddZoom);
+		for( p in 0...8 )
+			initDevices[p] = ini.getInt("InitDevice", (p + 1) + "P", initDevices[p]);
+		// [WeaponRate] 00..13 → weaponPoints
+		for( i in 0...14 ) {
+			var v = ini.get("WeaponRate", (i < 10 ? "0" : "") + i);
+			if( v != null ) { var n = Std.parseInt(v); if( n != null ) weaponPoints[i] = n; }
+		}
+		// [KeyBoardAssignNP] 11 键 VK → keyBindings; [JoyStickAssignNP] → joyBindings (无存端)
+		for( p in 0...8 ) {
+			for( k in 0...11 ) {
+				var kv = ini.get("KeyBoardAssign" + (p + 1) + "P", INI_KEYS[k]);
+				if( kv != null ) { var n = Std.parseInt(kv); if( n != null ) keyBindings[p][k] = n; }
+				var jv = ini.get("JoyStickAssign" + (p + 1) + "P", INI_KEYS[k]);
+				if( jv != null ) { var n = Std.parseInt(jv); if( n != null ) joyBindings[p][k] = n; }
+			}
+		}
+	}
+
+	/** 序列化为原版 KD.ini 布局 (段序/键序与 KD.exe 写盘点 sub_44FE88 一致)。 */
+	public static function toIni():String {
+		var b = new StringBuf();
+		inline function kv(k:String, v:Dynamic) b.add('$k = $v\n');
+		inline function sec(s:String) b.add('[$s]\n');
+		sec("Config");
+		kv("ShowFPS", fpsDisplay ? 1 : 0); kv("PutDamage", damageDisplay ? 1 : 0);
+		kv("GameSpeed", speedIndex + 1); kv("HitStop", hitStop ? 1 : 0);
+		kv("SameChar", sameChar ? 1 : 0); kv("UseItem", itemSpawn ? 1 : 0);
+		kv("HitSameTeam", friendlyFire ? 1 : 0); kv("UseWeaponNum", weaponCount);
+		kv("UseCombineMove", comboMove ? 1 : 0); kv("AttackButtonGuard", attackButtonGuard ? 1 : 0);
+		kv("GroundDamage", terrainDamage ? 1 : 0); kv("BlackHoleType", deathTerrainMode);
+		kv("RandomSelectFightType", randomMartialType ? 1 : 0);
+		for( i in 0...5 ) kv("SurvivalRecord" + SURV_NAMES[i], survivalRecords[i]);
+		sec("KKConfig");
+		kv("GameNum", kkGameNum); kv("IsTag", kkIsTag ? 1 : 0); kv("PlayerNum", kkPlayerNum);
+		kv("IsUseItem", kkUseItem ? 1 : 0); kv("WeaponNum", kkWeaponNum); kv("ShowPoint", kkShowPoint ? 1 : 0);
+		kv("GroundDamage", kkGroundDamage ? 1 : 0); kv("BlackHoleType", kkBlackHole);
+		kv("UseCombineMove", kkCombine ? 1 : 0); kv("HitSameTeam", kkHitSameTeam ? 1 : 0);
+		sec("DirectDrawConfig");
+		kv("FullScreen", ddFullScreen ? 1 : 0); kv("BackGroundRun", ddBackGroundRun ? 1 : 0);
+		kv("VsyncWait", ddVsyncWait ? 1 : 0); kv("Zoom", ddZoom);
+		sec("InitDevice");
+		for( p in 0...8 ) kv((p + 1) + "P", initDevices[p]);
+		sec("WeaponRate");
+		for( i in 0...14 ) kv((i < 10 ? "0" : "") + i, weaponPoints[i]);
+		for( p in 0...8 ) {
+			sec("JoyStickAssign" + (p + 1) + "P");
+			for( k in 0...11 ) kv(INI_KEYS[k], joyBindings[p][k]);
+			sec("KeyBoardAssign" + (p + 1) + "P");
+			for( k in 0...11 ) kv(INI_KEYS[k], keyBindings[p][k]);
+		}
+		return b.toString();
 	}
 
 	public static function save() {
@@ -122,23 +271,15 @@ class Config {
 				td: terrainDamage, dtm: deathTerrainMode
 			});
 			js.Browser.window.localStorage.setItem("kd.cfg", s);
+			// 同步留一份 KD.ini 文本 (导出/调试可直接取)
+			js.Browser.window.localStorage.setItem("kd_ini", toIni());
 		} catch( e:Dynamic ) { trace('[CFG] save fail: $e'); }
 		#end
 	}
 
-	/** 游戏速度百分比 (逻辑帧执行率): 100/50/66/75/80/83/85/87/88/90 */
-	public static function speedPercent():Int {
-		return switch( speedIndex % SPEEDS.length ) {
-			case 1: 50;
-			case 2: 66;
-			case 3: 75;
-			case 4: 80;
-			case 5: 83;
-			case 6: 85;
-			case 7: 87;
-			case 8: 88;
-			case 9: 90;
-			default: 100;
-		};
+	/** 游戏速度百分比 (C +2496 除数语义: GameSpeed=idx+1, frame%N 跳帧 → 100/N%) */
+	public static function speedPercent():Float {
+		var n = speedIndex % SPEEDS.length + 1;
+		return 100.0 / n;
 	}
 }

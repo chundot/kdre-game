@@ -110,18 +110,19 @@ class KnockoutData {
 		resetDefaults();
 	}
 
+	/** [KKConfig] 组局缺省 → 会话初值 (C +2477..+2452 由 KD.ini 提供)。 */
 	public function resetDefaults() {
-		gameCount = 3;
-		isTag = false;
-		playerCount = 1;
-		item = true;
-		weaponCount = 4;
-		showPoint = false;
-		groundDamage = true;
-		deathTerrainMode = 0;
-		combine = true;
-		friendlyFire = false;
-		sameChar = false;
+		gameCount = Config.kkGameNum;
+		isTag = Config.kkIsTag;
+		playerCount = Config.kkPlayerNum;
+		item = Config.kkUseItem;
+		weaponCount = Config.kkWeaponNum;
+		showPoint = Config.kkShowPoint;
+		groundDamage = Config.kkGroundDamage;
+		deathTerrainMode = Config.kkBlackHole;
+		combine = Config.kkCombine;
+		friendlyFire = Config.kkHitSameTeam;
+		sameChar = Config.sameChar;
 		resetSession();
 	}
 

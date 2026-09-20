@@ -11,6 +11,8 @@ class Main extends hxd.App {
 		super.init();
 		hxd.Window.getInstance().title = "熱血格闘伝説 PC Remake (heaps.io)";
 		kd.core.Config.load();
+		// 原版 KD.ini 兼容读 (C sub_450FF8): /KD/KD.ini 存在则打底应用, localStorage 改动优先
+		kd.res.Kd.loadText("KD.ini", t -> { if( t != null ) kd.core.Config.loadIni(t); }, true);
 		#if js
 			js.Syntax.code("window.__cfg = {0}", kd.core.Config); // 调试句柄
 			js.Syntax.code("window.__key = {0}", hxd.Key);        // 调试句柄: 键状态 (keyPressed)

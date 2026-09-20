@@ -4582,6 +4582,69 @@ class BatchFixTest {
 			check("bin 坏头拒绝", kd.parsers.ReplayFile.parse(haxe.io.Bytes.ofString("NOPE")) == null);
 		}
 
+		// ===== 112. KD.ini 原版配置兼容 (IniFile 解析 + applyIni/toIni 往返) =====
+		{
+			// 快照全部受试字段
+			var bSpd = Config.speedIndex; var bDmg = Config.damageDisplay; var bSame = Config.sameChar;
+			var bItem = Config.itemSpawn; var bFF = Config.friendlyFire; var bWC = Config.weaponCount;
+			var bComb = Config.comboMove; var bAbg = Config.attackButtonGuard; var bRnd = Config.randomMartialType;
+			var bFps = Config.fpsDisplay; var bWp = Config.weaponPoints.copy(); var bKb = [for( r in Config.keyBindings ) r.copy()];
+			var bInit = Config.initDevices.copy();
+			var bDdF = Config.ddFullScreen; var bDdB = Config.ddBackGroundRun; var bDdV = Config.ddVsyncWait; var bDdZ = Config.ddZoom;
+			var bKk = [Config.kkGameNum, Config.kkPlayerNum, Config.kkWeaponNum, Config.kkBlackHole];
+			var bKkB = [Config.kkIsTag, Config.kkUseItem, Config.kkShowPoint, Config.kkGroundDamage, Config.kkCombine, Config.kkHitSameTeam];
+			var bJoy = [for( r in Config.joyBindings ) r.copy()];
+
+			var ini = "[Config]\n; comment\nShowFPS = 1\nPutDamage = 0\nGameSpeed = 3\nHitStop = 1\n"
+				+ "SameChar = 1\nUseItem = 0\nHitSameTeam = 1\nUseWeaponNum = 7\nUseCombineMove = 1\n"
+				+ "AttackButtonGuard = 0\nGroundDamage = 1\nBlackHoleType = 2\nRandomSelectFightType = 1\n"
+				+ "SurvivalRecordNormal = 99\n[KKConfig]\nGameNum = 5\nIsTag = 1\nPlayerNum = 2\nIsUseItem = 0\n"
+				+ "WeaponNum = 6\nShowPoint = 0\nGroundDamage = 0\nBlackHoleType = 1\nUseCombineMove = 0\nHitSameTeam = 1\n"
+				+ "[DirectDrawConfig]\nFullScreen = 0\nBackGroundRun = 1\nVsyncWait = 0\nZoom = 2\n"
+				+ "[InitDevice]\n1P = -1\n2P = 0\n3P = 1\n"
+				+ "[WeaponRate]\n00 = 10\n01 = 20\n13 = 5\n"
+				+ "[KeyBoardAssign1P]\nUp = 87\nTrigger1 = 74\nStart = 13\n"
+				+ "[JoyStickAssign2P]\nUp = 8\nTrigger1 = 3\n";
+			Config.applyIni(ini);
+			check("ini [Config] 全键映射", Config.fpsDisplay && !Config.damageDisplay && Config.speedIndex == 2
+				&& Config.sameChar && !Config.itemSpawn && Config.friendlyFire && Config.weaponCount == 7
+				&& Config.comboMove && !Config.attackButtonGuard && Config.terrainDamage
+				&& Config.deathTerrainMode == 2 && Config.randomMartialType && Config.survivalRecords[2] == 99);
+			check("ini GameSpeed 除数语义 3→33%", Config.speedPercent() == 100.0 / 3);
+			check("ini [KKConfig] 映射", Config.kkGameNum == 5 && Config.kkIsTag && Config.kkPlayerNum == 2
+				&& !Config.kkUseItem && Config.kkWeaponNum == 6 && !Config.kkShowPoint && !Config.kkGroundDamage
+				&& Config.kkBlackHole == 1 && !Config.kkCombine && Config.kkHitSameTeam);
+			check("ini [DirectDraw] 透传", !Config.ddFullScreen && Config.ddBackGroundRun && !Config.ddVsyncWait && Config.ddZoom == 2);
+			check("ini [InitDevice] 映射", Config.initDevices[0] == -1 && Config.initDevices[1] == 0 && Config.initDevices[2] == 1);
+			check("ini [WeaponRate] 映射", Config.weaponPoints[0] == 10 && Config.weaponPoints[1] == 20 && Config.weaponPoints[13] == 5);
+			check("ini [KeyBoardAssign] 映射", Config.keyBindings[0][0] == 87 && Config.keyBindings[0][4] == 74 && Config.keyBindings[0][10] == 13);
+			check("ini [JoyStickAssign] 映射", Config.joyBindings[1][0] == 8 && Config.joyBindings[1][4] == 3);
+
+			// toIni 序列化 → applyIni 幂等往返
+			var dump = Config.toIni();
+			var s1 = Config.speedIndex + "|" + Config.kkGameNum + "|" + Config.weaponPoints.join(",")
+				+ "|" + Config.initDevices.join(",") + "|" + Config.keyBindings[0].join(",")
+				+ "|" + Config.joyBindings[1].join(",") + "|" + Config.ddZoom;
+			Config.speedIndex = 0; Config.kkGameNum = 0; Config.weaponPoints[0] = 999; Config.initDevices[0] = 5;
+			Config.applyIni(dump);
+			var s2 = Config.speedIndex + "|" + Config.kkGameNum + "|" + Config.weaponPoints.join(",")
+				+ "|" + Config.initDevices.join(",") + "|" + Config.keyBindings[0].join(",")
+				+ "|" + Config.joyBindings[1].join(",") + "|" + Config.ddZoom;
+			check("ini toIni→applyIni 往返幂等", s1 == s2);
+			check("ini 序列化含原版节名", dump.indexOf("[KKConfig]") >= 0 && dump.indexOf("[WeaponRate]") >= 0
+				&& dump.indexOf("[KeyBoardAssign8P]") >= 0 && dump.indexOf("GameSpeed = 3") >= 0);
+
+			// 还原
+			Config.speedIndex = bSpd; Config.damageDisplay = bDmg; Config.sameChar = bSame; Config.itemSpawn = bItem;
+			Config.friendlyFire = bFF; Config.weaponCount = bWC; Config.comboMove = bComb; Config.attackButtonGuard = bAbg;
+			Config.randomMartialType = bRnd; Config.fpsDisplay = bFps; Config.weaponPoints = bWp;
+			Config.keyBindings = bKb; Config.initDevices = bInit; Config.joyBindings = bJoy;
+			Config.ddFullScreen = bDdF; Config.ddBackGroundRun = bDdB; Config.ddVsyncWait = bDdV; Config.ddZoom = bDdZ;
+			Config.kkGameNum = bKk[0]; Config.kkPlayerNum = bKk[1]; Config.kkWeaponNum = bKk[2]; Config.kkBlackHole = bKk[3];
+			Config.kkIsTag = bKkB[0]; Config.kkUseItem = bKkB[1]; Config.kkShowPoint = bKkB[2];
+			Config.kkGroundDamage = bKkB[3]; Config.kkCombine = bKkB[4]; Config.kkHitSameTeam = bKkB[5];
+		}
+
 		Battle.inputLock = false;
 
 		var ok = failed == 0;
