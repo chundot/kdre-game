@@ -38,7 +38,7 @@ class StoryProfile {
 	public var pendingLevelUps:Int = 0;
 	public var growthRate:Array<Int> = [12, 12, 12, 12, 12, 12, 9, 12, 12, 12];
 	public var growthCarry:Array<Int> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-	public var hidden:Array<Int> = [0, 0, 0, 0, 0]; // +71..75 隐藏技计数 (达阈 34/17×4 习得被动 0x80..0x84)
+	public var hidden:Array<Int> = [0, 0, 0, 0, 0]; // +71..75：阈值34/17×4，技能128/131/132/133/134
 
 	public function new() {}
 
@@ -64,6 +64,10 @@ class StoryData {
 	public static var combineMove:Bool = true;   // +11660 がったいわざのしよう
 	public static var groundDamage:Bool = true;  // +11683 ちけいダメージ あり/なし
 	public static var instantKillGround:Bool = true; // +11684 そくしちけい あり/なし
+	/** +11808..11: [weaponType0+1, weaponType1+1, power0&255, power1&255]. */
+	public static var heldWeapons:Array<Int> = [0, 0, 0, 0];
+	/** C +13100; retained for status/ranking/save visits, invalidated by a new result or load. */
+	public static var anteroomPose:Int = 0;
 
 	// ---------- 自创 profile (原版 +11816[0] / +11892[1]) ----------
 	public static var profiles:Array<StoryProfile> = [new StoryProfile(), new StoryProfile()];
@@ -78,7 +82,7 @@ class StoryData {
 	public static var enemyBaseLevel:Int = 0;              // +11814, 周回敌方等级基准
 	public static var resultRanks:Array<Array<Int>> = [];  // 状态16：每场各槽名次
 	public static var resultCommitted:Bool = false;
-	public static var resultPlayerStats:Array<{ hp:Int, maxHp:Int, actionId:Int }> = [];
+	public static var resultPlayerStats:Array<{ hp:Int, maxHp:Int, actionId:Int, ?hitsGiven:Int, ?hitsTaken:Int, ?dashMoveBalance:Int, ?jumpMoveBalance:Int }> = [];
 	public static var pitCount:Int = 0;                     // +11691，故事队累计坠穴数
 	public static var clearCount:Int = 0;                   // +11806，通关次数（0..255）
 	/**
@@ -97,7 +101,7 @@ class StoryData {
 	public static var finalBossTypes:Array<Int> = [];
 	/** Demo 脚本 v0..v7 共用变量区（原版 dword_4B9AEC 起）。 */
 	public static var demoVars:Array<Int> = [0, 0, 0, 0, 0, 0, 0, 0];
-	/** round0 通关存档载入后，状态4确认重建角色时保留周回元数据。 */
+	/** Legacy reset compatibility; a round0 save now resumes without resetting profiles. */
 	public static var preserveMetaOnReset:Bool = false;
 
 	/** 流程标记: 0=非故事编辑流 (かちぬき等), 1=1P, 2=2P (原版 +11968) */
@@ -235,6 +239,8 @@ class StoryData {
 		}
 		var legal = roster.filter(function(i) return excl.indexOf(i) < 0);
 		var pool = legal.copy();
+		// C L47205-47211: pair编成已占用的CPU成员也要从后续随机补员池排除。
+		for( t in 1...teams.length ) for( member in teams[t] ) pool.remove(member);
 		for( t in (filled + 1)...totalTeams ) {
 			var mem:Array<Int> = [];
 			for( m in 0...2 ) {
@@ -314,6 +320,15 @@ class StoryData {
 	 * 2 队场 +4/+2, 3-4 队场 +4/+3/+2/+1 (名次 = 1 + 比它靠前的队数)。
 	 * winSlot/battleElim 为战斗内队伍槽 (Battle.team); elim 先灭在前。
 	 */
+	/** C L41282-41294: capture at the end of WIN, including a defeated holder. */
+	public static function captureHeldWeapons(fighters:Array<kd.fighter.Fighter>) {
+		for( i in 0...2 ) {
+			var w = i < fighters.length ? fighters[i].heldWeapon : null;
+			heldWeapons[i] = w == null ? 0 : w.wtype + 1;
+			heldWeapons[i + 2] = w == null ? 0 : w.power & 0xFF;
+		}
+	}
+
 	public static function captureBattleResult(winSlot:Int, battleElim:Array<Int>, fighters:Array<kd.fighter.Fighter>) {
 		if( battles.length == 0 || battleIdx >= battles.length ) return;
 		resultRanks = [];
@@ -357,7 +372,8 @@ class StoryData {
 		for( i in 0...2 ) {
 			var f = i < fighters.length ? fighters[i] : null;
 			resultPlayerStats.push(f == null ? { hp: 0, maxHp: 1, actionId: 80 }
-				: { hp: f.hp, maxHp: f.maxHp, actionId: f.actionId });
+				: { hp: f.hp, maxHp: f.maxHp, actionId: f.actionId, hitsGiven: f.hitsGiven, hitsTaken: f.hitsTaken,
+					dashMoveBalance: f.dashMoveBalance, jumpMoveBalance: f.jumpMoveBalance });
 		}
 		resultCommitted = false;
 	}
@@ -394,6 +410,16 @@ class StoryData {
 			if( mate.hp >= mate.maxHp ) xp += 5;
 			xp += rankBonus;
 			var p = profiles[i];
+			if( me.actionId != 80 ) {
+				var conditions = [
+					(me.hitsGiven == null ? 0 : me.hitsGiven) < (me.hitsTaken == null ? 0 : me.hitsTaken),
+					me.maxHp > 0 && Std.int(100 * (me.hp & 0xFFFF) / me.maxHp) <= 10,
+					me.dashMoveBalance != null && me.dashMoveBalance >= 10,
+					heldWeapons[i] == 12,
+					me.jumpMoveBalance != null && me.jumpMoveBalance >= 10
+				];
+				for( j in 0...conditions.length ) if( conditions[j] ) p.hidden[j] = (p.hidden[j] + 1) & 0xFF;
+			}
 			p.expCarry += xp;
 			var levels = Std.int(p.expCarry / 100);
 			p.expCarry %= 100;
@@ -423,6 +449,25 @@ class StoryData {
 			all.push(delta);
 		}
 		return all;
+	}
+
+	/** 状态18：存活者按训练计数习得隐藏技，与本次等级增量无关。 */
+	public static function unlockHiddenSkills() {
+		var skills = [128, 131, 132, 133, 134];
+		for( i in 0...profiles.length ) {
+			if( i >= resultPlayerStats.length || resultPlayerStats[i].actionId == 80 ) continue;
+			var p = profiles[i];
+			var count = 0;
+			for( skill in p.specials ) if( skill != 0 ) count++;
+			if( count >= 3 ) continue;
+			for( j in 0...skills.length ) {
+				if( j >= p.hidden.length || p.hidden[j] < (j == 0 ? 34 : 17) || p.specials.indexOf(skills[j]) >= 0 ) continue;
+				p.hidden[j] = 0;
+				var slot = p.specials.indexOf(0);
+				if( slot >= 0 ) p.specials[slot] = skills[j];
+				kd.res.SoundBank.playSe("LvUp!!");
+			}
+		}
 	}
 
 	static function addProfileStat(p:StoryProfile, i:Int, v:Int) {
@@ -783,6 +828,7 @@ class StoryData {
 		#end
 		var o = saveSummary(slot);
 		if( o == null ) return false;
+		anteroomPose = 0;
 		lastSaveSlot = slot;
 		round = intField(o, "round", 0); pitCount = intField(o, "pitCount", 0); clearCount = intField(o, "clearCount", 0);
 		playerRank = intField(o, "playerRank", 0);
@@ -791,6 +837,8 @@ class StoryData {
 		totalTeams = intField(o, "totalTeams", 8); battleTeams = intField(o, "battleTeams", 4);
 		combineMove = boolField(o, "combineMove", true); groundDamage = boolField(o, "groundDamage", true);
 		instantKillGround = boolField(o, "instantKillGround", true); editMode = intField(o, "editMode", 1);
+		var savedWeapons:Array<Int> = cast Reflect.field(o, "heldWeapons");
+		heldWeapons = [for( i in 0...4 ) savedWeapons != null && i < savedWeapons.length ? savedWeapons[i] & 0xFF : 0];
 		var pp:Array<Dynamic> = cast Reflect.field(o, "profiles");
 		profiles = pp != null && pp.length >= 2 ? [profileFrom(pp[0]), profileFrom(pp[1])] : [new StoryProfile(), new StoryProfile()];
 		points = Reflect.hasField(o, "points") ? (cast Reflect.field(o, "points") : Array<Int>).copy() : [];
@@ -811,11 +859,32 @@ class StoryData {
 	/** 玩家所在场的下标 */
 	public static var battleIdx:Int = 0;
 
+	/** C L57279-57288: a cleared save starts a new tournament with its existing profiles. */
+	public static function resumeCycleFromSave() {
+		anteroomPose = 0;
+		buildTeams();
+		round = 0; // The anteroom's next-match action advances to chapter 1.
+		pitCount = 0;
+		battles = [];
+		battleIdx = 0;
+		resultRanks = [];
+		resultPlayerStats = [];
+		resultCommitted = false;
+		finalSetup = 0;
+		finalCharIds = [];
+		finalTypes = [];
+		finalBossTypes = [];
+		demoVars = [0, 0, 0, 0, 0, 0, 0, 0];
+		preserveMetaOnReset = false;
+	}
+
 	public static function reset() {
+		anteroomPose = 0;
 		var keepMeta = preserveMetaOnReset;
 		var keptClear = clearCount;
 		var keptBase = enemyBaseLevel;
 		profiles = [new StoryProfile(), new StoryProfile()];
+		heldWeapons = [0, 0, 0, 0];
 		editMode = 0;
 		editIdx = 0;
 		round = 1;

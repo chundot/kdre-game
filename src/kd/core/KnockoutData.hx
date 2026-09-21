@@ -17,7 +17,7 @@ class KnockoutMember {
 	public var bestScore:Int = 0;
 	public var worstScore:Int = 0;
 	public var pickups:Int = 0;
-	// C +10/+11 持武继承: +10=武器类型+1 (0=无), +11=耐久 (+190 word 低字节)
+	// C +10/+11: type+1 (0=none), raw power low byte (+190); weaponDur is the legacy field name.
 	public var weaponId:Int = 0;
 	public var weaponDur:Int = 0;
 
@@ -99,6 +99,7 @@ class KnockoutData {
 	public var teams:Array<KnockoutTeam> = [];
 	public var stagePlan:Array<Int> = [];
 	public var playedCount:Int = 0;
+	var recoveredRound:Int = -1;
 	/** 上一场名次，索引为队号，值 1..4。 */
 	public var roundPlacement:Array<Int> = [0, 0, 0, 0];
 	/** 当前 Battle 槽到候补的映射，供战后写回。 */
@@ -138,7 +139,7 @@ class KnockoutData {
 		team.cheer = preset.cheer;
 		team.members = [];
 		for( cId in preset.members ) {
-			if( cId < 0 ) continue;   // 未匹配名 = 空槽 (C 留 -1 → 手动可设; 复刻由编成屏手动补)
+			if( cId < 0 || Assets.chars == null || cId >= Assets.chars.length ) continue; // 空槽/无效角色由编成屏补足
 			if( occupied != null && occupied.exists(cId) ) continue;
 			var cDef = Assets.chars != null && cId < Assets.chars.length ? Assets.chars[cId] : null;
 			var m = new KnockoutMember();
@@ -168,6 +169,7 @@ class KnockoutData {
 		}
 		stagePlan = [];
 		playedCount = 0;
+		recoveredRound = -1;
 		roundPlacement = [0, 0, 0, 0];
 		roundSlotTeams = [];
 		roundSlotMembers = [];
@@ -285,6 +287,8 @@ class KnockoutData {
 	 *  未上场: 基础 32(单)/64(组) +96, 上轮名次 2位+16/3位+32/4位+64, 应援特技3 ±32,
 	 *  下限 32/64, 上限 maxHp。首轮 (+2476==0 → a2) 全员满血。 */
 	public function recoverMembers() {
+		if( recoveredRound == playedCount ) return;
+		recoveredRound = playedCount;
 		var first = playedCount == 0;
 		for( t in 0...teams.length ) {
 			var team = teams[t];
@@ -305,15 +309,34 @@ class KnockoutData {
 		}
 	}
 
-	/** CPU 队按当前 HP 预选出场 1/2 人；人类队 active 留空由选人权逐槽填入 (C +2616 人类队全程 pad 手选)。 */
+	/** C sub_46E35A: HP×(基础防御+HP)/应援后最大HP，同分逐槽抛硬币。 */
+	public function chooseLineupMember(t:Int, selected:Array<Int>):Int {
+		var best = -1, bestScore = 0;
+		for( i in 0...teams[t].members.length ) {
+			if( selected.indexOf(i) >= 0 ) continue;
+			var m = teams[t].members[i];
+			var def = Assets.chars[m.charId];
+			var max = Std.int(Math.max(1, def.hp + girlStatus(t, 0)));
+			var score = Std.int(m.currentHp * (def.def + m.currentHp) / max);
+			if( best < 0 || score > bestScore || (score == bestScore && Std.random(2) != 0) ) {
+				best = i; bestScore = score;
+			}
+		}
+		return best;
+	}
+
+	/** CPU 队按原版权重预选出场 1/2 人；人类队 active 留空由选人权逐槽填入。 */
 	public function prepareLineup() {
 		recoverMembers(); // 先按上轮 active 回复未上场者, 再重建 active
 		var need = isTag ? 2 : 1;
-		for( team in teams ) {
-			if( team.controller >= 0 ) { team.active = []; continue; }
-			var ids = [for( i in 0...team.members.length ) i];
-			ids.sort(function(a, b) return team.members[b].currentHp - team.members[a].currentHp);
-			team.active = ids.slice(0, need);
+		for( t in 0...teams.length ) {
+			var team = teams[t];
+			team.active = [];
+			if( team.controller >= 0 ) continue;
+			for( slot in 0...need ) {
+				var chosen = chooseLineupMember(t, team.active);
+				if( chosen >= 0 ) team.active.push(chosen);
+			}
 		}
 	}
 
@@ -374,9 +397,9 @@ class KnockoutData {
 			m.currentHp = (f.dead || f.hp <= 0) ? (f.hp > 0 ? f.hp >> 1 : 16) : f.hp;
 			if( m.currentHp > m.maxHp ) m.currentHp = m.maxHp; // 应援 HP 上限提升不落库 (每场重算)
 			m.matches++;
-			// C L41260-41270 (+10/+11 持武): 无武器或败北 → 清零; 否则 +10=wtype+1, +11=+190 耐久低字节
+			// C L41260-41270: no weapon/defeat clears it; otherwise type+1 and raw power low byte.
 			if( f.heldWeapon == null || f.dead ) { m.weaponId = 0; m.weaponDur = 0; }
-			else { m.weaponId = f.heldWeapon.wtype + 1; m.weaponDur = Std.int(f.heldWeapon.power / 100) & 0xFF; }
+			else { m.weaponId = f.heldWeapon.wtype + 1; m.weaponDur = f.heldWeapon.power & 0xFF; }
 			// C L41233-41272: +6+=fighter+580 净得分; +22/+24 记单场最值; +26+=fighter+598 拾取;
 			// 队总分吸收上场成员的运行累计 (L41259 team+168 += member+6); +12..+19 本段不写 (五奖不用)
 			m.cumScore += f.score;

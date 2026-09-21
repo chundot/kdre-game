@@ -14,6 +14,11 @@ class SoundBank {
 
 	public static var bgmChannel:Null<hxd.snd.Channel> = null;
 	public static var currentBgm = "";
+	public static var bgmPaused(default, null) = false;
+	public static function setBgmPaused(value:Bool) {
+		bgmPaused = value;
+		if( bgmChannel != null ) bgmChannel.pause = value;
+	}
 	public static var muted = false;
 	public static var bgmVolume = 1.0;
 	public static var seVolume = 1.0;
@@ -42,6 +47,7 @@ class SoundBank {
 			stopBgm();
 			currentBgm = name;
 			bgmChannel = s.play(loopMs < 0 && loop, bgmVolume, null, null);
+			bgmChannel.pause = bgmPaused;
 			if( loopMs >= 0 ) {
 				var loopSec = loopMs / 1000.0;
 				var replay:Void->Void = null;
@@ -49,6 +55,7 @@ class SoundBank {
 					if( currentBgm != name ) return; // stopBgm 后 onEnd 误触发防线
 					var ch = s.play(false, bgmVolume, null, null);
 					ch.position = loopSec;
+					ch.pause = bgmPaused;
 					ch.onEnd = replay;
 					bgmChannel = ch;
 				};

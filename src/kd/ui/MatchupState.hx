@@ -24,13 +24,12 @@ class MatchupState extends h2d.Object {
 	var upArrow:h2d.Bitmap;
 	var downArrow:h2d.Bitmap;
 	var scrollOffset:Int = 0;
-	var tickCount = 0;
 	var built = false;
 
 	public function new(game:kd.core.Game) {
 		super();
 		this.game = game;
-		// 章抽签在首个 tick 进行 (battleIdx 指向玩家所在场); 16 章打完回模式菜单
+		// 首次构建完成章抽签，battleIdx指向玩家所在场。
 		KFont.ensure(() -> build());
 	}
 
@@ -58,6 +57,8 @@ class MatchupState extends h2d.Object {
 	function build() {
 		if( built ) return;
 		built = true;
+		// 原版在状态15首次绘制前完成抽签，开帘时即可显示对阵。
+		if( kd.core.StoryData.battles.length == 0 ) kd.core.StoryData.newChapter();
 
 		UiKit.menuBackground(this);
 
@@ -93,7 +94,7 @@ class MatchupState extends h2d.Object {
 		var bs = S.battles;
 		var vis = visCount();
 		var ph = panelTiles();
-		var blink = (Std.int(tickCount / 5) % 2) == 0;
+		var blink = (Std.int(game.uiFrame / 5) % 2) == 0;
 		upArrow.visible = (scrollOffset > 0) && blink;
 		downArrow.visible = (scrollOffset + vis < bs.length) && blink;
 
@@ -131,7 +132,12 @@ class MatchupState extends h2d.Object {
 		var S = kd.core.StoryData;
 		if( S.battles.length == 0 ) { game.gotoMenu(); return; }
 		game.mode = 1;
-		game.stageId = S.round == 17 ? 7 : (S.round >= 18 ? 8 : (S.round - 1) % 6 + 1);
+		if( kd.res.Assets.STAGE_COUNT <= 8 ) {
+			game.stageId = S.round == 17 ? 7 : (S.round - 1) % 6 + 1;
+		} else {
+			game.stageId = Std.random(kd.res.Assets.STAGE_COUNT - 1) + 1;
+			if( game.stageId > 7 ) game.stageId++;
+		}
 		game.p2Cpu = true;
 		var p0 = S.profiles[0];
 		// 自创角色: 合成 CharacterDef 注入战斗 (sub_41D84A); 基础角色: 走 roster
@@ -146,8 +152,8 @@ class MatchupState extends h2d.Object {
 	}
 
 	public function tick() {
-		tickCount++;
-		if( !built || game.inTransition() ) return;
+		if( !built ) return;
+		if( game.inTransition() ) { refreshList(); return; }
 		var S = kd.core.StoryData;
 
 		if( S.round > 20 ) {
@@ -155,23 +161,17 @@ class MatchupState extends h2d.Object {
 			return;
 		}
 
-		// 章未抽签 (首入 / 上一场结算后) → 抽签
-		if( S.battles.length == 0 ) S.newChapter();
-
 		var bs = S.battles;
 		var vis = visCount();
-		var moved = false;
-		if( kd.core.UiInput.up() ) {
-			if( scrollOffset > 0 ) { scrollOffset--; moved = true; }
+		var delta = (kd.core.UiInput.playerDirection(0, 1) ? 1 : 0) - (kd.core.UiInput.playerDirection(0, 0) ? 1 : 0);
+		if( delta != 0 ) {
+			scrollOffset = Std.int(Math.max(0, Math.min(Math.max(0, bs.length - vis), scrollOffset + delta)));
+			kd.res.SoundBank.playSe("Cursour");
 		}
-		if( kd.core.UiInput.down() ) {
-			if( scrollOffset < bs.length - vis ) { scrollOffset++; moved = true; }
-		}
-		if( moved ) kd.res.SoundBank.playSe("Cursour");
 		// 闪烁层每 tick 重画
 		refreshList();
 
-		if( kd.core.UiInput.ok() ) {
+		if( kd.core.UiInput.confirm() ) {
 			kd.res.SoundBank.playSe("Click");
 			startBattle();
 		}

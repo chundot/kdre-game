@@ -56,7 +56,7 @@ class BattleHud extends h2d.Object {
 	var baseTilesNormal:Array<h2d.Tile> = [];   // 各槽默认底框 (供坠穴态还原)
 
 	// 库存数字 (v25>0 时血条右端内侧右对齐, L38497-38503) — 每槽独立对象
-	var stockOwner:h2d.Object;
+	var statOwners:Array<h2d.Object> = [];
 	var stockTexts:Array<h2d.Object> = [];
 	var stockShown:Array<Int> = [];
 
@@ -136,6 +136,7 @@ class BattleHud extends h2d.Object {
 		baseTilesNormal = [];
 		kiObjs = [];
 		stockTexts = [];
+		statOwners = [];
 		stockShown = [];
 		rankTexts = [];
 		rankShown = [];
@@ -211,6 +212,9 @@ class BattleHud extends h2d.Object {
 				hpFills.push(fillBm);
 			}
 
+			// C L38434-38503: 得分/库存先于头像和气条，动态重建文字也保持此层次。
+			statOwners.push(new h2d.Object(slotObj));
+
 			// 4. 头像底框 + 五官 (L38505-38541; 底框条带按肤色组重映射)
 			var strip = Assets.system02SkinStrip(skinIdOf(f));
 			if( sys2 != null && !isMisuzu ) {
@@ -268,7 +272,7 @@ class BattleHud extends h2d.Object {
 
 			// 6. 挑衅/回应气泡底板 (C 槽内最后绘制; 文本见 refresh)
 			var tb = new h2d.Graphics(slotObj);
-			tb.beginFill(0x000000, 0x20 / 255.0);
+			tb.beginFill(0x000000, 0.5); // sub_49EF70 uses 64 alpha levels: 0x20 / 64.
 			tb.drawRect(xLeft + 16, v28 + 14, 48, 10);
 			tb.endFill();
 			tb.visible = false;
@@ -285,8 +289,6 @@ class BattleHud extends h2d.Object {
 			KFont.drawText(hudRoot, 209, 206, "人");
 		}
 
-		// 库存数字最后挂载 (C 在血条之后绘制, 叠于条右端内侧之上)
-		stockOwner = new h2d.Object(hudRoot);
 	}
 
 	public function refresh(list:Array<Fighter>, ?screenXs:Array<Int>) {
@@ -319,12 +321,14 @@ class BattleHud extends h2d.Object {
 					var robj = new h2d.Object(hudRoot);
 					if( many ) {
 						// >4 名次分支 (L38455-38461): %d@xLeft+20 + 位@+28 + %3d@+40 + 点@+64 (y=v28+12)
-						KFont.drawText(robj, xLeft + 20, v28 + 12, Std.string(f.rankMarker) + "位");
-						KFont.drawText(robj, xLeft + 40, v28 + 12,
-							StringTools.lpad(Std.string(f.score), " ", 3) + "点");
+						KFont.drawHalf(robj, xLeft + 20, v28 + 12, Std.string(f.rankMarker));
+						KFont.drawText(robj, xLeft + 28, v28 + 12, "位");
+						KFont.drawHalf(robj, xLeft + 40, v28 + 12, StringTools.lpad(Std.string(f.score), " ", 3));
+						KFont.drawText(robj, xLeft + 64, v28 + 12, "点");
 					} else {
 						// ≤4 (L38461-38464): %d@xLeft+30 + 位@+38
-						KFont.drawText(robj, xLeft + 30, v28 + 12, Std.string(f.rankMarker) + "位");
+						KFont.drawHalf(robj, xLeft + 30, v28 + 12, Std.string(f.rankMarker));
+						KFont.drawText(robj, xLeft + 38, v28 + 12, "位");
 					}
 					rankTexts[slotIdx] = robj;
 					rankShown[slotIdx] = rankKey;
@@ -371,13 +375,13 @@ class BattleHud extends h2d.Object {
 				}
 			}
 
-			// 库存数字 (L38497-38503, 名次分支不画): v25>0 时右对齐 x = xLeft+64-8*len, y = v28+10
+			// 库存数字 (L38497-38503)：名次/得分视图不画，半宽右对齐。
 			while( stockTexts.length <= slotIdx ) { stockTexts.push(null); stockShown.push(-1); }
-			if( v25 > 0 && !showRank ) {
+			if( v25 > 0 && !showRank && !scoreBar ) {
 				var s = Std.string(v25);
 				if( stockTexts[slotIdx] == null || stockShown[slotIdx] != v25 ) {
 					if( stockTexts[slotIdx] != null ) stockTexts[slotIdx].remove();
-					stockTexts[slotIdx] = KFont.drawText(stockOwner, 0, 0, s);
+					stockTexts[slotIdx] = KFont.drawHalf(statOwners[slotIdx], 0, 0, s);
 					stockShown[slotIdx] = v25;
 				}
 				var xLeft = 79 * (i % 4) + 8;
@@ -405,12 +409,16 @@ class BattleHud extends h2d.Object {
 			// 气条 (L38543-38564): 填充宽 48*v/300, 等级字 (+3..+6) 按 v/100
 			var kiBase = kiObjs[slotIdx * 4];
 			if( kiBase != null ) {
+				var showKi = f.rankMarker == 0;
+				kiBase.visible = showKi;
+				kiObjs[slotIdx * 4 + 2].visible = showKi;
+				kiObjs[slotIdx * 4 + 3].visible = showKi;
 				var ki = f.kiValue;
 				if( ki < 0 ) ki = 0;
 				if( ki > 300 ) ki = 300;
 				var w = Std.int(48 * ki / 300);
 				var kiFill = kiObjs[slotIdx * 4 + 1];
-				if( w <= 0 ) {
+				if( !showKi || w <= 0 ) {
 					kiFill.visible = false;
 				} else {
 					kiFill.visible = true;
@@ -449,13 +457,13 @@ class BattleHud extends h2d.Object {
 				var sc = f.score;
 				if( scoreTexts[slotIdx] == null || scoreShown[slotIdx] != sc ) {
 					if( scoreTexts[slotIdx] != null ) scoreTexts[slotIdx].remove();
-					var sobj = new h2d.Object(hudRoot);
+					var sobj = new h2d.Object(statOwners[slotIdx]);
 					var scStr = StringTools.lpad(Std.string(sc), " ", 3);
 					if( !many ) {
-						KFont.drawText(sobj, xLeft + 14, v28 + 34, scStr);
+						KFont.drawHalf(sobj, xLeft + 14, v28 + 34, scStr);
 						KFont.drawText(sobj, xLeft + 38, v28 + 34, "点");
 					} else {
-						KFont.drawText(sobj, xLeft + 33, v28 + 14, scStr);
+						KFont.drawHalf(sobj, xLeft + 33, v28 + 14, scStr);
 						KFont.drawText(sobj, xLeft + 57, v28 + 14, "点");
 					}
 					scoreTexts[slotIdx] = sobj;
@@ -486,12 +494,12 @@ class BattleHud extends h2d.Object {
 							if( pointTexts[slotIdx] != null ) pointTexts[slotIdx].remove();
 							var pobj = new h2d.Object(hudRoot);
 							if( many ) {
-								// >4: 先 sub_49EF70 半透明黑底 (xLeft,v28+14,16×10, alpha 0x20) 再画字
-								var dim = new h2d.Bitmap(h2d.Tile.fromColor(0x000000, 16, 10, 0.2), pobj);
+								// >4: sub_49EF70 alpha 0x20 / 64 = 50% black, then text.
+								var dim = new h2d.Bitmap(h2d.Tile.fromColor(0x000000, 16, 10, 0.5), pobj);
 								dim.x = xLeft; dim.y = v28 + 14;
-								KFont.drawText(pobj, xLeft, v28 + 16, StringTools.lpad(Std.string(pb), " ", 2));
+								KFont.drawHalf(pobj, xLeft, v28 + 16, StringTools.lpad(Std.string(pb), " ", 2));
 							} else {
-								KFont.drawText(pobj, xLeft + 48, v28 + 34, StringTools.lpad(Std.string(pb), " ", 2));
+								KFont.drawHalf(pobj, xLeft + 48, v28 + 34, StringTools.lpad(Std.string(pb), " ", 2));
 							}
 							pointTexts[slotIdx] = pobj;
 							pointShown[slotIdx] = pb;
@@ -510,7 +518,6 @@ class BattleHud extends h2d.Object {
 
 		// 生存统计数字 (L38610-38619): ただいまのきろく N 人 / さいこうきろく M 人
 		if( survivalMode ) {
-			if( survivalCur > survivalBest ) survivalBest = survivalCur;
 			setSurvNum(0, survivalCur, 190);
 			setSurvNum(1, survivalBest, 206);
 		}
@@ -521,7 +528,7 @@ class BattleHud extends h2d.Object {
 		if( survNumShown[k] != v ) {
 			if( survNumTexts[k] != null ) survNumTexts[k].remove();
 			// C "%3d" 左对齐 @185: 1-2 位时数字右缘同样落在 201..209
-			survNumTexts[k] = KFont.drawText(hudRoot, 209 - 8 * Std.string(v).length, y, Std.string(v));
+			survNumTexts[k] = KFont.drawHalf(hudRoot, 185, y, KFont.half3(v));
 			survNumShown[k] = v;
 		}
 	}

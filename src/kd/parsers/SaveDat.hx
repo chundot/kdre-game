@@ -52,7 +52,7 @@ class SaveDat {
 	public var battleTeams = 4;
 	public var combineMove = true;
 	public var groundDamage = true;
-	public var instantKill = false;
+	public var instantKill = true;
 	public var heldWeapons:Array<Int> = [0, 0, 0, 0];
 	public var teams:Array<{ m0:Int, m1:Int, point:Int, color:Int }> = [];
 	public var profiles:Array<StoryProfile> = [];
@@ -77,6 +77,7 @@ class SaveDat {
 		d.combineMove = StoryData.combineMove;
 		d.groundDamage = StoryData.groundDamage;
 		d.instantKill = StoryData.instantKillGround;
+		d.heldWeapons = StoryData.heldWeapons.copy();
 		var n = StoryData.teams.length;
 		if( n > 16 ) n = 16; // C 不 clamp (+11688 u8 可越界写坏内存) — 复刻防护
 		for( t in 0...n ) {
@@ -115,7 +116,8 @@ class SaveDat {
 		o.writeByte(battleTeams & 0xFF);
 		o.writeByte(combineMove ? 1 : 0);
 		o.writeByte(groundDamage ? 1 : 0);
-		o.writeByte(instantKill ? 1 : 0);
+		// Original index: 0 = enabled (あり), 1 = disabled (なし).
+		o.writeByte(instantKill ? 0 : 1);
 		for( i in 0...2 ) { // {+11808+i, +11810+i} 交错
 			o.writeByte(i < heldWeapons.length ? heldWeapons[i] & 0xFF : 0);
 			o.writeByte(i + 2 < heldWeapons.length ? heldWeapons[i + 2] & 0xFF : 0);
@@ -180,8 +182,8 @@ class SaveDat {
 		d.weaponCount = ver < 2 ? 4 : readByte0();
 		d.battleTeams = ver < 3 ? 4 : readByte0();
 		d.combineMove = ver < 4 ? true : readByte0() != 0;
-		if( ver < 7 ) { d.groundDamage = true; d.instantKill = false; }
-		else { d.groundDamage = readByte0() != 0; d.instantKill = readByte0() != 0; }
+		if( ver < 7 ) { d.groundDamage = true; d.instantKill = true; }
+		else { d.groundDamage = readByte0() != 0; d.instantKill = readByte0() == 0; }
 		var n:Int;
 		if( ver < 2 ) { d.heldWeapons = [0, 0, 0, 0]; n = 8; }
 		else {
@@ -243,6 +245,7 @@ class SaveDat {
 
 	/** 把解析结果提交回 StoryData (C L49372-81 提交段语义) */
 	public function apply() {
+		StoryData.anteroomPose = 0;
 		StoryData.editMode = players;
 		StoryData.playerRank = playerRank;
 		StoryData.round = round;
@@ -257,6 +260,7 @@ class SaveDat {
 		StoryData.combineMove = combineMove;
 		StoryData.groundDamage = groundDamage;
 		StoryData.instantKillGround = instantKill;
+		StoryData.heldWeapons = heldWeapons.copy();
 		StoryData.totalTeams = teams.length;
 		StoryData.teams = [];
 		StoryData.points = [];

@@ -13,6 +13,8 @@ import kd.parsers.Types;
  * 全部数据与 KD/ 目录原始文件一一对应。
  */
 class Assets {
+	/** 随仓库提供的Stage01..13（原版sub_467BBB实盘枚举数量）。 */
+	public static inline var STAGE_COUNT:Int = 13;
 
 	// ---- 全局 ----
 	public static var chars:Array<CharacterDef> = [];

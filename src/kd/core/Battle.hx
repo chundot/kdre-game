@@ -21,6 +21,22 @@ class Battle {
 	public var map:kd.stage.StageMap;
 	/** 战斗模式 (BattleScene 注入; 复刻编号: 0=对战 1=故事 2=生存 3=胜抜き 4=七面楚歌; C +116 中生存=3) */
 	public var mode:Int = 0;
+	// Per-battle story rules; null preserves Config behavior for other modes/replays.
+	public var comboMoveOverride:Null<Bool> = null;
+	public var terrainDamageOverride:Null<Bool> = null;
+	public var deathTerrainModeOverride:Null<Int> = null;
+	public var weaponCountOverride:Null<Int> = null;
+	public var weaponCount(get, never):Int;
+	inline function get_weaponCount():Int return weaponCountOverride == null ? Config.weaponCount : weaponCountOverride;
+	var initialHeldWeaponCount:Int = 0;
+	public var effectiveWeaponCount(get, never):Int;
+	inline function get_effectiveWeaponCount():Int return Std.int(Math.max(weaponCount, initialHeldWeaponCount));
+	public var comboMove(get, never):Bool;
+	inline function get_comboMove():Bool return comboMoveOverride == null ? Config.comboMove : comboMoveOverride;
+	public var terrainDamage(get, never):Bool;
+	inline function get_terrainDamage():Bool return terrainDamageOverride == null ? Config.terrainDamage : terrainDamageOverride;
+	public var deathTerrainMode(get, never):Int;
+	inline function get_deathTerrainMode():Int return deathTerrainModeOverride == null ? Config.deathTerrainMode : deathTerrainModeOverride;
 	public var stage:kd.stage.StageView;      // 渲染视图 (相机用)
 	public var tick:Int = 0;
 	public var finished:Bool = false;
@@ -206,7 +222,7 @@ class Battle {
 		if( mode != 0 && mode != 1 && mode != 3 ) return;
 		if( !kd.core.Config.itemSpawn || f.airborne ) return;
 		var noHeavy = mode == 3; // C +116==4 勝抜き: rand%2 剔类型 8..14
-		var noWeapon = kd.core.Config.weaponCount <= 0;
+		var noWeapon = effectiveWeaponCount <= 0;
 		var hasDuo = false;
 		for( t in fighters ) {
 			var n = 0;
@@ -284,7 +300,7 @@ class Battle {
 			case 17: f.wt += 15 * v5; msg = 12; // WEAPON THROW Up!!
 			case 18: { f.punch += 10 * v5; f.kick += 10 * v5; f.thw += 10 * v5; f.weapon += 10 * v5; } msg = 13; // ALL ATTACK Up!!
 			case 19: // 3(或开武器数 4)选一 +15 → 对应文字 6/5/7/11 (L21133-21147)
-				var k = Rnd.n(kd.core.Config.weaponCount > 0 ? 4 : 3);
+				var k = Rnd.n(effectiveWeaponCount > 0 ? 4 : 3);
 				if( k == 0 ) { f.punch += 15 * v5; msg = 6; }
 				else if( k == 1 ) { f.kick += 15 * v5; msg = 5; }
 				else if( k == 2 ) { f.thw += 15 * v5; msg = 7; }
@@ -356,12 +372,13 @@ class Battle {
 
 	public var weapons:Array<WeaponEnt> = [];
 
-	/** 开局布武器 (sub_4647F2 尾循环 50793-50799: 槽数=UseWeaponNum, 随机类型/威力/格子, 落地支直接躺地);
-	 *  かちぬき预持武器 (equipWeapon) 先于本调用生成, 属候补装备不占场地槽, 重置时保留。 */
+	/** C L50778-50799: preheld weapons occupy slots; ground weapons fill the remainder. */
 	public function initWeapons() {
 		weapons = [for( w in weapons ) if( w.state == WeaponEnt.HELD ) w];
-		var n = kd.core.Config.weaponCount;
-		for( i in 0...n ) weapons.push(WeaponEnt.spawnInitial(this));
+		// C raises the runtime slot count after the replay header records the configured count.
+		initialHeldWeaponCount = weapons.length;
+		var n = weaponCount;
+		for( i in weapons.length...n ) weapons.push(WeaponEnt.spawnInitial(this));
 	}
 
 	public function fieldWidth():Int return stage != null ? stage.stageW : 496;
@@ -432,7 +449,7 @@ class Battle {
 	}
 
 	/** 勝抜き候补持武继承出场 (C 候补记录 +10/+11): 直接生成 HELD 武器挂到手上,
-	 *  不经 pickupWeapon 的拾取动作与音效。power 按 +190 单位×100 还原。 */
+	 *  不经 pickupWeapon 的拾取动作与音效。power 为 +190 原始字节直写。 */
 	public function equipWeapon(f:Fighter, wtype:Int, power:Int):WeaponEnt {
 		var w = new WeaponEnt(this);
 		w.active = true;
@@ -581,6 +598,7 @@ class Battle {
 					dmg = Std.int(4 * w.dmg / d);
 					if( dmg <= 0 ) dmg = 1;
 				}
+				f.hitsTaken++; // C 40754: weapon collision calls only the target callback.
 				f.hurt(dmg, w.thrower != null ? w.thrower : f, w.hitType);
 				if( w.variantAid == 190 && w.upperHit == 0 ) {
 					w.upperHit = 1;
@@ -616,7 +634,7 @@ class Battle {
 		var lost = 0;
 		for( w in weapons ) {
 			w.update();
-			if( w.active && w.state == WeaponEnt.LIE && groundZAt(w.x, w.y) < 0 ) lost++;
+			if( w.active && w.state == WeaponEnt.LIE && (w.x < 0 || w.y < 0 || groundZAt(w.x, w.y) < 0) ) lost++;
 		}
 		if( weapons.length > 0 && lost >= weapons.length )
 			for( w in weapons )
@@ -649,6 +667,7 @@ class Battle {
 				if( Math.abs(atk.wy - w.y) > atk.attackDepth * 100 ) continue;
 				if( !intersect(ab, wb) ) continue;
 				weaponClaims.set(ckey, true);
+				atk.hitsGiven++; // C 40655: attacker callback also runs for weapon targets.
 				var dirS = atk.wx < w.x ? 1 : (atk.wx > w.x ? -1 : atk.facing); // L40566-40580
 				w.knocked(atk, attackPower(atk), dirS, hitType(atk) == 5); // 挑空技上抛 (sub_4753B0==5)
 			}
@@ -774,6 +793,7 @@ class Battle {
 			for( tgt in fighters ) {
 				if( tgt == atk || tgt.gone() ) continue;
 				if( atk.heldBy == tgt || atk.holding == tgt ) continue; // 118/120 +453[攻槽]=-1 (33500/33859)
+				if( atk.actionId == Aids.HIT_GUARD && tgt == atk.throwFrom ) continue; // C L14919: 61只豁免投掷者。
 				// 人体弹/人体鱼雷豁免投掷者及其队友 (KD.exe.c L31277-31280)
 				if( atk.actionId == Aids.BODY_PROJECTILE || atk.actionId == Aids.HUMAN_TORPEDO
 					|| atk.actionId == Aids.COMBINE_FLY || atk.actionId == Aids.MATE_FLY
@@ -803,6 +823,10 @@ class Battle {
 	}
 
 	function applyHit(atk:Fighter, tgt:Fighter) {
+		// C 11992-11995 / 40655-40663: count both callbacks before any reaction,
+		// including guard, armor, zero damage and special throw reactions.
+		atk.hitsGiven++;
+		tgt.hitsTaken++;
 		// 97 J·スルー命中链 (命中扫描 L40643-40654 + 受害侧 L12263-12271):
 		// 受害 +469≠0 (美铃受害 +188==1 另需 rand%3≥2) → 攻方翻面→98 收尾, 受害强制 →112 飞行体
 		// (+242=40%×投 延迟伤害, +304=攻方, +440=攻方槽); 不合格 → +264 中和 83 走普通命中
@@ -1077,6 +1101,7 @@ class Battle {
 			case Aids.CANNON_FLIGHT, Aids.CANNON_FLIGHT2: 16; // +240=16 且 +254=2
 			case 88: f.projAtk > 0 ? f.projAtk : (f.throwDmg > 0 ? f.throwDmg : f.punchVal());
 			case Aids.COUNTER_VICTIM: f.projAtk > 0 ? f.projAtk : f.punchVal(); // 112 弹体: +240=tick1 装的 +242
+			case Aids.HIT_GUARD: f.projAtk; // C L14912: 61飞行命中威力为延迟投伤害的两倍。
 			case Aids.AIR_DASH_KICK: Std.int(f.punchVal() * 1.5);
 			case 132, 139: Std.int(f.kickVal() * 12 / 10) + Std.int(f.kickVal() * f.jmpVal() / 200);
 			case 133: Std.int(f.punchVal() * 12 / 10) + Std.int(f.punchVal() * f.jmpVal() / 200);
@@ -1585,7 +1610,7 @@ class Battle {
 	 * 距离: 800 <= |dx| <= 1600 (8px..16px), |dy| <= 500 (5px), |dz| <= 800 (8px).
 	 */
 	public function findCombinePartner(f:Fighter):Null<Fighter> {
-		if( !kd.core.Config.comboMove || mode == 4 || mode == 2 ) return null; // がったいわざのしよう (mode4 快速対戦/mode2 生存均强制关, C L41672/L41713)
+		if( !comboMove || mode == 4 || mode == 2 ) return null; // がったいわざのしよう (mode4 快速対戦/mode2 生存均强制关, C L41672/L41713)
 		var best:Fighter = null, bd = 0x7fffffff;
 		for( t in fighters ) {
 			if( t == f || t.team != f.team || t.gone() || t.dead || t.hp <= 0 ) continue;
@@ -1624,7 +1649,7 @@ class Battle {
 			inviter.dissolveCombine();
 			return null;
 		}
-		if( !kd.core.Config.comboMove || mode == 4 || mode == 2 ) return null;
+		if( !comboMove || mode == 4 || mode == 2 ) return null;
 		if( kind != 1 && kind != 2 ) return null;
 		var best:Fighter = null;
 		var bd = 0x7fffffff;
@@ -1677,7 +1702,7 @@ class Battle {
 	 * 发起者搬运、同伴骑头顶, 水平同步后可走。
 	 */
 	public function startCombineLift(carrier:Fighter, rider:Fighter):Bool {
-		if( !kd.core.Config.comboMove || mode == 4 || mode == 2 ) return false;
+		if( !comboMove || mode == 4 || mode == 2 ) return false;
 		if( carrier == null || rider == null || carrier == rider ) return false;
 		if( carrier.team != rider.team ) return false;
 		if( carrier.gone() || rider.gone() || carrier.hp <= 0 || rider.hp <= 0 ) return false;
@@ -2083,9 +2108,10 @@ class Battle {
 				var overlapY = !(fMaxY < bMinY || fMinY > bMaxY);
 
 				if( overlapX && overlapY ) {
+					f.hitsTaken++; // C 40480: stage collision has no attacker callback.
 					var dir = (f.wx < ox) ? -1 : 1;
 					var dmg = stageBoxDamage(f, box, dir);
-					if( !kd.core.Config.terrainDamage ) dmg = 0;
+					if( !terrainDamage ) dmg = 0;
 					if( f.battle == null ) f.battle = this;
 					if( box.guardable && f.actionId == Aids.GUARD ) {
 						// 可格挡 (SHOOT1 a3=1): 走 407756 防御块 — 成功无弹字

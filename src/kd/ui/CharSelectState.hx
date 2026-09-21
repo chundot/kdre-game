@@ -22,7 +22,7 @@ import kd.core.Config;
  *   上下=换かくとうタイプ (type+方向+4)%4 (L39847-39868); J=锁定 (+2588=1, 光标前进), K=解锁回退;
  *   全员锁定 → 状态 9 选关 (L40085-40096);
  * - 槽数 = game.participants (バトル 2..8 / サバイバル 1), 玩家数 = game.players。
- * 未复刻: Ｃボタン表示切换 (能力一览/必杀技列表)、セレクト轮盘、スタート一括随机。
+ * C 三态卡片 / Select 轮盘 / Start 补选 / 每位玩家独立光标与键位。
  */
 class CharSelectState extends h2d.Object {
 
@@ -36,6 +36,14 @@ class CharSelectState extends h2d.Object {
 	var game:kd.core.Game;
 	var slotCount:Int = 4;
 	var activeSlot:Int = 0;
+	var playerSlots:Array<Int> = [];
+	var pads:Array<kd.core.PlayerInput> = [];
+	var displayModes:Array<Int> = [];
+	var skillPages:Array<Int> = [];
+	var roulette:Array<Int> = [];
+	var slotTeams:Array<Int> = [];
+	var physicalToLogical:Array<Int> = [];
+	var logicalToPhysical:Array<Int> = [];
 	var charIds:Array<Int> = [];
 	var types:Array<Int> = [];     // +2580[slot]: かくとうタイプ 0..4
 	var confirmed:Array<Bool> = []; // +2588[slot]: 0 未决 / 1 ＯＫ！
@@ -74,13 +82,27 @@ class CharSelectState extends h2d.Object {
 		charIds = [];
 		types = [];
 		confirmed = [];
+		var logicalTeams = game.resolveBattleTeams();
+		physicalToLogical = [for( i in 0...slotCount ) i];
+		physicalToLogical.sort(function(a, b) {
+			var teamOrder = logicalTeams[a] - logicalTeams[b];
+			return teamOrder != 0 ? teamOrder : a - b;
+		});
+		logicalToPhysical = [for( i in 0...slotCount ) 0];
 		for( i in 0...slotCount ) {
-			var c = i == 0 ? 0 : CPU_INIT[i - 1];
+			var logical = physicalToLogical[i];
+			logicalToPhysical[logical] = i;
+			slotTeams.push(logicalTeams[logical]);
+			var c = logical < game.players ? 0 : CPU_INIT[(logical - game.players + CPU_INIT.length) % CPU_INIT.length];
 			charIds.push(c % Assets.chars.length);
 			types.push(Assets.chars[c % Assets.chars.length].typeId);
 			confirmed.push(false);
+			displayModes.push(0); skillPages.push(0); roulette.push(0);
 		}
 		activeSlot = 0;
+		for( p in 0...Std.int(Math.max(1, Math.min(game.players, slotCount))) ) {
+			playerSlots.push(logicalToPhysical[p]); pads.push(new kd.core.PlayerInput(p));
+		}
 
 		slotsRoot = new h2d.Object(this);
 		refreshAllSlots();
@@ -91,9 +113,10 @@ class CharSelectState extends h2d.Object {
 		return { x: 160 * Std.int(s / 4), y: 56 * (s % 4) };
 	}
 
-	/** 槽位玩家映射 (byte_4B9988): 前 players 个槽 = 人类玩家, 其余 CPU; -1 = CPU */
+	/** 物理卡片按队排列，控制者仍使用 Game 的人类前置逻辑编号。 */
 	function slotPlayer(s:Int):Int {
-		return s < game.players ? s : -1;
+		var logical = physicalToLogical[s];
+		return logical < game.players ? logical : -1;
 	}
 
 	function refreshMarquee(rebuild:Bool) {
@@ -145,7 +168,33 @@ class CharSelectState extends h2d.Object {
 			// 5. 标签 (x+8, y+24): ＯＫ！ / nＰ / ＣＰＵ (L44450-44465)
 			var sp = slotPlayer(i);
 			var tag = isOk ? "ＯＫ！" : (sp >= 0 ? KFont.fw(sp + 1) + "Ｐ" : "ＣＰＵ");
-			KFont.drawText(slotsRoot, x + 8, y + 24, tag, 0, false, isOk ? 0x00FF00 : 0xFFFFFF);
+			KFont.drawText(slotsRoot, x + 8, y + 24, tag);
+
+			if( displayModes[i] == 1 ) {
+				var labels = ["ぶき", "すばやさ", "ぼうぎょ", "ぶきなげ", "ばね", "りばーす"];
+				var values = [cData.weapon, cData.agl, cData.def, cData.wt, cData.jmp, cData.rev];
+				for( n in 0...6 ) {
+					var lx = n < 3 ? 34 : 96;
+					var vx = n < 3 ? 68 : 132;
+					KFont.drawText(slotsRoot, x + lx, y + 24 + 16 * (n % 3), labels[n]);
+					KFont.drawHalf(slotsRoot, x + vx, y + 24 + 16 * (n % 3), StringTools.lpad(Std.string(values[n]), " ", 3));
+				}
+				continue;
+			}
+			if( displayModes[i] == 2 ) {
+				var page = skillPages[i];
+				if( page == 0 ) {
+					for( n in 0...3 ) {
+						var id = n < cData.specials.length ? cData.specials[n] : 0;
+						KFont.drawText(slotsRoot, x + 36, y + 24 + n * 16, skillName(id));
+					}
+				} else {
+					var id = page <= cData.specials.length ? cData.specials[page - 1] : 0;
+					KFont.drawText(slotsRoot, x + 36, y + 24, skillName(id));
+					KFont.drawMulti(slotsRoot, x + 36, y + 40, CharSelectHelp.description(id));
+				}
+				continue;
+			}
 
 			// 6. 姓名 (x+36,y+24) / 流派 (x+84,y+24) (L44470-44471)
 			KFont.drawText(slotsRoot, x + 36, y + 24, cData.name);
@@ -168,7 +217,7 @@ class CharSelectState extends h2d.Object {
 		}
 
 		// 8. 玩家光标 "%d>" @ (160*(s/4), 56*(s%4)+24) (L40097-40101)
-		for( p in 0...game.players ) {
+		for( p in 0...playerSlots.length ) {
 			var s = playerCursorSlot(p);
 			if( s >= 100 ) continue; // 泊位: 无处可去时隐藏 (L40051)
 			var cell = slotCell(s);
@@ -179,10 +228,9 @@ class CharSelectState extends h2d.Object {
 		}
 	}
 
-	/** 玩家 p 当前编辑的槽位 (复刻顺序流: 玩家依次编辑未决槽) */
+	/** 玩家 p 当前编辑的槽位；100+原槽表示暂无可编辑槽的泊位。 */
 	function playerCursorSlot(p:Int):Int {
-		if( p == 0 ) return activeSlot;
-		return 100;
+		return playerSlots[p];
 	}
 
 	/** %3d 全角空位填充 (sub_47BC5A 数字绘制) */
@@ -191,15 +239,15 @@ class CharSelectState extends h2d.Object {
 		return s.length >= 3 ? s : StringTools.lpad(s, "　", 3);
 	}
 
-	/** 流派剪影: CharSelBody 120x24 列 24*type, 调色板 = 槽位队伍色 8*slot (L44477-44485) */
+	/** 流派剪影: CharSelBody 120x24 列 24*type，调色板取队号 (L44477-44485)。 */
 	function drawSelBody(sx:Float, sy:Float, typeId:Int, slot:Int, cId:Int) {
 		var bmp = Assets.charSelBody;
 		if( bmp == null ) return;
-		var palIdx = slot % Assets.palettes.length;
+		var palIdx = slotTeams[slot] % Assets.palettes.length;
 		var pal = Assets.palettes[palIdx];
 		var skin = Assets.skinColors.get(Assets.chars[cId].skinId);
 		if( skin != null ) pal = Palette.applySkin(pal, skin);
-		var t = Bmp2Tile.get('charselbody_p$palIdx', bmp, pal, 0);
+		var t = Bmp2Tile.get('charselbody_p${palIdx}_s${Assets.chars[cId].skinId}', bmp, pal, 0);
 		var col = typeId % 5;
 		var sub = t.sub(col * 24, 0, 24, 16);
 		var bm = new h2d.Bitmap(sub, slotsRoot);
@@ -242,84 +290,117 @@ class CharSelectState extends h2d.Object {
 		return c;
 	}
 
+	static function skillName(id:Int):String {
+		if( id > 72 && (id < 128 || id > 140) ) return "？？？？";
+		return (id >= 128 && id <= 140 ? "$1" : "") + kd.res.SpecialNames.nameOf(id);
+	}
+
+	function occupied(slot:Int, id:Int):Bool {
+		if( Config.sameChar ) return false;
+		for( k in 0...slotCount ) if( k != slot && confirmed[k] && charIds[k] == id ) return true;
+		return false;
+	}
+
+	function randomize(slot:Int) {
+		var id = Std.random(Assets.chars.length);
+		for( n in 0...Assets.chars.length ) {
+			if( !occupied(slot, id) ) break;
+			id = (id + 1) % Assets.chars.length;
+		}
+		charIds[slot] = id;
+		types[slot] = Config.randomMartialType ? Std.random(4) : Assets.chars[id].typeId;
+	}
+
+	/** 同队 CPU 由本队玩家选；1P 还可接管其它队的 CPU 槽。 */
+	function moveCursor(player:Int, backwards:Bool) {
+		var from = playerSlots[player];
+		var parked = from >= 100;
+		if( parked ) from -= 100;
+		if( backwards ) confirmed[from] = false;
+		// 原版 sub_4576F0 的人类起始槽是回退下限；B 不绕回本队末尾。
+		if( backwards && !parked && from == logicalToPhysical[player] ) return;
+		var next = -1;
+		for( pass in 0...2 ) {
+			if( pass == 1 && player != 0 ) break;
+			for( step in 1...slotCount + 1 ) {
+				var offset = backwards ? (parked ? 1 - step : -step) : step;
+				var candidate = (from + offset + 2 * slotCount) % slotCount;
+				var owner = slotPlayer(candidate);
+				if( owner >= 0 && owner != player ) continue;
+				if( !backwards && confirmed[candidate] ) continue;
+				if( pass == 0 && slotTeams[candidate] != slotTeams[from] ) continue;
+				var busy = false;
+				for( p in 0...playerSlots.length ) if( p != player && playerSlots[p] == candidate ) busy = true;
+				if( busy ) continue;
+				next = candidate; break;
+			}
+			if( next >= 0 ) break;
+		}
+		if( next >= 0 ) {
+			playerSlots[player] = next;
+			if( backwards ) confirmed[next] = false;
+		} else if( !backwards ) playerSlots[player] = from + 100;
+	}
+
 	public function tick() {
 		tickCount++;
-		// 滚动说明行 (L39764: 每帧 +1, 周期 2*W)
 		var w = MARQUEE.length * 8 + 16;
-		marqueeScroll++;
-		if( marqueeScroll >= 2 * w ) marqueeScroll = 0;
-		refreshMarquee(false);
-
+		marqueeScroll = (marqueeScroll + 1) % (2 * w);
 		if( !built || game.inTransition() ) return;
+		refreshMarquee(false);
 		var se = kd.res.SoundBank;
-
-		// 左右=换角色 (L39820/39845: Cursour)
-		if( kd.core.UiInput.left() ) {
-			if( !confirmed[activeSlot] ) {
-				charIds[activeSlot] = findNextChar(charIds[activeSlot], -1);
-				types[activeSlot] = Assets.chars[charIds[activeSlot]].typeId;
-				se.playSe("Cursour");
-				refreshAllSlots();
-			}
-		}
-		if( kd.core.UiInput.right() ) {
-			if( !confirmed[activeSlot] ) {
-				charIds[activeSlot] = findNextChar(charIds[activeSlot], 1);
-				types[activeSlot] = Assets.chars[charIds[activeSlot]].typeId;
-				se.playSe("Cursour");
-				refreshAllSlots();
-			}
-		}
-
-		// 上下=换かくとうタイプ (L39847-39868: (type+方向+4)%4, Cursour)
-		if( kd.core.UiInput.up() ) {
-			if( !confirmed[activeSlot] ) {
-				types[activeSlot] = (types[activeSlot] + 3) % 4;
-				se.playSe("Cursour");
-				refreshAllSlots();
-			}
-		}
-		if( kd.core.UiInput.down() ) {
-			if( !confirmed[activeSlot] ) {
-				types[activeSlot] = (types[activeSlot] + 1) % 4;
-				se.playSe("Cursour");
-				refreshAllSlots();
-			}
-		}
-
-		// J=锁定 (+2588=1, 光标前进到下一个未决槽; L39872-39874: Click)
-		if( kd.core.UiInput.ok() ) {
-			if( !confirmed[activeSlot] ) {
-				confirmed[activeSlot] = true;
-				se.playSe("Click");
-				var next = -1;
-				for( k in 0...slotCount ) {
-					if( !confirmed[k] ) { next = k; break; }
+		var changed = false;
+		var finishRandom = false;
+		for( pad in pads ) pad.sample();
+		if( kd.core.InputEdge.pressed(hxd.Key.ESCAPE) ) { game.gotoMenu(); return; }
+		for( p in 0...pads.length ) {
+			var pad = pads[p];
+			var s = playerSlots[p];
+			if( s < 100 && !confirmed[s] ) {
+				activeSlot = s;
+				var keys = Config.keyBindings[p];
+				var horizontal = (kd.core.InputEdge.repeated(keys[3]) ? 1 : 0) - (kd.core.InputEdge.repeated(keys[2]) ? 1 : 0);
+				var vertical = (kd.core.InputEdge.repeated(keys[1]) ? 1 : 0) - (kd.core.InputEdge.repeated(keys[0]) ? 1 : 0);
+				if( roulette[s] > 0 ) {
+					if( ++roulette[s] == 5 ) roulette[s] = 1;
+					if( roulette[s] == 1 ) { randomize(s); changed = true; se.playSe("Cursour"); }
+				} else if( horizontal != 0 ) {
+					charIds[s] = findNextChar(charIds[s], horizontal);
+					types[s] = Assets.chars[charIds[s]].typeId;
+					skillPages[s] = 0;
+					changed = true; se.playSe("Cursour");
+				} else if( vertical != 0 ) {
+					if( displayModes[s] == 2 ) skillPages[s] = (skillPages[s] + vertical + 4) % 4;
+					else { var tp = types[s] + vertical; types[s] = tp < 0 ? 3 : tp >= 4 ? 0 : tp; }
+					changed = true; se.playSe("Cursour");
 				}
-				if( next >= 0 ) {
-					activeSlot = next;
-					refreshAllSlots();
-				} else {
-					// 全员锁定 → 状态 9 选关 (L40085-40096)
-					applyToGame();
-					if( game.mode == 0 || game.mode == 2 ) game.gotoStageSelect();
-					else game.gotoBattle();
+				if( pad.pressedA && !occupied(s, charIds[s]) ) {
+					confirmed[s] = true; changed = true; se.playSe("Click");
 				}
+				if( pad.pressedC ) {
+					displayModes[s] = (displayModes[s] + 1) % 3; skillPages[s] = 0;
+					changed = true; se.playSe("Cursour");
+				}
+				if( pad.pressedSelect ) roulette[s] = roulette[s] == 0 ? 1 : 0;
+				if( pad.pressedStart ) finishRandom = true;
 			}
 		}
-
-		// K=解锁回退 (L39903/40059-40063: 无 SE; 复刻: 槽0 未决时退回菜单便于操作)
-		if( kd.core.UiInput.cancel() ) {
-			if( confirmed[activeSlot] ) {
-				confirmed[activeSlot] = false;
-				refreshAllSlots();
-			} else if( activeSlot > 0 ) {
-				activeSlot--;
-				confirmed[activeSlot] = false;
-				refreshAllSlots();
-			} else {
-				game.gotoMenu();
-			}
+		// C 第二遍分派回退/前进，避免同帧输入误落在刚转交的 CPU 槽。
+		for( p in 0...pads.length ) {
+			var s = playerSlots[p];
+			if( pads[p].pressedB ) { moveCursor(p, true); changed = true; }
+			else if( s < 100 && confirmed[s] ) { moveCursor(p, false); changed = true; }
+		}
+		if( finishRandom ) {
+			for( s in 0...slotCount ) if( !confirmed[s] ) { randomize(s); confirmed[s] = true; }
+			changed = true; se.playSe("Click");
+		}
+		if( changed ) refreshAllSlots();
+		var all = true;
+		for( locked in confirmed ) if( !locked ) all = false;
+		if( all ) {
+			applyToGame();
+			if( game.mode == 0 || game.mode == 2 ) game.gotoStageSelect(); else game.gotoBattle();
 		}
 	}
 
@@ -329,20 +410,125 @@ class CharSelectState extends h2d.Object {
 		game.battlePals = [];
 		game.battleTypes = [];
 		game.battleTeams = game.resolveBattleTeams();
-		for( s in 0...charIds.length ) {
+		for( logical in 0...charIds.length ) {
+			var s = logicalToPhysical[logical];
 			game.battleChars.push(charIds[s] % Assets.chars.length);
-			game.battlePals.push(s % Assets.palettes.length);
+			game.battlePals.push(slotTeams[s] % Assets.palettes.length);
 			game.battleTypes.push(types[s]);
 		}
-		game.p1Char = charIds[0] % Assets.chars.length;
-		game.p1Pal = 0;
-		game.p1Type = types[0];
+		game.p1Char = game.battleChars[0];
+		game.p1Pal = game.battlePals[0];
+		game.p1Type = game.battleTypes[0];
 		game.p2Cpu = game.players < 2;
 		if( charIds.length > 1 ) {
-			game.p2Char = charIds[1] % Assets.chars.length;
-			game.p2Pal = 1;
-			game.p2Type = types[1];
+			game.p2Char = game.battleChars[1];
+			game.p2Pal = game.battlePals[1];
+			game.p2Type = game.battleTypes[1];
 		}
 		if( game.mode == 2 ) game.p2Cpu = true;
+	}
+}
+
+/** 原版 sub_47BD8E 解说：VA 4B4F88 / 4B5800，57B/条。 */
+class CharSelectHelp {
+	static final ACTIVE:Array<String> = [
+		"キックがへんか",
+		"パンチがへんか",
+		"ちゃくちじにキック",
+		"ちゃくちじにパンチ",
+		"ダウンしたてきのあたまかあしの\\nちかくでキック",
+		"ＤＪキックヒットじに\\nDOいがい",
+		"ダッシュジャンプじにDO",
+		"ジャンプかこうちゅうに\\nキック",
+		"ジャンプかこうちゅうに\\nパンチ",
+		"ガードがへんか",
+		"ジャンプちゅうにキック",
+		"ジャンプちゅうかＤＪちゅうに\\nキック",
+		"なげがへんか",
+		"ななめジャンプちゅうに\\nパンチ",
+		"すいちょくジャンプちゅうに\\nパンチ",
+		"パンチため",
+		"ダッシュかＤＪちゅうに\\nパンチ",
+		"ダッシュちゅうにパンチ",
+		"ダッシュちゅうにまえ２かい",
+		"こうげきをすんぜんでガード",
+		"ぶきをもってパンチ",
+		"ダッシュちゅうに\\nぶきをなげる",
+		"ＤＪちゅうに\\nぶきをなげる",
+		"ぼうをもってパンチ",
+		"UP２かいのあとパンチ",
+		"DO２かい",
+		"たおれているキャラを\\nかついでキック",
+		"くうちゅうにいるときに\\nDO＋パンチ",
+		"くうちゅうにいるときに\\nDO＋パンチ＋キック",
+		"かがんだときに\\nUP２かい",
+		"ダッシュパンチか\\nＤＪパンチをヒットさせる",
+		"ＤＪパンチヒットじに\\n十キーのまえ",
+		"うまのりじにキック",
+		"ダッシュジャンプ",
+		"たおれているてきのあしのちかく\\nてきがわをむいてキック",
+		"ダッシュちゅうかＤＪちゅうに\\nぶきをなげる",
+		"ちゃくちじにパンチかキック\\n十キーでほうこうしてい",
+		"ランダムでひっさつわざが\\nけっていされる"
+	];
+	static final PASSIVE:Array<String> = [
+		"こうげきをくらっても\\nひるまなくなる",
+		"こうげきをくらっても\\nひるまなくなる",
+		"ＨＰのげんしょうで\\nこうげきりょくがあがる",
+		"ＨＰのげんしょうで\\nぼうぎょりょくがあがる",
+		"すばやさにボーナス",
+		"ドッジボールのあつかいが\\nうまくなる",
+		"にだんジャンプ\\nさらにばねにボーナス",
+		"たまにぶきをなげたときの\\nダメージがあがる",
+		"アイテムのこうかが２ばい",
+		"かたてぶきをもっていても\\nガードできる",
+		"ばくだんがかならず\\nばくはつする",
+		"ガードボタンでおきあがるのを\\nおくらせられる",
+		"みずのなかにいると\\nのうりょくがあがる"
+	];
+	public static function description(id:Int):String {
+		if( id >= 128 && id <= 140 ) return PASSIVE[id - 128];
+		var index = switch( id ) {
+			case 1, 22, 46: 0;
+			case 2, 18, 47: 1;
+			case 3, 12: 2;
+			case 4, 13, 15: 3;
+			case 5: 4;
+			case 6: 5;
+			case 7: 6;
+			case 8: 7;
+			case 9: 8;
+			case 10: 9;
+			case 11: 10;
+			case 14: 11;
+			case 16, 27, 45, 55, 56, 57, 58, 59, 71: 12;
+			case 17: 13;
+			case 19: 14;
+			case 20, 21: 15;
+			case 23: 16;
+			case 24, 53: 17;
+			case 25, 54: 18;
+			case 26: 19;
+			case 28: 20;
+			case 29, 31, 44, 49, 51, 61, 63, 65, 67: 21;
+			case 30, 50, 52, 60, 62, 64, 66, 68, 69: 22;
+			case 32, 33: 23;
+			case 34: 24;
+			case 35: 25;
+			case 36: 26;
+			case 37: 27;
+			case 38: 28;
+			case 39: 29;
+			case 40: 30;
+			case 41: 31;
+			case 42: 32;
+			case 43: 33;
+			case 48: 34;
+			case 70: 35;
+			case 72: 36;
+			case 255: 37;
+			default: -1;
+		};
+		return index < 0 ? "" : ACTIVE[index];
 	}
 }

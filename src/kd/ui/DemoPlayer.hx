@@ -97,10 +97,13 @@ class DemoPlayer extends h2d.Object {
 
 	// ---- 状态 ----
 	var finished = false;
+	var finishRequested = false;
 	var startRequested = false;
 	public var onDone:Void->Void = null;
 	public var onNextDemo:String->Void = null;
-	/** A/ESC 快进脚本 (故事演示用); 结果演示由宿主驱动节奏 → 关 (C sub_476DC7 门)。 */
+	/** 链式装载时保留请求原名，按C43994–43997清除新脚本同名自链。 */
+	public var chainEntryName:Null<String> = null;
+	/** 1P配置A跳过；结果演示由宿主驱动节奏时关闭此入口。 */
 	public var allowSkip:Bool = true;
 	/** 原版 dword_4B9AEC 起的共享 v0..v8 变量 (9 槽)；多个 actor 与连续故事演示共用。 */
 	public var demoVars:Array<Int>;
@@ -497,6 +500,7 @@ class DemoPlayer extends h2d.Object {
 	function start() {
 		if( started ) return;
 		started = true;
+		if( chainEntryName != null && nextDemo != null && chainEntryName.toLowerCase() == nextDemo.toLowerCase() ) nextDemo = null;
 		registerPalettes();
 		// EntryPat → 全局帧表: 帧 id = 声明序累加编址 (sub_49D318 L76139: 行优先,
 		// 每行 ceil((图宽-srcX)/w) 列; w/h=-1 取图宽高; num=-1 = floor(图高/h)*floor(图宽/w))。
@@ -528,7 +532,7 @@ class DemoPlayer extends h2d.Object {
 				pal: p.pal, shadow: 0, tileX: false, tileY: false,
 				parX: 100, parY: 100, ovl84: 0,
 				palUsed: -1, palVerUsed: -1, tg: null, bitVFlip: false,
-				hidden: false, frozen: false,
+				hidden: false, frozen: false, active: true,
 				gosubCount: 0, gosubTarget: 0, gosubRet: 0, gosubTicks: 0,
 				loopTarget: startCmd, // 255 回 PUT 起始命令 (+16)
 				smTicks: 0, evt: [for( i in 0...8 ) 0],
@@ -679,13 +683,7 @@ class DemoPlayer extends h2d.Object {
 	// ================= 每帧 =================
 
 	public function tick() {
-		if( finished || !started ) return;
-
-		// 确认键跳过 (原版 sub_476DC7(0,0) → sub_4571BB)
-		if( allowSkip && (kd.core.UiInput.ok() || kd.core.InputEdge.pressed(hxd.Key.ESCAPE)) ) {
-			finish();
-			return;
-		}
+		if( !started ) return;
 
 		for( a in actors ) {
 			stepMovement(a);
@@ -741,11 +739,14 @@ class DemoPlayer extends h2d.Object {
 			}
 		}
 		renderAll();
+		// 原版先推进和绘制，再处理结束请求；关帘期间其余演员/字幕继续更新。
+		if( allowSkip && kd.core.UiInput.confirm() ) finishRequested = true;
+		if( finishRequested && !finished ) finish();
 	}
 
 	/** 运动积分 (sub_48CD23): 100 = 1px; 加速度作用于速度后积分位置; z≤0 着地触发事件槽2。 */
 	function stepMovement(a:Actor) {
-		if( a.frozen ) return;
+		if( !a.active || a.frozen ) return;
 		a.vx += a.ax; a.vy += a.ay; a.vz += a.az;
 		a.x += a.vx; a.y += a.vy; a.z += a.vz;
 		// 着地 (cmd4 事件槽2 → 一次性跳标签, sub_48CD23 j1): z 落地清零速度
@@ -759,7 +760,7 @@ class DemoPlayer extends h2d.Object {
 
 	/** 命令解释 (sub_48A94C): 每 tick 一条；execCmd 抽出供 cmd33 区间派发复用。 */
 	function stepCommand(a:Actor) {
-		if( a.frozen ) return;
+		if( !a.active || a.frozen ) return;
 		// gosub 限时 (+152): 倒计时到 → 清计数返回调用点 (无限循环的 *Run/*JumpLoop 由此退出)
 		if( a.gosubTicks > 0 && --a.gosubTicks == 0 ) {
 			a.gosubCount = 0;
@@ -1025,10 +1026,14 @@ class DemoPlayer extends h2d.Object {
 				bgmFadeLeft = bgmFadeTotal;
 			case 40, 41, 42, 43: // 舞台对象/地图属性编辑 — 演示 VM 内无舞台对象表, 脚本亦未用 → 跳过
 			case 253: // 切场景: 253, 名字索引 → nextDemo
-				finish();
+				var nextId = C(1);
+				nextDemo = nextId >= 0 && nextId < strings.length ? strings[nextId] : null;
+				a.active = false;
+				finishRequested = true;
 				return 2;
 			case 254: // 演示结束
-				finish();
+				a.active = false;
+				finishRequested = true;
 				return 2;
 			case 255: // 循环 (+148): 255=无限 → 回主体起点 (由 +152 限时退出); >1 → 减计跳回;
 				// =1 → 返回 gosubRet; 顶层 → 回 PUT 起始命令 (+16)
@@ -1212,6 +1217,7 @@ class DemoPlayer extends h2d.Object {
 		shadowG.clear();
 		fxGfx.clear();
 		for( a in actors ) {
+			if( !a.active ) { hideVisual(a); continue; }
 			var bodyHidden = a.frame < 0 || a.hidden;
 			// +86 调色板槽变更/被 cmd32 改写 → CG 体图重建 (kind≥1)
 			if( !bodyHidden && a.kind >= 1 && a.sp != null ) {
@@ -1321,17 +1327,22 @@ class DemoPlayer extends h2d.Object {
 	function finish() {
 		if( finished ) return;
 		finished = true;
-		dialogOn = false;
-		if( dialog != null ) dialog.visible = false;
-		// BGM 渐变状态复位, 音量交还 bgmVolume
-		bgmFadeMode = 0; bgmFadeLeft = 0;
-		if( SoundBank.bgmChannel != null ) SoundBank.bgmChannel.volume = SoundBank.bgmVolume;
-		if( nextDemo != null && onNextDemo != null ) {
+		if( nextDemo != null && nextDemo != "" && onNextDemo != null ) {
 			var n = nextDemo;
 			onNextDemo(n);
 		} else if( onDone != null ) {
 			onDone();
 		}
+	}
+
+	/** 真正离开演出时复位；不能在开始关帘时清掉字幕和渐变。 */
+	public function cleanup() {
+		started = false;
+		dialogOn = false;
+		if( dialog != null ) dialog.visible = false;
+		// BGM 渐变状态复位, 音量交还 bgmVolume
+		bgmFadeMode = 0; bgmFadeLeft = 0;
+		if( SoundBank.bgmChannel != null ) SoundBank.bgmChannel.volume = SoundBank.bgmVolume;
 	}
 }
 
@@ -1365,6 +1376,7 @@ typedef Actor = {
 	var ovl84:Int;                        // +84 (cmd37): 合成叠层 id (sub_4788FA 末参)
 	var hidden:Bool;
 	var frozen:Bool;
+	var active:Bool;                      // +12: 253/254关闭更新和绘制
 	var gosubCount:Int; var gosubTarget:Int; var gosubRet:Int; var loopTarget:Int;
 	var gosubTicks:Int;                   // +152: >0 每 tick 递减, 到 0 自动返回 gosubRet
 	var smTicks:Int;                      // +164: cmd30 平滑移动自动停计时

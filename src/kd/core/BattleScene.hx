@@ -38,6 +38,13 @@ class BattleScene {
 	var koShown = false;
 	public var onDone:(Int)->Void = null;
 	public var pauseLogic:Bool = false;
+	public var pauseStepRequested:Bool = false;
+	/** C +2504: Start 暂停同时切换勝抜き多人得分栏，Select 仅在暂停中步进。 */
+	public function setBattlePaused(value:Bool) {
+		pauseLogic = value;
+		if( hud != null ) hud.scoreView = value;
+		kd.res.SoundBank.setBgmPaused(value);
+	}
 	/** ?debugbox=1: 判定框调试覆盖 (攻击框红 / 受击框绿; 与 detectAttacks 同源) */
 	public var debugBox:Bool = false;
 	var debugGfx:h2d.Graphics = null;
@@ -57,7 +64,7 @@ class BattleScene {
 	public var rosterControllers:Array<Int> = [];
 	public var rosterHps:Array<Int> = [];
 	public var rosterWeapons:Array<Int> = [];    // かちぬき +10 持武继承 (0=无, wtype+1)
-	public var rosterDurs:Array<Int> = [];       // かちぬき +11 耐久 (+190 低字节)
+	public var rosterDurs:Array<Int> = [];       // かちぬき +11 raw power low byte (legacy name)
 	public var rosterFriendlyFire:Bool = false;
 	public var rosterShowPoint:Bool = false;   // かちぬき ShowPoint → HUD +2372 %2d 指示
 	public var knockout:kd.core.KnockoutData = null; // mode==3: 应援注入/得点用会话数据
@@ -102,11 +109,17 @@ class BattleScene {
 
 		// 故事模式: 该场 = いちどにたたかうチームすう×2 人同屏 (原版 byte_4B9985 = 2×队伍数, sub_45C064 L47414)
 		var storyMulti = mode == 1 && kd.core.StoryData.battles.length > 0;
+		if( mode == 1 && replay == null ) {
+			battle.weaponCountOverride = kd.core.StoryData.weaponCount;
+			battle.comboMoveOverride = kd.core.StoryData.combineMove;
+			battle.terrainDamageOverride = kd.core.StoryData.groundDamage;
+			battle.deathTerrainModeOverride = kd.core.StoryData.instantKillGround ? 0 : 1;
+		}
 		var battleMulti = (mode == 0 || mode == 3 || mode == 4) && rosterChars.length > 1;
 		var survivalMulti = mode == 2;
 		// C 快速対戦 (mode 4): 道具/同队伤害/合体技强制关 (L41661-41674) — FF 恒 false
-		battle.friendlyFire = storyMulti ? kd.core.StoryData.friendlyFire
-			: (mode == 3 ? rosterFriendlyFire : (mode != 4 && battleMulti && kd.core.Config.friendlyFire));
+		battle.friendlyFire = replay != null ? kd.core.Config.friendlyFire : (storyMulti ? kd.core.StoryData.friendlyFire
+			: (mode == 3 ? rosterFriendlyFire : (mode != 4 && battleMulti && kd.core.Config.friendlyFire)));
 
 		var f1:Fighter = null;
 		var f2:Fighter = null;
@@ -147,6 +160,13 @@ class BattleScene {
 		}
 
 		// 原版 sub_41BF1D: 开局所有角色进入状态 0 (Aids.READY 待机准备态)
+		if( mode == 1 && replay == null ) {
+			for( i in 0...2 ) {
+				var id = kd.core.StoryData.heldWeapons[i];
+				if( id > 0 && i < battle.fighters.length )
+					battle.equipWeapon(battle.fighters[i], id - 1, kd.core.StoryData.heldWeapons[i + 2]);
+			}
+		}
 		for( f in battle.fighters ) {
 			f.setStateHard(Aids.READY);
 		}
@@ -226,11 +246,11 @@ class BattleScene {
 			hud.setFighters(battle.fighters);
 			// ?seek=N: 载入后同步推进 N tick (自动化截图用); &pause=1: seek 后冻结逻辑 (瞬态 HUD 验证)
 			#if js
-			if( js.Browser.location.search.indexOf("pause=1") >= 0 ) pauseLogic = true;
+			if( js.Browser.location.search.indexOf("pause=1") >= 0 ) setBattlePaused(true);
 			if( seekTicks > 0 ) {
 				pauseLogic = false;
-				for( i in 0...seekTicks ) tick(1 / 60);
-				if( js.Browser.location.search.indexOf("pause=1") >= 0 ) pauseLogic = true;
+				for( i in 0...seekTicks ) tick(1 / 60, false); // 批量推进不吃 GameSpeed 节流
+				if( js.Browser.location.search.indexOf("pause=1") >= 0 ) setBattlePaused(true);
 			}
 			#end
 		});
@@ -286,10 +306,10 @@ class BattleScene {
 			}
 			if( mode == 3 && s < rosterHps.length )
 				f.hp = Std.int(Math.min(f.maxHp, Math.max(0, rosterHps[s] + girlHp)));
-			// C +10/+11: 候补持武继承 — 上场时带同种武器 (类型+1 编码, 耐久×100 还原)
+			// C +10/+11: weapon type+1 and raw power byte (no scaling).
 			if( mode == 3 && s < rosterWeapons.length && rosterWeapons[s] > 0 )
 				battle.equipWeapon(f, rosterWeapons[s] - 1,
-					(s < rosterDurs.length ? rosterDurs[s] : 0) * 100);
+					s < rosterDurs.length ? rosterDurs[s] : 0);
 			if( !isHuman ) {
 				f.playerIdx = -1;
 				f.brain = new kd.fighter.CpuBrain(f, 2);
@@ -352,7 +372,7 @@ class BattleScene {
 			// 槽位初始武器 (byte_4B999B/A3, wtype+1 编码)
 			if( s < rp.slotWeapons.length && rp.slotWeapons[s] > 0 )
 				battle.equipWeapon(f, rp.slotWeapons[s] - 1,
-					s < rp.slotWeaponParams.length ? rp.slotWeaponParams[s] * 100 : 0);
+					s < rp.slotWeaponParams.length ? rp.slotWeaponParams[s] : 0);
 		}
 		for( p in rp.providers ) p.prefetch(); // sub_484F5F 首条目预载
 		battle.stage = stage;
@@ -376,14 +396,14 @@ class BattleScene {
 		rp.setup = mode == 1 ? kd.core.StoryData.finalSetup : 0;
 		rp.difficulty = mode == 2 ? survivalDifficulty : (mode == 1 ? kd.core.StoryData.difficulty : 0);
 		rp.stage = stageId;
-		rp.weaponCount = kd.core.Config.weaponCount;
+		rp.weaponCount = battle.weaponCount;
 		rp.weaponProbs = kd.core.Config.weaponPoints.copy();
 		rp.flags = [
-			battle.friendlyFire ? 1 : 0,
-			kd.core.Config.comboMove ? 1 : 0,
-			kd.core.Config.terrainDamage ? 1 : 0,
-			kd.core.Config.deathTerrainMode,
+			battle.comboMove ? 1 : 0,
+			kd.core.Config.hitStop ? 1 : 0,
+			kd.core.Config.attackButtonGuard ? 1 : 0,
 			kd.core.Config.itemSpawn ? 1 : 0,
+			battle.friendlyFire ? 1 : 0,
 			kd.core.Config.sameChar ? 1 : 0
 		];
 		// 队色表 (C sub_485160 +2612): 勝抜き=rosterPals, 其余模式=队首成员调色板桶
@@ -395,10 +415,11 @@ class BattleScene {
 			}
 			rp.teamPals[t] = pal;
 		}
-		// 槽位初始武器: かちぬき候补继承 (rosterWeapons wtype+1 编码); 其余模式开局徒手
+		// Snapshot actual starting equipment, including story and knockout inheritance.
 		for( s in 0...8 ) {
-			rp.slotWeapons[s] = s < rosterWeapons.length ? rosterWeapons[s] : 0;
-			rp.slotWeaponParams[s] = s < rosterDurs.length ? rosterDurs[s] : 0;
+			var w = s < battle.fighters.length ? battle.fighters[s].heldWeapon : null;
+			rp.slotWeapons[s] = w == null ? 0 : w.wtype + 1;
+			rp.slotWeaponParams[s] = w == null ? 0 : w.power & 0xFF;
 		}
 		for( f in battle.fighters ) {
 			var sf = new kd.parsers.ReplayFile.ReplayFighter();
@@ -827,7 +848,7 @@ class BattleScene {
 		return a + (f.wy + f.wz) / 100.0;
 	}
 
-	public function tick(dt:Float) {
+	public function tick(dt:Float, applyConfigSpeed:Bool = true) {
 		if( stage == null ) return;
 
 		logicTick++;
@@ -871,25 +892,18 @@ class BattleScene {
 
 		// 逻辑 60fps 定步 (快进步长一帧多跑/隔帧跑: +2492 += +2488, 每 ≥100 跑 1 tick, L40294-40303)
 		var stepped = 0; // 本渲染帧跑过的逻辑 tick 数 — 弹出物计时随逻辑拍 (L40919-40925 每 tick ++frame)
-		if( !pauseLogic ) {
-			speedAccum += speedStep;
-			while( speedAccum >= 100 ) {
-				speedAccum -= 100;
-				battle.tickBattle();
-				stage.tickObjs();
-				stepped++;
-			}
-		}
-
-		// かちぬき >4 人得分视图开关 (C L41004-41058: 任一 pad 的 Select 按下沿置 +2500 → +2504 翻转 + 音效)
-		if( mode == 3 && stepped > 0 && hud != null ) {
-			var selEdge = false;
-			for( f in battle.fighters )
-				if( f.playerIdx >= 0 && f.input != null && f.input.pressedSelect ) selEdge = true;
-			if( selEdge ) {
-				hud.scoreView = !hud.scoreView;
-				kd.res.SoundBank.playSe("Cursour");
-			}
+		var singleStep = pauseLogic && pauseStepRequested;
+		pauseStepRequested = false;
+		speedAccum += speedStep;
+		while( speedAccum >= 100 ) {
+			speedAccum -= 100;
+			if( pauseLogic && !singleStep ) continue;
+			var divisor = Config.speedIndex % Config.SPEEDS.length + 1;
+			if( !singleStep && applyConfigSpeed && divisor > 1 && globalFrame % divisor == 0 ) continue;
+			battle.tickBattle();
+			stage.tickObjs();
+			stepped++;
+			singleStep = false; // 一次 Select 步进只放行一个逻辑 tick
 		}
 
 		// 打击弹出物 (sub_43F1F8 L35997-36046): 生成后存活 25 帧(0..24)无淡出直接删除, 每帧重锚被击者投影;
@@ -1253,10 +1267,12 @@ class BattleScene {
 			floorFlashGfx.visible = false;
 		}
 		hud.survivalCur = battle.survivalStreak; // 生存统计块 (C mode==3, HUD L38610-38619)
+		if( mode == 2 ) hud.survivalBest = Config.survivalRecords[Std.int(Math.min(survivalDifficulty, Config.survivalRecords.length - 1))];
 		hud.refresh(battle.fighters, null);
 	}
 
 	public function dispose() {
+		kd.res.SoundBank.setBgmPaused(false);
 		if( root != null ) root.remove();
 	}
 }

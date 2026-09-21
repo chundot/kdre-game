@@ -33,6 +33,8 @@ class BattleState extends h2d.Object {
 	var winText:h2d.Object = null;
 	var winVeil:h2d.Graphics = null;
 	var winTeam = 0;
+	var winBgm = "Win";
+	var keepReplayOnCleanup = false;
 	var knockoutRecorded = false;
 	var endMenuRoot:h2d.Object = null;
 	var endMenuCursor:h2d.Bitmap = null;
@@ -43,6 +45,7 @@ class BattleState extends h2d.Object {
 		"キャラクターセレクト",
 		"タイトルへもどる"
 	];
+	static final REPLAY_MENU_ITEMS = ["タイトルへもどる", "さいしょからさいせい"];
 
 	public function new(game:kd.core.Game) {
 		super();
@@ -114,6 +117,20 @@ class BattleState extends h2d.Object {
 	 */
 	function showWinText(team:Int) {
 		if( winText != null ) return;
+		if( game.mode == 2 ) {
+			var newRecord = battle.survivalStreak > kd.core.Config.survivalRecords[game.survivalDifficulty];
+			winBgm = newRecord ? "Win" : "Lose";
+			if( !game.replayMode ) {
+				game.survivalStreak = battle.survivalStreak;
+				game.survivalNewRecord = newRecord;
+				if( newRecord ) {
+					winText = new h2d.Object(battle.root);
+					KFont.drawText(winText, 140, 224, "きろくこうしん！！");
+					winText.visible = false;
+				}
+			}
+			return;
+		}
 		var teamCnt = team >= 0 ? battle.battle.teamSize(team) : 0; // 原版 v23
 		var slot = 0;
 		var firstFighter:Fighter = null;
@@ -157,42 +174,48 @@ class BattleState extends h2d.Object {
 		}
 		winText = new h2d.Object(battle.root);
 		KFont.drawHalf(winText, 160, 169, msg, 2);
+		winText.visible = false;
 
 		// 胜利 / 失败 BGM (KD.exe.c L41202-41219)
-		if( firstFighter != null && firstFighter.bossType == 1 ) {
-			kd.res.SoundBank.playBgm("Lose_misuzu", false);
-		} else if( cpuSide ) {
-			kd.res.SoundBank.playBgm("Lose", false);
+		if( team < 0 || firstFighter == null || firstFighter.playerIdx < 0 ) {
+			// C L41209-41216: 失败曲检查固定角色槽2，文字则检查胜队首成员。
+			winBgm = battle.battle.fighters.length > 2 && battle.battle.fighters[2].bossType == 1
+				? "Lose_misuzu" : "Lose";
 		} else {
-			kd.res.SoundBank.playBgm("Win", false);
+			winBgm = "Win";
 		}
 	}
 
-	// ---- F4 回放本地控制 (C: Start=暂停, Select=暂停中逐帧步进, ←/→=speedStep 调速
-	//   由 BattleScene 全灭快进链驱动 + FRAME/SPEED 叠加层, F1=退标题) ----
-	var prevStart = false;
+	// 本地控制独立于角色模拟采样，暂停/低速帧也能恢复；回放仍使用本地按键。
+	var prevStarts:Array<Bool> = [];
 	var prevSelect = false;
 	var prevF1 = false;
 
-	function pollReplayKeys() {
+	function pollBattleKeys():Bool {
 		var kb = kd.core.Config.keyBindings[0];
-		var st = hxd.Key.isDown(kb[10]);
 		var sel = hxd.Key.isDown(kb[9]);
 		var f1 = hxd.Key.isDown(hxd.Key.F1);
-		if( st && !prevStart ) battle.pauseLogic = !battle.pauseLogic;
-		if( sel && !prevSelect && battle.pauseLogic ) {
-			battle.pauseLogic = false;
-			battle.tick(1 / 60); // 暂停中步进 1 tick
-			battle.pauseLogic = true;
+		var active = phase == 1 && !battle.battle.finished;
+		var toggle = false;
+		// Start归本场玩家控制，故事不能使用其他模式遗留的人数；录像亦保留其玩家数。
+		var activePlayers = game.replayMode && battle.replay != null ? battle.replay.providerCount
+			: (game.mode == 1 && !game.replayMode ? kd.core.StoryData.editMode : game.players);
+		var players = Std.int(Math.min(kd.core.Config.keyBindings.length, Math.max(1, activePlayers)));
+		for( p in 0...players ) {
+			var st = hxd.Key.isDown(kd.core.Config.keyBindings[p][10]);
+			if( active && st && prevStarts[p] != true ) toggle = true;
+			prevStarts[p] = st;
 		}
-		if( f1 && !prevF1 ) game.gotoTitle();
-		prevStart = st; prevSelect = sel; prevF1 = f1;
+		if( active && sel && !prevSelect && battle.pauseLogic ) battle.pauseStepRequested = true;
+		if( game.replayMode && f1 && !prevF1 ) game.gotoTitle();
+		prevSelect = sel; prevF1 = f1;
+		return toggle;
 	}
 
 	public function tick() {
 		// 原版状态 10 / 状态 12: 准备期与结算期封锁人类与CPU输入设备
 		kd.core.Battle.inputLock = (phase == 0 || phase >= 2 || battle.battle.victoryPending || battle.battle.finished);
-		if( game.replayMode ) pollReplayKeys();
+		var togglePause = pollBattleKeys();
 		if( phase == 0 ) {
 			readyTick++;
 			if( holdReady ) readyTick = 20; // 定在 READY? 亮相位 (20/10=2 偶数亮)
@@ -208,19 +231,18 @@ class BattleState extends h2d.Object {
 			}
 		} else if( phase == 2 ) {
 			winTick++;
-			if( holdWin ) winTick = 20; // 定在 WIN 亮相位 (20/10=2 偶数亮)
-			if( winText != null ) winText.visible = Std.int(winTick / 10) % 2 == 0;
+			if( holdWin ) winTick = 15; // 定在 WIN 亮相位 (15/10=1 奇数亮)
+			if( winTick == 25 ) kd.res.SoundBank.playBgm(winBgm, false);
+			if( winText != null ) winText.visible = Std.int(winTick / 10) % 2 == 1;
 			if( winTick >= WIN_LEN ) {
 				if( winVeil != null ) winVeil.visible = false;
 				if( winText != null ) winText.visible = false;
-				// F4 回放终局 → 直回标题 (C F1 退链; 回放无编成向导, 不进模式结算流)
-				if( game.replayMode ) { game.gotoTitle(); return; }
-				if( game.mode == 0 || game.mode == 4 ) {
+				// 回放不提交模式进度/纪录，结束后仍保留战场并显示专用菜单。
+				if( game.replayMode ) {
 					phase = 4;
 					showEndMenu();
 					return;
 				}
-				phase = 3;
 				if( game.mode == 2 ) {
 					game.survivalStreak = battle.survivalStreak;
 					var d = game.survivalDifficulty;
@@ -229,49 +251,76 @@ class BattleState extends h2d.Object {
 						kd.core.Config.survivalRecords[d] = game.survivalStreak;
 						kd.core.Config.save();
 					}
+					// C L41277→41322: 第240tick提交纪录后同帧重绘，不能多等一次模拟。
+					battle.hud.survivalCur = game.survivalStreak;
+					battle.hud.survivalBest = kd.core.Config.survivalRecords[d];
+					battle.hud.refresh(battle.battle.fighters, null);
 				}
+				if( game.mode == 0 || game.mode == 2 || game.mode == 4 ) {
+					phase = 4;
+					showEndMenu();
+					return;
+				}
+				phase = 3;
 				switch( game.mode ) {
-					case 1: game.resolveStoryBattle(winTeam);
-					case 3: game.gotoKnockoutRoundResult();
-					case 2: game.gotoResult(winTeam);
+					case 1:
+						kd.core.StoryData.captureHeldWeapons(battle.battle.fighters);
+						game.resolveStoryBattle(winTeam);
+					case 3:
+						if( !knockoutRecorded ) {
+							var placement = game.knockout.placementFromBattle(winTeam, battle.battle.elimOrder);
+							game.knockout.recordRound(placement, battle.battle.fighters);
+							knockoutRecorded = true;
+						}
+						game.gotoKnockoutRoundResult();
 					default: game.gotoMenu();
 				}
 			}
 		} else if( phase == 4 ) {
-			battle.tick(1 / 60);
-			if( kd.core.UiInput.up() ) {
-				endMenuSel = (endMenuSel + 3) % 4;
+			battle.tick(1 / 60, false);
+			var count = game.replayMode ? REPLAY_MENU_ITEMS.length : END_MENU_ITEMS.length;
+			var delta = (kd.core.UiInput.down() ? 1 : 0) - (kd.core.UiInput.up() ? 1 : 0);
+			if( delta != 0 ) {
+				endMenuSel = (endMenuSel + count + delta) % count;
 				kd.res.SoundBank.playSe("Cursour");
 				updateEndMenuCursor();
-			} else if( kd.core.UiInput.down() ) {
-				endMenuSel = (endMenuSel + 1) % 4;
-				kd.res.SoundBank.playSe("Cursour");
-				updateEndMenuCursor();
-			} else if( kd.core.UiInput.ok() ) {
+			}
+			if( kd.core.UiInput.confirm() ) {
 				kd.res.SoundBank.playSe("Click");
+				if( game.replayMode ) {
+					if( endMenuSel == 0 ) game.gotoTitle();
+					else if( battle.replay != null ) {
+						keepReplayOnCleanup = true;
+						if( !game.restartReplay(battle.replay) ) keepReplayOnCleanup = false;
+					}
+					return;
+				}
 				switch( endMenuSel ) {
 					case 0: game.gotoBattle();
 					case 1: game.gotoStageSelect();
-					case 2: game.gotoCharSelect();
-					case 3: game.gotoMenu();
+					case 2:
+						if( game.mode == 2 ) { game.participants = game.players = 1; game.cpus = 0; }
+						game.gotoCharSelect();
+					case 3: game.gotoTitle();
 				}
 			}
 			return;
 		}
 
-		battle.tick(1 / 60);
+		battle.tick(1 / 60, phase == 1);
+		// C L41053-41061 在本帧模拟/绘制后切换暂停，不吞恢复键也不多跑步进帧。
+		if( togglePause && phase == 1 && !battle.battle.finished ) {
+			battle.setBattlePaused(!battle.pauseLogic);
+			kd.res.SoundBank.playSe("Click");
+		}
 
 		// 战斗结束 → WIN 文本阶段 (原版状态 12 前段)
 		if( phase == 1 && battle.battle.finished ) {
+			battle.setBattlePaused(false);
 			phase = 2;
 			winTick = 0;
 			winTeam = battle.battle.winnerTeam;
 			showWinText(winTeam);
-			if( game.mode == 3 && !knockoutRecorded ) {
-				var placement = game.knockout.placementFromBattle(winTeam, battle.battle.elimOrder);
-				game.knockout.recordRound(placement, battle.battle.fighters);
-				knockoutRecorded = true;
-			}
 			// 故事模式战斗结束只保存名次/表现；状态16确认时才提交积分。
 			if( game.mode == 1 && kd.core.StoryData.battles.length > 0 ) {
 				kd.core.StoryData.captureBattleResult(winTeam, battle.battle.elimOrder, battle.battle.fighters);
@@ -283,12 +332,13 @@ class BattleState extends h2d.Object {
 		if( endMenuRoot != null ) return;
 		endMenuRoot = new h2d.Object(battle.root);
 		var bg = new h2d.Graphics(endMenuRoot);
+		var items = game.replayMode ? REPLAY_MENU_ITEMS : END_MENU_ITEMS;
 		bg.beginFill(0x000000, 1.0);
-		bg.drawRect(100, 60, 108, 72);
+		bg.drawRect(100, 60, 108, 8 + 16 * items.length);
 		bg.endFill();
 
-		for( i in 0...END_MENU_ITEMS.length ) {
-			KFont.drawText(endMenuRoot, 120, 68 + i * 16, END_MENU_ITEMS[i]);
+		for( i in 0...items.length ) {
+			KFont.drawText(endMenuRoot, 120, 68 + i * 16, items[i]);
 		}
 		endMenuCursor = new h2d.Bitmap(KFont.pairGlyphTile(">>"), endMenuRoot);
 		updateEndMenuCursor();
@@ -305,8 +355,10 @@ class BattleState extends h2d.Object {
 		// F3 录像收尾 (C sub_484175 close): 冲刷流→Replay.bin; F4 回放状态复位
 		if( game != null ) {
 			game.finishRecording();
-			game.replayMode = false;
-			game.pendingReplay = null;
+			if( !keepReplayOnCleanup ) {
+				game.replayMode = false;
+				game.pendingReplay = null;
+			}
 		}
 		if( endMenuRoot != null ) {
 			endMenuRoot.remove();

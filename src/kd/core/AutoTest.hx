@@ -51,6 +51,8 @@ class AutoTest {
 	static function run3(mapData:kd.parsers.Types.StageMapData) {
 		// 构造战斗 (无渲染): 挂接真实 Stage01 地形表
 		kd.core.Rnd.initRandom(); // 战斗域确定性 RNG — 测试取随机种, 回放路径用文件种
+		var rngStart = rngSnapshot();
+		var configStart = configSnapshot();
 		var battle = new Battle();
 		battle.viewW = 496;
 		battle.map = new kd.stage.StageMap(mapData, mapData.widthInTiles * 8);
@@ -65,6 +67,7 @@ class AutoTest {
 		var storyFlow = StoryFlowTest.run();
 		var weaponFlow = WeaponFlowTest.run(mapData);
 		var batchFix = BatchFixTest.run(battle.map);
+		var rngAfterSubtests = rngSnapshot();
 		Battle.inputLock = false;
 		f1.facing = 1;
 		f2.facing = -1;
@@ -79,6 +82,9 @@ class AutoTest {
 			trace('[AUTOTEST] 七面楚歌模式: 8 名格斗家');
 		}
 
+		// 只记录状态，不重置子测已消费的 RNG，也不改变烟测的成功条件。
+		var rngBeforeSmoke = rngSnapshot();
+		var configBeforeSmoke = configSnapshot();
 		// 阶段轨迹统计
 		var hitCount = 0;
 		var koCount = 0;
@@ -138,6 +144,12 @@ class AutoTest {
 		trace('防御回合: episodes=$guardEpisodes short(≤2tick)=$guardShort ticks=$guardTicks max=$guardMax');
 		var battleOk = hitCount > 3 && (koCount >= 1 || f1.hp < f1.maxHp || f2.hp < f2.maxHp);
 		var ok = battleOk && statePhysics.ok && storyFlow.ok && weaponFlow.ok && batchFix.ok;
+		var failedChecks:Array<String> = [];
+		if( !battleOk ) failedChecks.push("battleOk");
+		appendFailures(failedChecks, "statePhysics", statePhysics);
+		appendFailures(failedChecks, "storyFlow", storyFlow);
+		appendFailures(failedChecks, "weaponFlow", weaponFlow);
+		appendFailures(failedChecks, "batchFix", batchFix);
 		trace('[AUTOTEST] ' + (ok ? 'PASS ✓ (战斗闭环: 出拳→受击→扣血→OK)' : 'FAIL ✗ (战斗未交互)'));
 		#if js
 		// 结果标志: headless 自动化可直接读取 (无需解析控制台)
@@ -145,9 +157,50 @@ class AutoTest {
 			ok: ok, battleOk: battleOk, statePhysics: statePhysics, storyFlow: storyFlow, weaponFlow: weaponFlow, batchFix: batchFix,
 			ticks: battle.tick, hits: hitCount, ko: koCount, finished: battle.finished,
 			guard: { episodes: guardEpisodes, short: guardShort, ticks: guardTicks, max: guardMax },
-			dx: dxs, dy: dys, hp1: f1.hp, hp2: f2.hp
+			dx: dxs, dy: dys, hp1: f1.hp, hp2: f2.hp,
+			diagnostics: {
+				failedChecks: failedChecks,
+				rng: { start: rngStart, afterSubtests: rngAfterSubtests, beforeSmoke: rngBeforeSmoke, end: rngSnapshot() },
+				config: { start: configStart, beforeSmoke: configBeforeSmoke, end: configSnapshot() },
+				fighters: [for( f in battle.fighters ) fighterSnapshot(f, battle)]
+			}
 		});
 		#end
+	}
+
+	static function rngSnapshot() {
+		return { seed: Rnd.seed, state: (@:privateAccess Rnd.state) };
+	}
+
+	static function configSnapshot() {
+		return {
+			speedIndex: Config.speedIndex, hitStop: Config.hitStop, sameChar: Config.sameChar,
+			weaponCount: Config.weaponCount, weaponPoints: Config.weaponPoints.copy(),
+			attackButtonGuard: Config.attackButtonGuard, randomMartialType: Config.randomMartialType,
+			itemSpawn: Config.itemSpawn, friendlyFire: Config.friendlyFire, comboMove: Config.comboMove,
+			terrainDamage: Config.terrainDamage, deathTerrainMode: Config.deathTerrainMode
+		};
+	}
+
+	static function appendFailures(out:Array<String>, name:String, result:Dynamic) {
+		if( Reflect.field(result, "ok") != false ) return;
+		out.push(name);
+		for( field in Reflect.fields(result) ) {
+			var value = Reflect.field(result, field);
+			if( field != "ok" && Std.isOfType(value, Bool) && value == false ) out.push(name + "." + field);
+		}
+	}
+
+	static function fighterSnapshot(f:Fighter, battle:Battle) {
+		return {
+			slot: battle.fighters.indexOf(f), playerIdx: f.playerIdx, charId: f.charId, type: f.type, team: f.team,
+			hp: f.hp, maxHp: f.maxHp, action: f.actionId, pendingAction: f.subActionId, animTick: f.animTick,
+			stateArg0: f.stateArg0, stateArg1: f.stateArg1, stateArg2: f.stateArg2,
+			x: f.wx, y: f.wy, z: f.wz, velX: f.velX, velY: f.velY, velZ: f.velZ, gravity: f.gravity,
+			airborne: f.airborne, dead: f.dead, hitStop: f.hitStop, conMask: f.conMask,
+			heldBy: battle.fighters.indexOf(f.heldBy), holding: battle.fighters.indexOf(f.holding),
+			throwFrom: battle.fighters.indexOf(f.throwFrom)
+		};
 	}
 
 	static function makeF(charId:Int, idx:Int, diff:Int):Fighter {

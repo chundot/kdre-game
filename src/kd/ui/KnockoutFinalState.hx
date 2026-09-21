@@ -10,7 +10,7 @@ import kd.res.Assets;
  *   KK_Result2 循环; seg1-5 间 A 跳当前相位 (L55947); seg6 满540 → 相位1。
  * 相位 1 = 领奖台 (sub_471F33/sub_4724BD): KK_Result3 演示, 名次 4→1 逐段揭晓,
  *   前3名队候补0上演员 #(2+count) 走 *3rd/*2nd/*1st, 同分名次共享标签 (x 偏移);
- *   尾段信息 ≥300 tick 或确认 → KK_End。
+	 *   开场/尾段信息打完后分别等 >120 / ≥300 tick；状态26不接受 A 快进。
  */
 class KnockoutFinalState extends h2d.Object {
 	var game:kd.core.Game;
@@ -18,6 +18,7 @@ class KnockoutFinalState extends h2d.Object {
 	var overlay:h2d.Object;
 	var built = false;
 	var phase = 0;
+	var leaving = false;
 
 	// 相位0: 表彰式
 	var awards:Array<{name:String, delta:Int, team:Int, member:Int}> = null;
@@ -27,7 +28,10 @@ class KnockoutFinalState extends h2d.Object {
 	var committed:Array<Bool> = [false, false, false, false, false];
 	var banner = "";
 	var bannerLen = 0;        // 打字机已消费字符 (4 tick/字)
-	var bannerWait = 0;       // \w[N] 停顿计数 (C sub_47F98B 控制码)
+	var bannerWait = 0;       // \w[N] 停顿计数 (C sub_47F211 控制码)
+	var bannerDelay = 4;
+	var bannerSpeed = 4;
+	var bannerCompleteTicks = 0; // C text+552: only increments after the entire string finishes
 	var bannerWin:h2d.Object = null;
 	var bgmSting = false;
 	var bgmLoop = false;
@@ -36,6 +40,9 @@ class KnockoutFinalState extends h2d.Object {
 	var podSeg = 0;           // 1..4 = 揭晓名次 4..1, 5 = 收尾信息
 	var podTick = 0;
 	var podActor = 2;         // 下一个领奖台演员槽 (C #(2+*+2528))
+	var podTied:Array<Int> = [];
+	var podRemaining = 0;
+	var podAnnouncedRanks = 0;
 
 	static inline var PHASE_TICKS = 60;
 
@@ -60,25 +67,50 @@ class KnockoutFinalState extends h2d.Object {
 	}
 
 	function setBanner(s:String) {
-		banner = s; bannerLen = 0; bannerWait = 0;
+		banner = StringTools.replace(StringTools.replace(s, "$1", "♥"), "\\n", "\n");
+		bannerLen = 0; bannerWait = 0; bannerSpeed = 4; bannerDelay = 4; bannerCompleteTicks = 0;
+	}
+
+	function appendBanner(s:String) {
+		banner += StringTools.replace(StringTools.replace(s, "$1", "♥"), "\\n", "\n");
+		bannerDelay = bannerSpeed;
+		bannerCompleteTicks = 0;
+	}
+
+	function tickBanner() {
+		if( bannerWait > 0 && --bannerWait > 0 ) return;
+		if( bannerDelay > 0 ) bannerDelay--;
+		if( bannerDelay > 0 ) return;
+		if( bannerLen >= banner.length ) { bannerCompleteTicks++; return; }
+		// Zero-time controls (newline/speed) do not each consume a glyph interval.
+		while( bannerLen < banner.length && !typeAdvance() ) {}
 	}
 
 	/** 推进打字机: \w[N] 控制码立即吃掉并停 N tick, 返回是否产生了可见推进。 */
 	function typeAdvance():Bool {
 		var rest = banner.substr(bannerLen);
-		if( StringTools.startsWith(rest, "\\w[") ) {
+		var control = rest.length > 1 && rest.charAt(0) == "\\" ? rest.charAt(1) : "";
+		if( (control == "w" || control == "W" || control == "s" || control == "S") && rest.charAt(2) == "[" ) {
 			var end = rest.indexOf("]");
 			if( end > 3 ) {
 				var n = Std.parseInt(rest.substr(3, end - 3));
 				bannerLen += end + 1;
-				bannerWait += n != null ? n : 0;
-				drawBanner();
-				return true;
+				if( control == "s" || control == "S" ) {
+					bannerSpeed = n != null && n >= 0 ? n : 4;
+					return false;
+				}
+				bannerWait = n != null && n > 0 ? n : 0;
+				return bannerWait > 0;
 			}
 		}
+		if( control == "." || control == "|" ) {
+			bannerLen += 2; bannerWait = control == "." ? 15 : 60; return true;
+		}
+		var newline = rest.charAt(0) == "\n";
 		bannerLen++;
 		drawBanner();
-		return true;
+		if( !newline ) bannerDelay = bannerSpeed;
+		return !newline && bannerSpeed > 0;
 	}
 
 	function drawBanner() {
@@ -86,17 +118,16 @@ class KnockoutFinalState extends h2d.Object {
 		bannerWin = new h2d.Object(overlay);
 		var g = new h2d.Graphics(bannerWin);
 		g.beginFill(0x000000); g.drawRect(16, 200, 288, 32); g.endFill();
-		g.lineStyle(1, 0xFFFFFF); g.drawRect(16, 200, 288, 32); g.lineStyle();
-		// 打字机横幅 (sub_47F211): 字形格 (8*col, 16*row+8), 36 列换行 → (24,208)/(24,224)
-		var show = ~/\\w\[\d+\]/g.replace(banner.substr(0, bannerLen), "");
+		// C 62792-62802 increments column before drawing: columns 1..35, then 0 on next row.
+		var show = ~/\\[wWsS]\[-?\d+\]|\\[.|]/g.replace(banner.substr(0, bannerLen), "");
 		var col = 0, row = 0, i = 0;
 		while( i < show.length ) {
 			var ch = show.charAt(i);
 			if( ch == "\n" ) { col = 0; row++; i++; continue; }
-			if( col >= 36 ) { col = 0; row++; }
+			if( ++col >= 36 ) { col = 0; row++; }
 			if( row > 1 ) break;
-			KFont.drawText(bannerWin, 24 + col * 8, 208 + row * 16, ch);
-			col++; i++;
+			KFont.drawText(bannerWin, 16 + col * 8, 208 + row * 16, ch);
+			i++;
 		}
 	}
 
@@ -122,14 +153,14 @@ class KnockoutFinalState extends h2d.Object {
 
 	function tickAwards() {
 		segTick++;
-		// 打字机 4 帧/字 (sub_47F98B); \w[N] 停 N tick
-		if( bannerWait > 0 ) bannerWait--;
-		else if( bannerLen < banner.length && segTick % 4 == 0 ) typeAdvance();
+		// Text advances separately in tickBanner, including during award pauses.
 		// BGM: 帧260 KK_Result1 一声, 帧500 KK_Result2 循环 (L56029-56039)
 		if( !bgmSting && seg == 0 && segTick >= 260 ) { bgmSting = true; kd.res.SoundBank.playBgm("KK_Result1", false); }
 		if( !bgmLoop && segTick >= 500 ) {
 			bgmLoop = true;
 			kd.res.SoundBank.playBgm("KK_Result2");
+			setBanner("");
+			drawBanner();
 			seg = 1; segTick = 0;
 			return;
 		}
@@ -138,10 +169,15 @@ class KnockoutFinalState extends h2d.Object {
 			if( seg == 6 && segTick >= 540 ) startPodiumPhase();
 			return;
 		}
-		var p = Std.int(segTick / PHASE_TICKS); // 0..3
+		// C L56021-56038: 每奖先等60tick，再依次奖名/队名/点数，第240tick换奖。
+		var p = Std.int(segTick / PHASE_TICKS) - 1;
 		// seg1-5 间 A 跳到当前相位末 (L55947: +2540=60 = 相位计数器封顶)
-		if( kd.core.UiInput.ok() ) segTick = (p + 1) * PHASE_TICKS;
-		if( p > 3 ) {
+		if( kd.core.UiInput.anyPlayerConfirm(game.knockout.playerCount) && p == lastPhase ) {
+			segTick = (p + 2) * PHASE_TICKS;
+			p = Std.int(segTick / PHASE_TICKS) - 1;
+		}
+		if( p < 0 ) return;
+		if( p >= 3 ) {
 			// 本奖完 → 下一项 / 收尾
 			if( ++seg > 5 ) { seg = 6; setBanner("いじょうの　みなさん！　ほんとに　おめでとうございました！\n\\w[60]さぁ　つぎは　いよいよ　チームじゅんいの　はっぴょうです！"); drawBanner(); }
 			segTick = 0; lastPhase = -1;
@@ -162,7 +198,7 @@ class KnockoutFinalState extends h2d.Object {
 					}
 					awardRow(i, 2);
 					if( awards[i].member >= 0 && i != 2 ) kd.res.SoundBank.playSe("Cheer&Whistle");
-				default: // p==3 空拍
+				default:
 			}
 		}
 	}
@@ -178,29 +214,58 @@ class KnockoutFinalState extends h2d.Object {
 		// BGM 不换: KK_Result2.wav 循环跨状态 25→26 (C 无重载点)
 		overlay = new h2d.Object(this);
 		podSeg = 0; podTick = 0; podActor = 2;
-		setBanner("");
+		podTied = []; podRemaining = 0; podAnnouncedRanks = 0;
+		setBanner("さぁ！　いよいよ　そうごう　じゅんいの　はっぴょうです！\\w[60]\\nあなたの　チームの　うんめいは！？");
 		drawBanner();
 	}
 
-	/** 领奖台揭晓名次 r (4→1, C sub_4724BD L56245-56472): 竞赛名次同分共享 — 该名次全部队
-	 *  逐队入横幅 (队名+全角分); ≤3 名队候补0 上演员槽 2+ (体 = member0 体字节→Body01..05,
-	 *  同名次并列给 +140 x 偏移); 命令标签 *3rd/*2nd/*1st。 */
-	function revealPodiumRank(r:Int) {
-		var d = game.knockout;
-		var tied:Array<Int> = [];
-		for( t in 0...4 ) if( d.rankOf(t) == r ) tied.push(t);
-		if( tied.length == 0 ) return; // 空名次跳过 (C while-loop L56252-56258)
-		// 横幅: 名次 + 队名 + 分 (全角数字, L56317-56357)
-		var s = KFont.fw(r) + "位";
-		for( k in 0...tied.length ) {
-			var t = tied[k];
-			s += (k == 0 ? "　" : "　・　") + d.teams[t].name + "　" + fwScore(d.teams[t].score) + "Ｐ";
+	/** C L56249-56293: skip empty ranks, introduce the rank, then reveal tied teams separately. */
+	function beginPodiumRank() {
+		var r = 5 - podSeg;
+		podTied = [];
+		while( r >= 1 ) {
+			for( t in 0...4 ) if( game.knockout.rankOf(t) == r ) podTied.push(t);
+			if( podTied.length > 0 ) break;
+			r--;
 		}
-		setBanner(s);
-		if( r > 3 ) return; // 4位无演员 (L56366: v41≤3 才上演员)
-		for( k in 0...tied.length ) {
-			var t = tied[k];
-			if( podActor >= demo.actorCount ) break;
+		podSeg = 5 - r;
+		podRemaining = podTied.length;
+		var prefix = podAnnouncedRanks == 0 ? "では…　" : (r == 1 ? "そして！　" : "");
+		setBanner(prefix + (r == 1 ? "ゆうしょう！　" : "だい" + KFont.fw(r) + "位！　"));
+		podAnnouncedRanks++;
+		drawBanner();
+	}
+
+	/** C +2540==2: announce one team, or the closing comment after this tied rank. */
+	function revealPodiumTeam() {
+		var r = 5 - podSeg;
+		var k = podTied.length - podRemaining;
+		if( podRemaining == 0 ) {
+			if( k == 2 || k == 4 ) setBanner("");
+			appendBanner(k == 4
+				? "なんと　ぜんチームが　どうてんゆうしょう！？　ありえねぇ～\\n\\w[60]…なにか　やってない？\\w[60]　まあ　いっか"
+				: switch( r ) {
+					case 1: "おめでと～";
+					case 2: "バンザイ！";
+					case 3: "やったね！";
+					default: "ビリケツ　ビリケツ。　つぎは　ガンバレよぉ～";
+				});
+			drawBanner();
+			return;
+		}
+		if( k == 1 ) appendBanner("そして！　");
+		else if( k == 2 ) { setBanner(""); appendBanner("さらに！　"); }
+		else if( k == 3 ) appendBanner("なんと！　");
+		var t = podTied[k];
+		if( k == 0 ) appendBanner(fwScore(game.knockout.teams[t].score) + "点！　");
+		appendBanner(game.knockout.teams[t].name + (k == 3 ? "まで！？\\n" : "！！\\n"));
+		drawBanner();
+		if( r <= 3 ) enterPodiumActor(r, t, k, podTied.length);
+	}
+
+	function enterPodiumActor(r:Int, t:Int, k:Int, tiedCount:Int) {
+		var d = game.knockout;
+			if( podActor >= demo.actorCount ) return;
 			var m0 = t < d.teams.length && d.teams[t].members.length > 0 ? d.teams[t].members[0] : null;
 			var bodyIdx = m0 != null ? m0.type : 0; // member+4 体字节 → Body01..05 (C L56371)
 			var body = bodyIdx >= 0 && bodyIdx < Assets.kkResult3Bodies.length
@@ -224,51 +289,58 @@ class KnockoutFinalState extends h2d.Object {
 			}
 			// 并列 x 偏移 actor+140 (C L56371-56388): 并列数 v39 × 名次 v41 查表, 非对称
 			var off = 0;
-			if( tied.length == 2 ) off = r == 2 ? 16 * k - 12 : 16 * k - 4;
-			else if( tied.length == 3 ) off = r == 1 ? 16 * k - 16 : 10 * k - 16;
-			else if( tied.length >= 4 ) off = 12 * k - 16;
+			if( tiedCount == 2 ) off = r == 2 ? 16 * k - 12 : 16 * k - 4;
+			else if( tiedCount == 3 ) off = r == 1 ? 16 * k - 16 : 10 * k - 16;
+			else if( tiedCount >= 4 ) off = 12 * k - 16;
 			if( off != 0 ) demo.setActorOffset(podActor, off);
 			demo.commandLabel(podActor, ["", "1st", "2nd", "3rd"][r]);
 			podActor++;
-		}
 	}
 
 	/** C 领奖台横幅分数字段: 负号 + 全角数字 (word_4B3B98 = ０..９)。 */
 	function fwScore(v:Int):String {
 		var neg = v < 0; if( neg ) v = -v;
 		var s = ""; do { s = KFont.fw(v % 10) + s; v = Std.int(v / 10); } while( v > 0 );
-		return (neg ? "−" : "") + s;
+		return (neg ? "ー" : "") + s; // byte_4B3BC0: the original uses the long-vowel glyph
 	}
 
 	function tickPodium() {
 		if( demo != null ) demo.tick();
-		if( podSeg == 0 && demo != null && demo.actorCount > 2 ) { podSeg = 1; podTick = 0; }
-		if( podSeg < 1 ) return;
-		podTick++;
-		if( bannerWait > 0 ) bannerWait--;
-		else if( bannerLen < banner.length && podTick % 4 == 0 ) typeAdvance();
-		var advance = kd.core.UiInput.ok();
-		if( podSeg <= 4 ) {
-			if( podTick == 1 ) revealPodiumRank(5 - podSeg); // seg1→4位 … seg4→1位
-			// C L56434-56453: 各名次子步后 t>420 → 下一名次; 空名次快过
-			var r = 5 - podSeg, any = false;
-			for( t in 0...4 ) if( game.knockout.rankOf(t) == r ) any = true;
-			var hold = any ? 420 : 30;
-			if( podTick >= hold || advance ) {
-				podTick = 0;
-				if( ++podSeg > 4 ) setBanner("いじょうで　かちぬきかくとうを　おわります。\nみなさん　ほんとうに　おつかれさまでした");
+		if( demo == null || demo.actorCount <= 2 ) return;
+		if( podSeg == 0 ) {
+			if( bannerCompleteTicks > 120 ) { podSeg = 1; podTick = 0; }
+		} else if( podSeg <= 4 ) {
+			if( podTick == 1 ) beginPodiumRank();
+			else if( podTick == 2 ) revealPodiumTeam();
+			var r = 5 - podSeg;
+			// C L56438-56452: tied teams enter separately; 1/3-team final entries advance early.
+			if( (r == 4 && bannerCompleteTicks >= 120)
+				|| (podRemaining == 1 && podTied.length == 1 && podTick > 3)
+				|| (podRemaining == 3 && podTied.length == 3 && podTick > 3)
+				|| (podRemaining > 0 && podTick >= 241)
+				|| (podRemaining == 0 && podTick > 420) ) {
+				if( podRemaining > 0 ) { podRemaining--; podTick = 1; }
+				else { podSeg++; podTick = 0; }
 			}
-			return;
+		} else {
+			if( podTick == 1 ) {
+				setBanner("いじょうで　かちぬきかくとうを　おわります。\nみなさん　ほんとうに　おつかれさまでした$1");
+				drawBanner();
+			}
+			if( bannerCompleteTicks >= 300 && !leaving ) {
+				leaving = true;
+				game.playKnockoutEnd();
+			}
 		}
-		// seg5 收尾: ≥300 tick 或确认 → KK_End (L56234)
-		if( podTick >= 300 || advance ) {
-			kd.res.SoundBank.playSe("Click");
-			game.playKnockoutEnd();
-		}
+		podTick++;
 	}
 
 	public function tick() {
-		if( !built || game.inTransition() ) return;
-		if( phase == 0 ) tickAwards(); else tickPodium();
+		if( !built ) return;
+		// C: award steps wait for the curtain; podium actors and all captions do not.
+		if( phase == 0 ) {
+			if( !game.inTransition() ) tickAwards();
+		} else tickPodium();
+		if( phase == 0 || (demo != null && demo.actorCount > 2) ) tickBanner();
 	}
 }

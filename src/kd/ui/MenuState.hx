@@ -84,6 +84,7 @@ class MenuState extends h2d.Object {
 	var teamCount = 2;
 	var teamSizes:Array<Int> = [2, 2];
 	var teamCol = 0;
+	var teamPhysicalOrder:Array<Int> = []; // C byte_4B9988: physical -> logical participant.
 	var teamRoot:h2d.Object;
 	var teamDyn:h2d.Object; // 动态内容 (refreshTeamWindow 只清这里, 保留窗框)
 	var teamCursor:h2d.Bitmap;
@@ -266,7 +267,7 @@ class MenuState extends h2d.Object {
 		KFont.drawText(diffRoot, 208, 74, "なんいど　　　きろく");
 		for( i in 0...DIFFS.length ) {
 			KFont.drawText(diffRoot, 208, 94 + i * 16, DIFFS[i]);
-			KFont.drawText(diffRoot, 256, 94 + i * 16, "　　" + KFont.fw(Config.survivalRecords[i]));
+			KFont.drawHalf(diffRoot, 256, 94 + i * 16, KFont.half3(Config.survivalRecords[i]));
 			KFont.drawText(diffRoot, 280, 94 + i * 16, "人");
 		}
 		diffCursor = new h2d.Bitmap(cursorTile(), diffRoot);
@@ -286,6 +287,26 @@ class MenuState extends h2d.Object {
 	}
 
 	/** 相位 4: チームせってい (sub_48F3C5) */
+	/** C sub_4575B4: old physical slots are classified using the edited capacity boundaries. */
+	function commitCapacityTeams() {
+		var humanTeams = [for( p in 0...game.players ) 0];
+		var physical = 0;
+		for( t in 0...teamSizes.length ) for( _ in 0...teamSizes[t] ) {
+			var logical = physical < teamPhysicalOrder.length ? teamPhysicalOrder[physical] : physical;
+			if( logical < game.players ) humanTeams[logical] = t;
+			physical++;
+		}
+		game.setBattleTeams(teamSizes, humanTeams);
+	}
+
+	/** C L41827-41846: accepted assignment packs each team's humans before its CPUs. */
+	function rebuildTeamPhysicalOrder() {
+		var logicalTeams = game.resolveBattleTeams();
+		teamPhysicalOrder = [];
+		for( t in 0...teamCount ) for( i in 0...logicalTeams.length )
+			if( logicalTeams[i] == t ) teamPhysicalOrder.push(i);
+	}
+
 	function openTeamWindow() {
 		teamRoot = new h2d.Object(this);
 		UiKit.menuWindowTiles(teamRoot, 5, 14, 28, 8, true);
@@ -529,12 +550,7 @@ class MenuState extends h2d.Object {
 				case 1: openNumWindow();
 				case 2: openDiffWindow();
 				case 3: openSubWindow();
-				case 4:
-					// 进入时默认 2 队均分 (原版 byte_4B9990 + 均分 L65251-65270)
-					teamCount = 2;
-					teamSizes = [Std.int(game.participants / 2), game.participants - Std.int(game.participants / 2)];
-					teamCol = 0;
-					openTeamWindow();
+				case 4: openTeamWindow();
 				case 5: openAssignWindow();
 				case 6: openOtherWindow();
 				case 7: openStoryWindow();
@@ -557,6 +573,16 @@ class MenuState extends h2d.Object {
 
 	function applyKnockoutConfig() {
 		var d = game.knockout;
+		Config.kkGameNum = d.gameCount;
+		Config.kkIsTag = d.isTag;
+		Config.kkPlayerNum = d.playerCount;
+		Config.kkUseItem = d.item;
+		Config.kkWeaponNum = d.weaponCount;
+		Config.kkShowPoint = d.showPoint;
+		Config.kkGroundDamage = d.groundDamage;
+		Config.kkBlackHole = d.deathTerrainMode;
+		Config.kkCombine = d.combine;
+		Config.kkHitSameTeam = d.friendlyFire;
 		Config.itemSpawn = d.item;
 		Config.weaponCount = d.weaponCount;
 		Config.terrainDamage = d.groundDamage;
@@ -586,23 +612,41 @@ class MenuState extends h2d.Object {
 		if( KFont.sheet == null || itemRoot == null || game.inTransition() ) return;
 
 		if( phase == 6 && otherUpArrow != null && otherDownArrow != null ) {
-			var blink = (Std.int(tickCount / 5) % 2) == 0;
+			var blink = (Std.int(game.uiFrame / 5) % 2) == 0;
 			otherUpArrow.visible = (otherScroll > 0) && blink;
 			otherDownArrow.visible = (otherScroll < OTHER_ITEMS.length - 4) && blink;
 		}
 		if( phase == 10 && knockoutUpArrow != null && knockoutDownArrow != null ) {
-			var blink = (Std.int(tickCount / 5) % 2) == 0;
+			var blink = (Std.int(game.uiFrame / 5) % 2) == 0;
 			knockoutUpArrow.visible = (knockoutScroll > 0) && blink;
 			knockoutDownArrow.visible = (knockoutScroll + 6 < KNOCKOUT_ITEMS.length) && blink;
 		}
 
-		var up = kd.core.UiInput.up();
-		var down = kd.core.UiInput.down();
-		var left = kd.core.UiInput.left();
-		var right = kd.core.UiInput.right();
-		var ok = kd.core.UiInput.ok();
-		var cancel = kd.core.UiInput.cancel();
+		var up = kd.core.UiInput.playerDirection(0, 0);
+		var down = kd.core.UiInput.playerDirection(0, 1);
+		var left = kd.core.UiInput.playerDirection(0, 2);
+		var right = kd.core.UiInput.playerDirection(0, 3);
+		var ok = kd.core.UiInput.confirm();
+		var cancel = kd.core.UiInput.cancelButton();
 		var se = kd.res.SoundBank;
+		// 原控件先计算方向差，再按各自的输入优先级只处理一个操作。
+		if( up && down ) up = down = false;
+		if( left && right ) left = right = false;
+		switch( phase ) {
+			case 2: // 生存难度：垂直 > A > B，水平无操作。
+				left = right = false;
+				if( up || down ) ok = cancel = false;
+				else if( ok ) cancel = false;
+			case 4, 5, 12: // 队伍/所属：水平 > 垂直 > A > B。
+				if( left || right ) { up = down = ok = cancel = false; }
+				else if( up || down ) ok = cancel = false;
+				else if( ok ) cancel = false;
+			default: // 通用窗口与人数控件：A > B > 水平 > 垂直。
+				if( ok ) { cancel = up = down = left = right = false; }
+				else if( cancel ) up = down = left = right = false;
+				else if( left || right ) up = down = false;
+		}
+		if( (phase == 0 || phase == 3 || phase == 7 || phase == 8) && (left || right) ) se.playSe("Cursour");
 
 		switch( phase ) {
 			case 0: // 主菜单
@@ -617,8 +661,9 @@ class MenuState extends h2d.Object {
 					switch( sel ) {
 						case 0: gotoPhase(7);
 						case 1:
-							// L 按住 = 七面楚歌 (原版 C 按住确认, L41617-41619); 默认人数 4/1/3
-							game.mode = (hxd.Key.isDown(hxd.Key.L) || hxd.Key.isDown(hxd.Key.C)) ? 4 : 0;
+							// 按住1P绑定C确认进入七面楚歌 (L41617-41619)。
+							var keys = kd.core.Config.keyBindings[0];
+							game.mode = keys != null && keys.length > 6 && hxd.Key.isDown(keys[6]) ? 4 : 0;
 							game.participants = 4; game.players = 1; game.cpus = 3;
 							game.resetBattleTeams();
 							numCol = 0;
@@ -687,7 +732,15 @@ class MenuState extends h2d.Object {
 						game.setBattleTeams([game.players, game.cpus], [for( p in 0...game.players ) 0]);
 						closeAll();
 						game.gotoCharSelect();
-					} else gotoPhase(3);
+					} else {
+						// C L41682-41687: a fresh number confirmation starts with one fighter per team.
+						game.resetBattleTeams();
+						teamSizes = game.battleTeamSizes.copy();
+						teamCount = teamSizes.length;
+						teamCol = 0;
+						teamPhysicalOrder = [for( i in 0...game.participants ) i];
+						gotoPhase(3);
+					}
 				}
 				else if( cancel ) gotoPhase(0);
 
@@ -753,24 +806,24 @@ class MenuState extends h2d.Object {
 					se.playSe("Cursour");
 					refreshTeamWindow();
 				}
-				if( ok ) {
+				if( ok || cancel ) {
+					if( ok ) se.playSe("Click"); // C L70275-70291: before capacity validation.
 					var sum = 0;
-					for( s in teamSizes ) sum += s;
+					for( size in teamSizes ) sum += size;
 					if( sum != game.participants ) {
-						// L70291: 人数有余禁止确认
 						if( teamWarn != null ) teamWarn.remove();
 						teamWarn = KFont.drawText(this, 16, 224, "にんずうが　あまっています。");
-					} else {
-						se.playSe("Click");
-						// ≥2 玩家 → 相位 5 所属チーム, 否则回子菜单 (L41804-41813)
+					} else if( ok ) {
+						// C L41806-41819: A resets the physical order before player assignment.
+						teamPhysicalOrder = [for( i in 0...game.participants ) i];
 						if( game.players >= 2 ) gotoPhase(5);
-						else {
-							game.setBattleTeams(teamSizes, [0]);
-							subSel = 1;
-							gotoPhase(3);
-						}
+						else { commitCapacityTeams(); subSel = 1; gotoPhase(3); }
+					} else {
+						commitCapacityTeams(); // C L41788-41789: B retains physical order.
+						subSel = 1;
+						gotoPhase(3);
 					}
-				} else if( cancel ) { subSel = 1; gotoPhase(3); }
+				}
 
 			case 5: // 所属チーム (sub_48E9E7: 左右改所属, 上下换玩家; 确认检查各队人数 ≤ 容量)
 				if( left || right ) {
@@ -785,21 +838,18 @@ class MenuState extends h2d.Object {
 					refreshAssignWindow();
 				}
 				if( ok ) {
-					// sub_48EB7C: 各队实际人数 > 容量 → 不予确认
+					se.playSe("Click"); // C L70028-70031: even when the assignment is rejected.
 					var counts = [for( t in 0...teamCount ) 0];
 					for( a in teamAssign ) counts[a]++;
 					var over = false;
 					for( t in 0...teamCount ) if( counts[t] > teamSizes[t] ) over = true;
-					if( over ) {
-						if( teamWarn != null ) teamWarn.remove();
-						teamWarn = KFont.drawText(this, 16, 224, "にんずうが　あまっています。");
-					} else {
-						se.playSe("Click");
+					if( !over ) {
 						game.setBattleTeams(teamSizes, teamAssign);
+						rebuildTeamPhysicalOrder();
 						subSel = 1;
 						gotoPhase(3);
 					}
-				} else if( cancel ) { subSel = 1; gotoPhase(3); }
+				} else if( cancel ) gotoPhase(4); // Keep capacities and column when reopening.
 
 			case 6: // そのほかのせってい (sub_401135: 值即时写回 Config; 4 行可见需滚动)
 				if( up || down ) {
@@ -914,9 +964,8 @@ class MenuState extends h2d.Object {
 						case 2: d.friendlyFire = !d.friendlyFire;
 						default:
 					}
-					if( knockoutAdvancedSel == 1 || knockoutAdvancedSel == 2 ) {
-						se.playSe("Cursour"); refreshKnockoutAdvanced();
-					}
+					se.playSe("Cursour");
+					if( knockoutAdvancedSel == 1 || knockoutAdvancedSel == 2 ) refreshKnockoutAdvanced();
 				}
 				// 原版 sub_480227: button0 仅响铃返回 1, 不在控件内翻转开关 — 1/2 行确认无动作 (L51520-51530)
 				if( ok ) {
@@ -942,7 +991,7 @@ class MenuState extends h2d.Object {
 					se.playSe("Cursour"); refreshKnockoutAssign();
 				}
 				if( ok ) {
-					// 确认前校验: 单队人类数 ≤ 槽位 (tag 2) — 超出则响错误音留在本屏
+					// 确认前校验: 单队人类数 ≤ 槽位 (tag 2) — 超出仍播放 Click 并留在本屏
 					var need = game.knockout.isTag ? 2 : 1;
 					var counts = [0, 0, 0, 0];
 					var overflow = false;
@@ -950,8 +999,8 @@ class MenuState extends h2d.Object {
 						var t = knockoutPlayerTeams[p];
 						if( t >= 0 && t < 4 && ++counts[t] > need ) overflow = true;
 					}
-					if( overflow ) se.playSe("Error");
-					else { se.playSe("Click"); gotoPhase(11); }
+					se.playSe("Click");
+					if( !overflow ) gotoPhase(11);
 				}
 				else if( cancel ) gotoPhase(11);
 		}

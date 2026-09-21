@@ -33,7 +33,11 @@ class CharCreateState extends h2d.Object {
 		["ァ", "ィ", "ゥ", "ェ", "ォ", "ッ", "ャ", "ュ", "ョ", "",   "ＥＮＤ", ""],
 	];
 
-	static final BLOODS = ["Ａ", "Ｂ", "ＡＢ", "Ｏ"];
+	static final BLOODS = [" A", " B", "AB", " O"];
+	static final VOICE_FROM = "かきくけこさしすせそたちつてとはひふへほカキクケコサシスセソタチツテトハヒフヘホウ";
+	static final VOICE_TO = "がぎぐげござじずぜぞだぢづでどばびぶべぼガギグゲゴザジズゼゾダヂヅデドバビブベボヴ";
+	static final HALF_VOICE_FROM = "はひふへほハヒフヘホ";
+	static final HALF_VOICE_TO = "ぱぴぷぺぽパピプペポ";
 
 	var game:kd.core.Game;
 	var editIdx:Int = 0;
@@ -44,6 +48,8 @@ class CharCreateState extends h2d.Object {
 	var isKatakana:Bool = false;
 	var curRow:Int = 0;
 	var curCol:Int = 0;
+	var nameCursor:Int = 0;
+	var nameCells:Array<String> = [];
 
 	var infoRoot:h2d.Object;
 	var gridRoot:h2d.Object;
@@ -59,6 +65,8 @@ class CharCreateState extends h2d.Object {
 		super();
 		this.game = game;
 		this.editIdx = editIdx;
+		bloodSel = profile().blood;
+		nameCells = [for( i in 0...5 ) i < profile().name.length ? profile().name.charAt(i) : "　"];
 		row = 4;
 		KFont.ensure(() -> build());
 	}
@@ -77,8 +85,8 @@ class CharCreateState extends h2d.Object {
 		UiKit.menuWindowTiles(this, 6, 0, 28, 7, true);
 		infoRoot = new h2d.Object(this);
 
-		// 下窗 (6,7 / 28x17): 假名矩阵
-		UiKit.menuWindowTiles(this, 6, 7, 28, 17, true);
+		// 下窗 (6,8 / 28x15): 假名矩阵
+		UiKit.menuWindowTiles(this, 6, 8, 28, 15, true);
 		gridRoot = new h2d.Object(this);
 
 		cursorIcon = new h2d.Bitmap(KFont.pairGlyphTile(">>"), this);
@@ -94,26 +102,29 @@ class CharCreateState extends h2d.Object {
 		infoRoot.removeChildren();
 		var p = profile();
 		// 名字本体 @(72,16) 每帧重画不闪 (L46103)
-		if( p.name != "" ) KFont.drawText(infoRoot, 72, 16, p.name);
+		KFont.drawText(infoRoot, 72, 16, nameCells.join(""));
 		// 名字占位横线 5 格 @(72+8n, 22) 常亮; 相位0光标格按 (tick/2)%2 闪烁隐藏 (L46104-46109)
 		for( i in 0...5 ) {
-			if( row == 0 && i == p.name.length && (Std.int(tickCount / 2) % 2) == 0 ) continue;
+			if( row == 0 && i == nameCursor && (Std.int(game.uiFrame / 2) % 2) == 0 ) continue;
 			KFont.drawText(infoRoot, 72 + i * 8, 22, "ー");
 		}
 		// けつえき型: 标签 @(184,16) 值 @(224,24) 型 @(240,24); 相位2以 (tick/2)%4 规则闪烁 (L46212-46234)
 		KFont.drawText(infoRoot, 184, 16, "けつえき型");
-		if( !(row == 2 && (Std.int(tickCount / 2) % 4) == 0) ) KFont.drawText(infoRoot, 224, 24, BLOODS[p.blood]);
+		if( (row == 2 || row == 3) && !(row == 2 && (Std.int(game.uiFrame / 2) % 4) == 0) )
+			KFont.drawHalf(infoRoot, 224, 24, BLOODS[p.blood]);
 		KFont.drawText(infoRoot, 240, 24, "型");
 		// 誕生日: 值 @(120,40)/(144,40) 月/日标签 @(136,40)/(160,40);
 		// 相位1 仅当前副光标 (月/日) 以 (tick/2)%4 规则闪烁, 另一个常亮 (L46110-46124)
 		KFont.drawText(infoRoot, 72, 40, "誕生日");
-		if( !(row == 1 && dateSel == 0 && (Std.int(tickCount / 2) % 4) == 0) )
-			KFont.drawText(infoRoot, 120, 40, KFont.fw(p.month));
+		if( row >= 1 && row <= 3 && !(row == 1 && dateSel == 0 && (Std.int(game.uiFrame / 2) % 4) == 0) )
+			KFont.drawHalf(infoRoot, 120, 40, StringTools.lpad(Std.string(p.month), " ", 2));
 		KFont.drawText(infoRoot, 136, 40, "月");
-		if( !(row == 1 && dateSel == 1 && (Std.int(tickCount / 2) % 4) == 0) )
-			KFont.drawText(infoRoot, 144, 40, KFont.fw(p.day));
+		if( row >= 1 && row <= 3 && !(row == 1 && dateSel == 1 && (Std.int(game.uiFrame / 2) % 4) == 0) )
+			KFont.drawHalf(infoRoot, 144, 40, StringTools.lpad(Std.string(p.day), " ", 2));
 		KFont.drawText(infoRoot, 160, 40, "日");
-		KFont.drawText(infoRoot, 192, 40, "（" + kd.core.StoryData.zodiac(p.month, p.day) + "座）");
+		KFont.drawText(infoRoot, 184, 40, "（　　　　座）");
+		if( row == 2 || row == 3 )
+			KFont.drawText(infoRoot, 192, 40, StringTools.lpad(kd.core.StoryData.zodiac(p.month, p.day), "　", 4));
 		// 行选择高亮: 血型/生日行在对应文本下画光标
 		cursorIcon.visible = row == 0;
 	}
@@ -123,12 +134,14 @@ class CharCreateState extends h2d.Object {
 		gridRoot.removeChildren();
 		var grid = isKatakana ? KATAKANA_GRID : HIRAGANA_GRID;
 		for( r in 0...grid.length ) {
-			var y = 72 + r * 18;
+			var y = 80 + r * 16;
 			for( c in 0...grid[r].length ) {
 				var char = grid[r][c];
 				if( char == "" ) continue;
-				var x = (c < 5) ? (68 + c * 16) : ((c < 10) ? (156 + (c - 5) * 16) : (c == 11 ? 248 : 232));
-				KFont.drawText(gridRoot, x, y, char);
+				var x = 64 + c * 16 + (c >= 5 ? 8 : 0);
+				if( r == 0 && c == 10 ) KFont.drawText(gridRoot, 228, 75, char);
+				else if( r == 0 && c == 11 ) KFont.drawText(gridRoot, 246, 77, char);
+				else KFont.drawText(gridRoot, x, y, char);
 			}
 		}
 		refreshCursor();
@@ -136,8 +149,8 @@ class CharCreateState extends h2d.Object {
 
 	function refreshCursor() {
 		if( cursorIcon == null ) return;
-		var y = 72 + curRow * 18;
-		var x = (curCol < 5) ? (56 + curCol * 16) : ((curCol < 10) ? (144 + (curCol - 5) * 16) : 220);
+		var y = 80 + curRow * 16;
+		var x = 56 + curCol * 16 + (curCol >= 5 ? 8 : 0);
 		cursorIcon.x = x;
 		cursorIcon.y = y;
 	}
@@ -174,12 +187,37 @@ class CharCreateState extends h2d.Object {
 		if( descRoot != null ) descRoot.remove();
 	}
 
-	function setRow(r:Int) {
+	function setRow(r:Int, datePart:Int = 0) {
 		row = r;
-		if( r == 1 ) dateSel = 0; // 誕生日从月开始
+		if( r == 1 ) dateSel = datePart;
+		if( r == 3 ) confirmSel = 0;
 		refreshInfo();
 		refreshGrid();
 		refreshChoices();
+	}
+
+	function writeNameCell(ch:String) {
+		nameCells[nameCursor] = ch == "" ? "　" : ch;
+		profile().name = nameCells.join("");
+		nameCursor = Std.int(Math.min(4, nameCursor + 1));
+	}
+
+	function applyVoice(half:Bool) {
+		var target = nameCursor;
+		if( nameCells[target] == "　" && target > 0 ) target--;
+		var from = half ? HALF_VOICE_FROM : VOICE_FROM;
+		var to = half ? HALF_VOICE_TO : VOICE_TO;
+		var idx = from.indexOf(nameCells[target]);
+		if( idx < 0 ) return;
+		nameCells[target] = to.charAt(idx);
+		profile().name = nameCells.join("");
+		if( target == nameCursor ) nameCursor = Std.int(Math.min(4, nameCursor + 1));
+	}
+
+	function commitName() {
+		var end = nameCells.length;
+		while( end > 0 && nameCells[end - 1] == "　" ) end--;
+		profile().name = nameCells.slice(0, end).join("");
 	}
 
 	public function tick() {
@@ -191,22 +229,32 @@ class CharCreateState extends h2d.Object {
 		var grid = isKatakana ? KATAKANA_GRID : HIRAGANA_GRID;
 		var se = kd.res.SoundBank;
 
-		var up = kd.core.UiInput.up();
-		var down = kd.core.UiInput.down();
-		var left = kd.core.UiInput.left();
-		var right = kd.core.UiInput.right();
-		var ok = kd.core.UiInput.ok();
-		var cancel = kd.core.UiInput.cancel();
+		var keys = kd.core.Config.keyBindings[editIdx];
+		var up = kd.core.InputEdge.repeated(keys[0]);
+		var down = kd.core.InputEdge.repeated(keys[1]);
+		var left = kd.core.InputEdge.repeated(keys[2]);
+		var right = kd.core.InputEdge.repeated(keys[3]);
+		var ok = kd.core.InputEdge.pressed(keys[4]);
+		var cancel = kd.core.InputEdge.pressed(keys[5]) || kd.core.InputEdge.pressed(hxd.Key.ESCAPE);
+		var horizontal = (right ? 1 : 0) - (left ? 1 : 0);
+		var vertical = (down ? 1 : 0) - (up ? 1 : 0);
+		left = horizontal < 0; right = horizontal > 0;
+		up = vertical < 0; down = vertical > 0;
+		if( horizontal != 0 || vertical != 0 ) {
+			ok = false; cancel = false;
+			se.playSe("Cursour");
+		} else if( ok ) {
+			cancel = false;
+			se.playSe("Click");
+		} else if( cancel ) se.playSe("Click");
 
 		if( row == 4 ) {
 			// エディットしますか？ します/しません
 			if( left || right ) {
 				promptSel = (promptSel + 1) % 2;
-				se.playSe("Cursour");
 				refreshChoices();
 			}
 			if( ok ) {
-				se.playSe("Click");
 				if( promptSel == 0 ) {
 					setRow(0); // します → 名字矩阵
 				} else {
@@ -215,49 +263,51 @@ class CharCreateState extends h2d.Object {
 					game.storySelectPhase = 3;
 					game.gotoStoryCharSelect();
 				}
-			} else if( cancel ) {
-				game.gotoStoryConfig();
 			}
 			return;
 		}
 
 		if( row == 0 ) {
 			// 名字假名矩阵
-			if( up ) { curRow = (curRow + grid.length - 1) % grid.length; se.playSe("Cursour"); refreshCursor(); }
-			if( down ) { curRow = (curRow + 1) % grid.length; se.playSe("Cursour"); refreshCursor(); }
-			if( left ) { curCol = (curCol + 12 - 1) % 12; se.playSe("Cursour"); refreshCursor(); }
-			if( right ) { curCol = (curCol + 1) % 12; se.playSe("Cursour"); refreshCursor(); }
+			var dx = (right ? 1 : 0) - (left ? 1 : 0);
+			var dy = (down ? 1 : 0) - (up ? 1 : 0);
+			if( dx != 0 || dy != 0 ) {
+				curRow = (curRow + dy + grid.length) % grid.length;
+				curCol += dx;
+				var cols = curRow == 0 ? 12 : 11;
+				if( curCol < 0 ) curCol = cols - 1;
+				else if( curCol >= cols ) {
+					if( dy != 0 ) curCol = cols - 1;
+					if( dx != 0 ) curCol = 0;
+				}
+				refreshCursor();
+			}
 			if( ok ) {
 				var char = grid[curRow][curCol];
 				if( char == "カタカナ" || char == "ひらがな" ) {
 					isKatakana = !isKatakana;
-					se.playSe("Click");
 					refreshGrid();
 				} else if( char == "すすむ" ) {
-					se.playSe("Cursour");
+					nameCursor = Std.int(Math.min(4, nameCursor + 1));
 				} else if( char == "もどる" ) {
-					if( profile().name.length > 0 ) {
-						profile().name = profile().name.substr(0, profile().name.length - 1);
-						se.playSe("Cursour");
-						refreshInfo();
-					}
+					nameCursor = Std.int(Math.max(0, nameCursor - 1));
 				} else if( char == "ＥＮＤ" ) {
-					se.playSe("Click");
-					setRow(1); // → 誕生日
-				} else if( char != "" ) {
-					if( profile().name.length < 5 ) {
-						profile().name += char;
-						se.playSe("Click");
-						refreshInfo();
+					if( nameCells.join("") != "　　　　　" ) {
+						setRow(1); // → 誕生日
 					}
-				}
-			}
-			if( down && curRow == grid.length - 1 && !ok ) {}
-			if( cancel && (kd.core.InputEdge.pressed(hxd.Key.K)) ) {
-				if( profile().name.length > 0 ) {
-					profile().name = profile().name.substr(0, profile().name.length - 1);
-					refreshInfo();
+				} else if( char == "゛" || char == "゜" ) {
+					applyVoice(char == "゜");
 				} else {
+					writeNameCell(char);
+				}
+				refreshInfo();
+			}
+			if( cancel ) {
+				if( nameCursor > 0 ) {
+					nameCursor--;
+					 refreshInfo();
+				} else {
+					curRow = 0; curCol = 0;
 					setRow(4);
 				}
 			}
@@ -271,31 +321,28 @@ class CharCreateState extends h2d.Object {
 				var d = (down ? 1 : -1);
 				if( dateSel == 0 ) {
 					p.month = (p.month + 12 + d - 1) % 12 + 1;
-					if( p.day > kd.core.StoryData.daysInMonth(p.month) ) p.day = kd.core.StoryData.daysInMonth(p.month);
 				} else {
 					var n = kd.core.StoryData.daysInMonth(p.month);
 					p.day = (p.day + n + d - 1) % n + 1;
 				}
-				se.playSe("Cursour");
 				refreshInfo();
 			}
 			if( ok ) {
 				if( dateSel == 0 ) {
 					dateSel = 1; // 月确定 → 调日
-					se.playSe("Click");
 					refreshInfo();
 				} else {
 					dateSel = 0;
-					se.playSe("Click");
 					setRow(2);
 				}
 			}
 			if( cancel ) {
 				if( dateSel == 1 ) {
 					dateSel = 0;
-					se.playSe("Cursour");
+					p.day = 1;
 					refreshInfo();
 				} else {
+					nameCursor = 0; curRow = 0; curCol = 0;
 					setRow(0);
 				}
 			}
@@ -304,14 +351,13 @@ class CharCreateState extends h2d.Object {
 
 		if( row == 2 ) {
 			// けつえき型
-			if( left || right ) {
-				bloodSel = (bloodSel + BLOODS.length + (right ? 1 : -1)) % BLOODS.length;
+			if( up || down ) {
+				bloodSel = (bloodSel + BLOODS.length + (down ? 1 : -1)) % BLOODS.length;
 				profile().blood = bloodSel;
-				se.playSe("Cursour");
 				refreshInfo();
 			}
-			if( ok ) { se.playSe("Click"); setRow(3); }
-			if( cancel ) setRow(1);
+			if( ok ) {  setRow(3); }
+			if( cancel ) setRow(1, 1);
 			return;
 		}
 
@@ -319,21 +365,19 @@ class CharCreateState extends h2d.Object {
 			// これで　いいですか？
 			if( left || right ) {
 				confirmSel = (confirmSel + 1) % 2;
-				se.playSe("Cursour");
 				refreshChoices();
 			}
 			if( ok ) {
 				if( confirmSel == 0 ) {
 					// いいよ！ → sub_45948C 生成数值 → 状态 14 相位 0 (ステータス確認)
-					se.playSe("Click");
+					commitName();
 					kd.core.StoryData.generate(profile());
 					game.storySelectPhase = 0;
 					game.storyEditIdx = editIdx;
 					game.gotoStoryCharSelect();
 				} else {
-					// だめだ！ → 回名字
-					se.playSe("Cursour");
-					setRow(0);
+					// だめだ！ → 回血型（C L45925-45930）
+					setRow(2);
 				}
 			} else if( cancel ) {
 				setRow(2);

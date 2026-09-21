@@ -62,10 +62,11 @@ class StoryCharSelectState extends h2d.Object {
 		var phase = game.storySelectPhase;
 		if( phase == 0 || phase == 2 ) {
 			var idx = (phase == 2) ? anteroomSlot : kd.core.StoryData.editIdx;
-			return { def: kd.core.StoryData.profiles[idx].toDef(), palId: (idx == 0 ? game.p1Pal : game.p2Pal) };
+			// Story status bodies always use 01pPalette plus the character's skin.
+			return { def: kd.core.StoryData.profiles[idx].toDef(), palId: 0 };
 		}
 		if( phase == 1 || phase == 3 ) {
-			return { def: kd.core.StoryData.previewDef(browseId % Assets.chars.length), palId: game.p1Pal };
+			return { def: kd.core.StoryData.previewDef(browseId % Assets.chars.length), palId: 0 };
 		}
 		var id = (currentSelectingPlayer == 0) ? p1CharId : p2CharId;
 		return { def: Assets.chars[id % Assets.chars.length], palId: (currentSelectingPlayer == 0) ? game.p1Pal : game.p2Pal };
@@ -123,11 +124,12 @@ class StoryCharSelectState extends h2d.Object {
 		UiKit.menuWindowTiles(mainRoot, 13, 1, 24, 7, true);
 		var selIdx = (phase == 2) ? anteroomSlot : kd.core.StoryData.editIdx;
 		var profileLv = (phase == 0 || phase == 2) ? kd.core.StoryData.profiles[selIdx].level : 1;
-		var tag = (phase == 1) ? "CPU" : (selIdx + 1) + "P";
-		KFont.drawText(mainRoot, 136, 20, tag);
+		var isCpu = phase != 3 && (phase == 1 || kd.core.StoryData.editMode <= selIdx);
+		var tag = isCpu ? "CPU" : " " + (selIdx + 1) + "P";
+		KFont.drawHalf(mainRoot, 136, 20, tag);
 		KFont.drawText(mainRoot, 168, 20, c.name);
 		// 等级 (L46718: wsprintfA("LV%2d", v6) @x=224 → 半宽, 不足补空格)
-		KFont.drawText(mainRoot, 224, 20, "LV" + KFont.half2(profileLv));
+		KFont.drawHalf(mainRoot, 224, 20, "LV" + KFont.half2(profileLv));
 		var typeId = c.typeId;
 		var fType = (typeId < FIGHT_TYPES.length) ? FIGHT_TYPES[typeId] : "かくとうか";
 		KFont.drawText(mainRoot, 144, 44, fType);
@@ -145,13 +147,13 @@ class StoryCharSelectState extends h2d.Object {
 			var r = statRows[ri];
 			var y = 84 + ri * 20;
 			KFont.drawText(mainRoot, 20, y, r.l1);
-			KFont.drawRight(mainRoot, 84, y, Std.string(r.v1));
+			KFont.drawHalf(mainRoot, 52, y, StringTools.lpad(Std.string(r.v1), " ", 4));
 			KFont.drawText(mainRoot, 100, y, r.l2);
-			KFont.drawRight(mainRoot, 164, y, Std.string(r.v2));
+			KFont.drawHalf(mainRoot, 132, y, StringTools.lpad(Std.string(r.v2), " ", 4));
 		}
 
 		// 4. 窗口 4: 右下必杀技框 (23, 9, 15, 11): 3 行 @(192, 96+24i) (L46766-46783);
-		//    id0=なし, 特殊技 (128..) 名称带 ♥ 前缀 (原 "$1" 字形)
+		//    id0=なし, 被动技128..140名称带 ♥ 前缀 (原 "$1" 字形)
 		UiKit.menuWindowTiles(mainRoot, 23, 9, 15, 11, true);
 		KFont.drawText(mainRoot, 200, 78, "ひっさつ　わざ");
 
@@ -159,12 +161,8 @@ class StoryCharSelectState extends h2d.Object {
 		for( si in 0...3 ) {
 			var spId = (si < sps.length) ? sps[si] : 0;
 			var y = 96 + si * 24;
-			if( kd.res.SpecialNames.isPassive(spId) ) {
-				drawHeart(mainRoot, 192, y);
-				KFont.drawText(mainRoot, 200, y, kd.res.SpecialNames.nameOf(spId));
-			} else {
-				KFont.drawText(mainRoot, 192, y, kd.res.SpecialNames.nameOf(spId));
-			}
+			var prefix = spId >= 128 && spId <= 140 ? "$1" : "";
+			KFont.drawText(mainRoot, 192, y, prefix + kd.res.SpecialNames.nameOf(spId));
 		}
 
 		// 5. 底部说明/选择行
@@ -251,24 +249,6 @@ class StoryCharSelectState extends h2d.Object {
 		}
 	}
 
-	/** ♥ 前缀 (原 "$1" 字形 = 8x8 心形; KFont 字表无对应格, 按原版形状逐像素绘制) */
-	function drawHeart(parent:h2d.Object, x:Float, y:Float) {
-		var g = new h2d.Graphics(parent);
-		g.beginFill(0xF8B8C8);
-		var rows = [
-			[0, 1, 1, 0, 1, 1, 0],
-			[1, 1, 1, 1, 1, 1, 1],
-			[1, 1, 1, 1, 1, 1, 1],
-			[0, 1, 1, 1, 1, 1, 0],
-			[0, 0, 1, 1, 1, 0, 0],
-			[0, 0, 0, 1, 0, 0, 0],
-		];
-		for( r in 0...rows.length )
-			for( cx in 0...7 )
-				if( rows[r][cx] == 1 ) g.drawRect(x + cx, y + 1 + r, 1, 1);
-		g.endFill();
-	}
-
 	/** 相位 0 いいです 后的流程: 下一玩家编辑 / 1P 同伴选择 / くみあわせひょう */
 	function nextFlow() {
 		if( kd.core.StoryData.editIdx + 1 < kd.core.StoryData.editMode ) {
@@ -291,13 +271,21 @@ class StoryCharSelectState extends h2d.Object {
 		if( !built || game.inTransition() ) return;
 		var phase = game.storySelectPhase;
 		var se = kd.res.SoundBank;
+		// C selects the edited/viewed player's pad; a CPU partner uses 1P.
+		var inputPlayer = phase == 2 ? (kd.core.StoryData.editMode == 2 ? anteroomSlot : 0)
+			: ((phase == 0 || phase == 3) ? kd.core.StoryData.editIdx : 0);
+		var keys = kd.core.Config.keyBindings[inputPlayer];
+		var horizontal = (kd.core.InputEdge.repeated(keys[3]) ? 1 : 0)
+			- (kd.core.InputEdge.repeated(keys[2]) ? 1 : 0);
+		var ok = kd.core.InputEdge.pressed(keys[4]);
+		var cancel = kd.core.InputEdge.pressed(keys[5]);
 
 		if( phase == 2 ) {
 			// 原版 KD.exe.c:sub_45AB5E (L46970-47007): 准备室ステータス浏览
 			// A 键 (ok): 0(1P) -> 1(2P) 并刷新; 1(2P) -> 退回状态 19 (Anteroom)
 			// B 键 (cancel): 1(2P) -> 0(1P) 并刷新; 0(1P) -> 退回状态 19
 			// 左右键无响应 (原版不监听)
-			if( kd.core.UiInput.ok() ) {
+			if( ok ) {
 				se.playSe("Click");
 				if( anteroomSlot == 0 ) {
 					anteroomSlot = 1;
@@ -305,7 +293,7 @@ class StoryCharSelectState extends h2d.Object {
 				} else {
 					game.gotoAnteroom(game.lastRoundWinTeam, false, false);
 				}
-			} else if( kd.core.UiInput.cancel() ) {
+			} else if( cancel ) {
 				se.playSe("Click");
 				if( anteroomSlot == 1 ) {
 					anteroomSlot = 0;
@@ -319,21 +307,23 @@ class StoryCharSelectState extends h2d.Object {
 
 		if( phase == 0 ) {
 			// ステータス確認: いいです/いやです
-			if( kd.core.UiInput.left() || kd.core.UiInput.right() ) {
+			if( horizontal != 0 ) {
 				confirmSel = (confirmSel + 1) % 2;
 				se.playSe("Cursour");
 				refresh();
 			}
-			if( kd.core.UiInput.ok() ) {
+			if( ok ) {
 				se.playSe("Click");
 				if( confirmSel == 0 ) {
 					nextFlow();
+					// C returns immediately for both 2P progression branches.
+					if( kd.core.StoryData.editMode == 2 ) return;
 				} else {
 					// いやです → 状态 13 重编 (L47024-47058)
 					game.gotoStoryEdit(kd.core.StoryData.editIdx);
 				}
 			}
-			if( kd.core.UiInput.cancel() ) {
+			if( cancel ) {
 				game.gotoStoryEdit(kd.core.StoryData.editIdx);
 			}
 			return;
@@ -343,12 +333,12 @@ class StoryCharSelectState extends h2d.Object {
 			if( phase3Confirm ) {
 				// 确认子状态 (原版 +2566==1): 「この　ひとで　よろしいですか？」
 				//   よろしいです → 落选; よろしくないです → 回浏览 (原版 +2566=0)
-				if( kd.core.UiInput.left() || kd.core.UiInput.right() ) {
+				if( horizontal != 0 ) {
 					confirmSel = (confirmSel + 1) % 2;
 					se.playSe("Cursour");
 					refresh();
 				}
-				if( kd.core.UiInput.ok() ) {
+				else if( ok ) {
 					se.playSe("Click");
 					if( confirmSel == 0 ) {
 						kd.core.StoryData.fromBase(kd.core.StoryData.profiles[kd.core.StoryData.editIdx], browseId);
@@ -359,7 +349,7 @@ class StoryCharSelectState extends h2d.Object {
 						refresh();
 					}
 				}
-				if( kd.core.UiInput.cancel() ) {
+				else if( cancel ) {
 					phase3Confirm = false;
 					confirmSel = 0;
 					refresh();
@@ -372,12 +362,12 @@ class StoryCharSelectState extends h2d.Object {
 			if( phase1Confirm ) {
 				// 确认子状态 (原版 +2566==1, L46900-46924/46964-46968):
 				//   いいです (0) → 写入 profile 1 进状态 15; だめです (1) / Cancel → 回退到浏览 (+2566=0)
-				if( kd.core.UiInput.left() || kd.core.UiInput.right() ) {
+				if( horizontal != 0 ) {
 					confirmSel = (confirmSel + 1) % 2;
 					se.playSe("Cursour");
 					refresh();
 				}
-				if( kd.core.UiInput.ok() ) {
+				else if( ok ) {
 					se.playSe("Click");
 					if( confirmSel == 0 ) {
 						kd.core.StoryData.fromBase(kd.core.StoryData.profiles[1], browseId);
@@ -388,7 +378,7 @@ class StoryCharSelectState extends h2d.Object {
 						refresh();
 					}
 				}
-				if( kd.core.UiInput.cancel() ) {
+				else if( cancel ) {
 					phase1Confirm = false;
 					confirmSel = 0;
 					refresh();
@@ -399,17 +389,12 @@ class StoryCharSelectState extends h2d.Object {
 
 		if( phase == 1 || phase == 3 ) {
 			// roster 浏览
-			if( kd.core.UiInput.left() ) {
-				stepBrowse(-1);
+			if( horizontal != 0 ) {
+				stepBrowse(horizontal);
 				se.playSe("Cursour");
 				refresh();
 			}
-			if( kd.core.UiInput.right() ) {
-				stepBrowse(1);
-				se.playSe("Cursour");
-				refresh();
-			}
-			if( kd.core.UiInput.ok() ) {
+			else if( ok ) {
 				se.playSe("Click");
 				if( phase == 1 ) {
 					// 选同伴按 A: 原版 +2566=1, 弹出「この　ひとで　よろしいですか？」确认框
@@ -422,9 +407,6 @@ class StoryCharSelectState extends h2d.Object {
 					confirmSel = 0;
 					refresh();
 				}
-			}
-			if( kd.core.UiInput.cancel() ) {
-				game.gotoStoryEdit(kd.core.StoryData.editIdx);
 			}
 			return;
 		}

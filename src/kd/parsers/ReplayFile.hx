@@ -41,6 +41,8 @@ class ReplayFile {
 	public var slotWeapons:Array<Int> = [0, 0, 0, 0, 0, 0, 0, 0];
 	public var slotWeaponParams:Array<Int> = [0, 0, 0, 0, 0, 0, 0, 0];
 	public var weaponProbs:Array<Int> = [];
+	// C8..CD: combine, hit stop, attack-button guard, items, friendly fire, same character.
+	// Terrain damage/death mode are not present in the original replay format.
 	public var flags:Array<Int> = [0, 0, 0, 0, 0, 0];
 	public var teamPals:Array<Int> = [0, 0, 0, 0, 0, 0, 0, 0];
 	public var fighters:Array<ReplayFighter> = [];
@@ -64,9 +66,12 @@ class ReplayFile {
 		out.u16(f.skinId);            // → +498 (经 sub_47C20C/unknown_libname_22 类型表查换)
 		out.u8(f.type);               // +195 流派
 		// 12×u16 数值块 (C 写序 +496,+500,+214,+502..+510,+514,+516,+518,+512;
-		// v<=2 仅 11 项 — 盘序第 3 项 (+214) 缺省)
-		var n = ver > 2 ? 12 : 11;
-		for( i in 0...n ) out.u16(i < f.stats.length ? f.stats[i] : 0);
+		// v<=2 仅 11 项 — 盘序无 +214, 对应内存序 index 2, 写出时跳过)
+		if( ver > 2 ) {
+			for( i in 0...12 ) out.u16(i < f.stats.length ? f.stats[i] : 0);
+		} else {
+			for( i in 0...11 ) out.u16((i < 2 ? i : i + 1) < f.stats.length ? f.stats[i < 2 ? i : i + 1] : 0);
+		}
 		for( i in 0...3 ) out.u8(i < f.specials.length ? f.specials[i] : 0); // +520..522
 		out.u8(f.team);               // +193
 		out.u8(f.palette);            // +194

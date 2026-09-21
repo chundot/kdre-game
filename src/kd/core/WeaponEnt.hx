@@ -116,7 +116,7 @@ class WeaponEnt {
 		}
 	}
 
-	/** 加权类型抽取 (sub_477148 58830: rand()%140 对累计权重; 全 0 → 0 不生成) */
+	/** 固定140点抽取；-1表示未分配概率（C返回0），不是存储类型0。 */
 	public static function rollType():Int {
 		var acc = 0;
 		var r = Rnd.n(140);
@@ -124,7 +124,7 @@ class WeaponEnt {
 			acc += kd.core.Config.weaponPoints[i];
 			if( r < acc ) return i;
 		}
-		return 0;
+		return -1;
 	}
 
 	/**
@@ -139,7 +139,8 @@ class WeaponEnt {
 		var cell = b.randomGroundCell();
 		w.active = true;
 		w.state = LIE;
-		w.wtype = rollType();
+		var rolledType = rollType();
+		w.wtype = rolledType >= 0 ? rolledType : 0;
 		w.power = rollPower(w.wtype);
 		w.x = cell.x; w.y = cell.y;
 		w.z = -b.groundZAt(w.x, w.y);
@@ -150,6 +151,8 @@ class WeaponEnt {
 		w.frame = heldFrame(w.wtype, 7);
 		w.variant = 0;
 		w.dir = 0;
+		// C L71004-71017: 空抽仍占用槽，停在场外，不变成场内的类型0。
+		if( rolledType < 0 ) w.park();
 		return w;
 	}
 
@@ -477,6 +480,8 @@ class WeaponEnt {
 	/** 逐 tick 物理/状态机 (sub_4914CC 状态搬运 + sub_4967E4 switch(+12) 73438; 战斗循环在角色命中扫描后调用) */
 	public function update() {
 		if( !active ) return;
+		// C L74474-74476: parked slots only count as lost; the battle revives all slots together.
+		if( state == LIE && x == -32000 && y == -24000 ) return;
 		if( state != lastState ) {
 			// 状态迁移: +156 清 0 后重入 (sub_4914CC L71284-71288) — 首个 tick 相位=1
 			phase = 0;
@@ -703,8 +708,15 @@ class WeaponEnt {
 				timer--;
 				blink = false;
 				if( timer <= 0 ) {
+					var rolledType = rollType();
+					if( rolledType < 0 ) {
+						// C L74277/L74305-74310: 空抽恢复躺地场外槽，不删除也不落下。
+						wtype = 0;
+						park();
+						return;
+					}
 					var cell = battle.randomGroundCell();
-					wtype = rollType();
+					wtype = rolledType;
 					power = rollPower(wtype);
 					x = cell.x; y = cell.y;
 					z = -battle.groundZAt(x, y) - 24000;

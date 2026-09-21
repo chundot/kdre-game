@@ -49,7 +49,7 @@ class ConfigState extends h2d.Object {
 	];
 
 	// 14 种武器对应的 CG 帧号 (KD.exe dword_4B719C)
-	static final WEAPON_CG_FRAMES = [8, 21, 22, 23, 34, 48, 57, 65, 69, 80, 96, 111, 173, 180];
+	static final WEAPON_CG_FRAMES = [8, 21, 22, 23, 36, 53, 59, 67, 72, 84, 99, 123, 157, 183];
 
 	// ---- 配置项统一转发到 kd.core.Config (单一来源 + localStorage 持久化) ----
 	static var fpsDisplay(get, set):Bool;
@@ -106,6 +106,7 @@ class ConfigState extends h2d.Object {
 	var weaponRoot:h2d.Object;
 	var weaponItemsRoot:h2d.Object;
 	var weaponSel = 0; // 0..13
+	var weaponEditing = false;
 	var weaponScrollRow = 0; // 0..3 (4行可见)
 	var weaponCursor:h2d.Bitmap;
 	var weaponUpArrow:h2d.Bitmap;
@@ -115,17 +116,17 @@ class ConfigState extends h2d.Object {
 	// State 7 键位设置
 	var keyRoot:h2d.Object;
 	var keyValsRoot:h2d.Object;
-	var keyPlayerSel = 0; // 0..3 (参考原版四列键位页)
+	var keyPlayerSel = 0; // 0..7，四列窗口跟随选择滚动。
+	var keyScroll = 0;
 	var keyCursor:h2d.Bitmap;
 	// 顺序捕获改键 (原版状态 7 相位 2 L42694-42723: 逐键按下→松开生效, 11 项设满退出)
 	var keyCaptureSlot:Int = -1;   // -1=未捕获; 0..10 = Config.keyBindings 槽
-	var keyWaitRelease:Bool = false;
-	var captureVK:Int = 0;
+	var keyDeviceSelect = false;
+	var keyCaptureStates:Array<Int> = []; // 2=入场持键待释放，0=空闲，1=已按下待提交。
+	var keyReleaseRun = 2;
 	/** 行 → 键位槽 (DEVICE 行不可改) */
 	static final KEY_ROW_SLOTS = [-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 	static final KEY_ROW_NAMES = ["DEVICE", "UP", "DOWN", "LEFT", "RIGHT", "A", "B", "C", "A+B", "A+C", "SELECT", "START"];
-	// 8 列压缩布局 (原版状态 7 支持 1P..8P): 28px 列距, 短键名防越列
-	static final KEY_COLUMN_XS = [60, 88, 116, 144, 172, 200, 228, 256];
 	static final KEY_ROW_YS = [32, 52, 62, 72, 82, 102, 112, 122, 132, 142, 162, 172];
 
 	var descRoot:h2d.Object;
@@ -172,13 +173,13 @@ class ConfigState extends h2d.Object {
 
 		// 上下指示符
 		upArrow = new h2d.Bitmap(KFont.sheet.sub(8 * (199 % 16), 8 * Std.int(199 / 16), 8, 8), mainRoot);
-		upArrow.x = 156; upArrow.y = 46;
+		upArrow.x = 160; upArrow.y = 44;
 		downArrow = new h2d.Bitmap(KFont.sheet.sub(8 * (200 % 16), 8 * Std.int(200 / 16), 8, 8), mainRoot);
-		downArrow.x = 156; downArrow.y = 170;
+		downArrow.x = 160; downArrow.y = 168;
 
 		// 光标
 		cursorIcon = new h2d.Bitmap(KFont.sheet.sub(8 * (54 % 16), 8 * Std.int(54 / 16), 8, 8), mainRoot);
-		cursorIcon.x = 92; cursorIcon.y = 58;
+		cursorIcon.x = 92; cursorIcon.y = 60;
 
 		itemRoot = new h2d.Object(mainRoot);
 		refreshMainItems();
@@ -191,16 +192,16 @@ class ConfigState extends h2d.Object {
 		for( i in 0...7 ) {
 			var idx = scrollOffset + i;
 			if( idx >= ITEMS.length ) break;
-			var y = 58 + i * 16;
+			var y = 60 + i * 16;
 			// 选项名称 (104, y)
 			KFont.drawText(itemRoot, 104, y, ITEMS[idx]);
-			// 选项值 (右对齐至 X=224, 完美对齐原版截图 1)
+			// C sub_4557D1: 数值为半宽，速度x192，其余x200。
 			var valStr = getValueString(idx);
 			if( valStr != "" ) {
-				KFont.drawRight(itemRoot, 224, y, valStr);
+				KFont.drawHalf(itemRoot, idx == 1 ? 192 : 200, y, valStr);
 			}
 		}
-		cursorIcon.y = 58 + (sel - scrollOffset) * 16;
+		cursorIcon.y = 60 + (sel - scrollOffset) * 16;
 	}
 
 	function getValueString(idx:Int):String {
@@ -251,10 +252,10 @@ class ConfigState extends h2d.Object {
 		var remainPts = 140 - totalPts;
 		if( remainPts < 0 ) remainPts = 0;
 		var remPct100 = Std.int(10000 * remainPts / 140);
-		var remStr = StringTools.lpad(Std.string(remainPts), " ", 3) + "P(" +
+		var remStr = StringTools.lpad(Std.string(remainPts), " ", 4) + "P(" +
 			StringTools.lpad(Std.string(Std.int(remPct100 / 100)), " ", 3) + "." +
 			StringTools.lpad(Std.string(remPct100 % 100), "0", 2) + "%)";
-		KFont.drawRight(weaponTitlePoints, 204, 18, remStr);
+		KFont.drawHalf(weaponTitlePoints, 96, 18, remStr);
 
 		// 绘制 8 个可见武器槽 (2 列 x 4 行)
 		for( j in 0...8 ) {
@@ -276,21 +277,23 @@ class ConfigState extends h2d.Object {
 
 			// 3. 点数 (X=xLeft+48, Y=yTop+4)
 			var pts = weaponPoints[wIdx];
-			var ptsStr = StringTools.lpad(Std.string(pts), " ", 2) + "P";
-			KFont.drawText(weaponItemsRoot, xLeft + 48, yTop + 4, ptsStr);
+			KFont.drawText(weaponItemsRoot, xLeft + 40, yTop + 4, "　　　Ｐ");
+			KFont.drawText(weaponItemsRoot, xLeft + 32, yTop + 16, "（　　　　　　％）");
+			var ptsStr = StringTools.lpad(Std.string(pts), " ", 3);
+			KFont.drawHalf(weaponItemsRoot, xLeft + 40, yTop + 4, ptsStr);
 
 			// 4. 百分比 (X=xLeft+32, Y=yTop+16)
 			var pct100 = Std.int(10000 * pts / 140);
-			var pctStr = "(" + StringTools.lpad(Std.string(Std.int(pct100 / 100)), " ", 3) + "." +
-				StringTools.lpad(Std.string(pct100 % 100), "0", 2) + "%)";
-			KFont.drawText(weaponItemsRoot, xLeft + 32, yTop + 16, pctStr);
+			var pctStr = StringTools.lpad(Std.string(Std.int(pct100 / 100)), " ", 3) + "." +
+				StringTools.lpad(Std.string(pct100 % 100), "0", 2);
+			KFont.drawHalf(weaponItemsRoot, xLeft + 40, yTop + 16, pctStr);
 		}
 
 		// 更新光标位置
 		var selCol = weaponSel % 2;
 		var selRow = Std.int(weaponSel / 2) - weaponScrollRow;
-		weaponCursor.x = 136 * selCol + 24;
-		weaponCursor.y = 34 * selRow + 52;
+		weaponCursor.x = 136 * selCol + (weaponEditing ? 64 : 24);
+		weaponCursor.y = 34 * selRow + (weaponEditing ? 48 : 52);
 	}
 
 	function drawWeaponIcon(parent:h2d.Object, wIdx:Int, cx:Float, cy:Float) {
@@ -331,27 +334,24 @@ class ConfigState extends h2d.Object {
 		// 全屏大窗口 (1,1 / 38x22: 304x176)
 		UiKit.menuWindowTiles(keyRoot, 1, 1, 38, 22, true);
 
-		// 顶部标签 (1P..4P)
-		for( p in 0...kd.core.Config.keyBindings.length )
-			KFont.drawText(keyRoot, KEY_COLUMN_XS[p], 16, (p + 1) + "P");
-
 		// 左侧行标 (顺序对应原版状态 7 相位 2 的 11 键: Up/Down/Left/Right/T1..T5/Select/Start)
-		for( i in 0...KEY_ROW_NAMES.length ) KFont.drawText(keyRoot, 16, KEY_ROW_YS[i], KEY_ROW_NAMES[i]);
+		for( i in 0...KEY_ROW_NAMES.length ) KFont.drawHalf(keyRoot, 16, KEY_ROW_YS[i], KEY_ROW_NAMES[i]);
 
 		// 值列实时读 Config.keyBindings (子容器, 每次刷新清空防文字堆叠)
 		keyValsRoot = new h2d.Object(keyRoot);
 
-		keyCursor = new h2d.Bitmap(KFont.playerCursorTile(0), keyRoot);
+		keyCursor = new h2d.Bitmap(KFont.pairGlyphTile(">>"), keyRoot);
 		refreshKeyMenu();
 	}
 
 	static function keyName(vk:Int):String {
 		return switch( vk ) {
 			case 37: "←"; case 38: "↑"; case 39: "→"; case 40: "↓";
-			case 16: "Sft"; case 17: "Ctl"; case 13: "Ent"; case 9: "Tab"; case 32: "Spc";
-			case 8: "BS";
+			case 16: "Shift"; case 17: "Ctrl"; case 18: "Alt"; case 13: "Enter"; case 9: "Tab"; case 32: "Space";
+			case 8: "Backspace"; case 27: "Esc";
 			default: vk >= 65 && vk <= 90 ? String.fromCharCode(vk)
 				: vk >= 48 && vk <= 57 ? String.fromCharCode(vk)
+				: vk >= 112 && vk <= 135 ? "F" + (vk - 111)
 				: vk >= 96 && vk <= 105 ? "N" + (vk - 96)
 				: "K" + vk;
 		}
@@ -364,23 +364,32 @@ class ConfigState extends h2d.Object {
 	}
 
 	function refreshKeyMenu() {
+		if( keyPlayerSel < keyScroll ) keyScroll = keyPlayerSel;
+		if( keyPlayerSel >= keyScroll + 4 ) keyScroll = keyPlayerSel - 3;
 		// 值列实时重画 (Config.keyBindings 即时反映, 战斗中改键同样生效)
 		if( keyValsRoot != null ) {
 			keyValsRoot.removeChildren();
-			for( p in 0...kd.core.Config.keyBindings.length ) {
-				KFont.drawText(keyValsRoot, KEY_COLUMN_XS[p], KEY_ROW_YS[0], "KB");
+			if( keyScroll > 0 ) KFont.drawText(keyValsRoot, 64, 16, "<-");
+			if( keyScroll < kd.core.Config.keyBindings.length - 4 ) KFont.drawText(keyValsRoot, 298, 16, "->");
+			for( p in keyScroll...Std.int(Math.min(keyScroll + 4, kd.core.Config.keyBindings.length)) ) {
+				var center = 98 + 52 * (p - keyScroll);
+				KFont.drawHalf(keyValsRoot, center - 8, 16, (p + 1) + "P");
+				KFont.drawHalf(keyValsRoot, center - 8, KEY_ROW_YS[0], "KB");
 				for( s in 0...11 ) {
-					KFont.drawText(keyValsRoot, KEY_COLUMN_XS[p], KEY_ROW_YS[s + 1], keyName(kd.core.Config.keyBindings[p][s]));
+					var name = keyName(kd.core.Config.keyBindings[p][s]);
+					KFont.drawHalf(keyValsRoot, center - 4 * name.length, KEY_ROW_YS[s + 1], name);
 				}
 			}
 		}
-		keyCursor.tile = KFont.playerCursorTile(keyPlayerSel);
-		// 光标: 浏览 = 玩家列顶; 捕获 = 当前行 (8 列窄距 -12)
-		if( keyCaptureSlot < 0 ) {
-			keyCursor.x = KEY_COLUMN_XS[keyPlayerSel] - 12;
+		var column = keyPlayerSel - keyScroll;
+		if( keyDeviceSelect ) {
+			keyCursor.x = 76 + 52 * column;
+			keyCursor.y = 32;
+		} else if( keyCaptureSlot < 0 ) {
+			keyCursor.x = 78 + 52 * column;
 			keyCursor.y = 16;
 		} else {
-			keyCursor.x = KEY_COLUMN_XS[keyPlayerSel] - 12;
+			keyCursor.x = 68 + 52 * column;
 			keyCursor.y = KEY_ROW_YS[keyCaptureSlot + 1];
 		}
 	}
@@ -393,10 +402,13 @@ class ConfigState extends h2d.Object {
 		if( mode == 0 ) {
 			descRoot = KFont.drawMulti(this, 16, 208, DESCS[sel]);
 		} else if( mode == 1 ) {
-			descRoot = KFont.drawMulti(this, 16, 208, "へんこうする　ぶきを　えらんでください\nセレクトで　すべての　ぶきを　０ポイントに　します");
+			descRoot = KFont.drawMulti(this, 16, 208, weaponEditing
+				? "ポイントを　わりふって　ください\nLERIで　１ずつ　UPDOで　５ずつ　ぞうげんします"
+				: "へんこうする　ぶきを　えらんでください\nセレクトで　すべての　ぶきを　" + (weaponRemaining() != 0 ? "１０" : "０") + "ポイントに　します");
 		} else if( mode == 2 ) {
 			descRoot = KFont.drawText(this, 16, 208, keyCaptureSlot >= 0
-				? "つぎの　キーを　おしてください　(" + (keyCaptureSlot + 1) + "/11)"
+				? "しようする　ボタンを　おしてください"
+				: keyDeviceSelect ? "しようする　デバイスを　えらんでください"
 				: "せっていを　へんこうする　プレイヤーを　えらんでください");
 		}
 	}
@@ -405,7 +417,7 @@ class ConfigState extends h2d.Object {
 		tickCount++;
 		if( !built || game.inTransition() ) return;
 
-		var blink = (Std.int(tickCount / 5) % 2) == 1;
+		var blink = (Std.int(game.uiFrame / 5) % 2) == 1;
 
 		if( mode == 0 ) {
 			// 主菜单
@@ -436,7 +448,11 @@ class ConfigState extends h2d.Object {
 			if( change != 0 ) {
 				switch( sel ) {
 					case 0: fpsDisplay = !fpsDisplay;
-					case 1: speedIndex = (speedIndex + SPEEDS.length + change) % SPEEDS.length;
+					case 1:
+						// 原版从50到100夹紧；右降低，左提高，不在端点循环。
+						var position = speedIndex == 0 ? SPEEDS.length - 1 : speedIndex - 1;
+						position = Std.int(Math.max(0, Math.min(SPEEDS.length - 1, position - change)));
+						speedIndex = position == SPEEDS.length - 1 ? 0 : position + 1;
 					case 2: hitStop = !hitStop;
 					case 3: sameChar = !sameChar;
 					case 4: damageDisplay = !damageDisplay;
@@ -445,23 +461,23 @@ class ConfigState extends h2d.Object {
 					case 7: randomMartialType = !randomMartialType;
 					default:
 				}
+				if( sel < 8 ) kd.res.SoundBank.playSe("Cursour");
 				refreshMainItems();
 			}
 
 			if( kd.core.UiInput.ok() ) {
 				switch( sel ) {
-					case 0: fpsDisplay = !fpsDisplay; refreshMainItems();
-					case 1: speedIndex = (speedIndex + 1) % SPEEDS.length; refreshMainItems();
-					case 2: hitStop = !hitStop; refreshMainItems();
-					case 3: sameChar = !sameChar; refreshMainItems();
-					case 4: damageDisplay = !damageDisplay; refreshMainItems();
-					case 5: weaponCount = (weaponCount + 1) % 9; refreshMainItems();
-					case 6: attackButtonGuard = !attackButtonGuard; refreshMainItems();
-					case 7: randomMartialType = !randomMartialType; refreshMainItems();
+					case 0, 1, 2, 3, 4, 5, 6, 7:
+						kd.res.SoundBank.playSe("Click");
+						game.gotoMenu();
+						return;
 					case 8:
 						// 进入子菜单确认音 (sub_44E835 L42390: 项 8/9 确认播 Click)
 						kd.res.SoundBank.playSe("Click");
 						mode = 1;
+						weaponSel = weaponScrollRow = 0;
+						weaponEditing = false;
+						if( weaponRemaining() < 0 ) weaponPoints = [for( i in 0...14 ) 10];
 						mainRoot.visible = false;
 						weaponRoot.visible = true;
 						refreshWeaponMenu();
@@ -469,6 +485,9 @@ class ConfigState extends h2d.Object {
 					case 9:
 						kd.res.SoundBank.playSe("Click");
 						mode = 2;
+						keyPlayerSel = keyScroll = 0;
+						keyDeviceSelect = false;
+						keyCaptureSlot = -1;
 						mainRoot.visible = false;
 						keyRoot.visible = true;
 						refreshKeyMenu();
@@ -482,105 +501,117 @@ class ConfigState extends h2d.Object {
 				game.gotoMenu();
 			}
 		} else if( mode == 1 ) {
-			// 武器出现率
-			weaponUpArrow.visible = (weaponScrollRow > 0) && blink;
-			weaponDownArrow.visible = (weaponScrollRow < 3) && blink;
-
-			if( kd.core.UiInput.up() ) {
-				if( weaponSel >= 2 ) weaponSel -= 2;
-				if( Std.int(weaponSel / 2) < weaponScrollRow ) weaponScrollRow = Std.int(weaponSel / 2);
-				refreshWeaponMenu();
-			}
-			if( kd.core.UiInput.down() ) {
-				if( weaponSel + 2 < 14 ) weaponSel += 2;
-				if( Std.int(weaponSel / 2) >= weaponScrollRow + 4 ) weaponScrollRow = Std.int(weaponSel / 2) - 3;
-				refreshWeaponMenu();
-			}
-			if( kd.core.UiInput.left() ) {
-				if( weaponSel % 2 == 1 ) weaponSel -= 1;
-				refreshWeaponMenu();
-			}
-			if( kd.core.UiInput.right() ) {
-				if( weaponSel % 2 == 0 && weaponSel + 1 < 14 ) weaponSel += 1;
-				refreshWeaponMenu();
-			}
-
-			// J / L 增减当前选中武器的点数
-			if( kd.core.InputEdge.pressed(hxd.Key.J) || kd.core.InputEdge.pressed(hxd.Key.L) ) {
-				weaponPoints[weaponSel] = (weaponPoints[weaponSel] + 1) % 141;
-				refreshWeaponMenu();
-			}
-			// Select / Shift 清零所有武器点数
-			if( kd.core.InputEdge.pressed(hxd.Key.SHIFT) ) {
-				for( i in 0...14 ) weaponPoints[i] = 0;
-				refreshWeaponMenu();
-			}
-
-			if( kd.core.UiInput.cancel() ) {
-				mode = 0;
-				weaponRoot.visible = false;
-				mainRoot.visible = true;
-				refreshMainItems();
-				updateDesc();
-			}
+			weaponUpArrow.visible = weaponScrollRow > 0 && !blink;
+			weaponDownArrow.visible = weaponScrollRow < 3 && !blink;
+			tickWeaponMenu();
 		} else if( mode == 2 ) {
-			// 键位设置 (原版状态 7: 相位 0 玩家选择 → 相位 2 逐键顺序捕获, 按下→松开生效)
-			if( keyCaptureSlot >= 0 ) {
-				// 顺序捕获: 等按下沿记录键码, 再等松开写表 (原版 L42694-42723)。
-				// 用按下沿 (InputEdge.pressedCodes) 而非轮询 isDown: 进入捕获时按着的确认键
-				// (J/Enter) 只产生过旧的沿, 不会被误绑到 UP 槽。
-				if( !keyWaitRelease ) {
-					for( vk in kd.core.InputEdge.pressedCodes ) {
-						if( vk != hxd.Key.ESCAPE ) {
-							captureVK = vk;
-							keyWaitRelease = true;
-							kd.res.SoundBank.playSe("Cursour");
-							break;
-						}
-					}
-				} else if( !hxd.Key.isDown(captureVK) ) {
-					kd.core.Config.keyBindings[keyPlayerSel][keyCaptureSlot] = captureVK;
-					kd.core.Config.save();
-					kd.res.SoundBank.playSe("Click");
-					keyCaptureSlot++;
-					keyWaitRelease = false;
-					if( keyCaptureSlot > 10 ) keyCaptureSlot = -1; // 11 项设满 → 玩家选择
-					refreshKeyMenu();
-					updateDesc();
-				}
-				if( kd.core.InputEdge.pressed(hxd.Key.ESCAPE) ) {
-					keyCaptureSlot = -1; // 复刻追加: ESC 中止捕获 (原版无取消)
-					refreshKeyMenu();
-					updateDesc();
-				}
-			} else {
-				if( kd.core.UiInput.left() ) {
-					keyPlayerSel = (keyPlayerSel + kd.core.Config.keyBindings.length - 1) % kd.core.Config.keyBindings.length;
-					// 玩家列表切换音 (sub_44ED4D L42535: 列表滚动播 Cursour)
-					kd.res.SoundBank.playSe("Cursour");
-					refreshKeyMenu();
-				}
-				if( kd.core.UiInput.right() ) {
-					keyPlayerSel = (keyPlayerSel + 1) % kd.core.Config.keyBindings.length;
-					kd.res.SoundBank.playSe("Cursour");
-					refreshKeyMenu();
-				}
+			tickKeyMenu();
+		}
+	}
 
-				if( kd.core.UiInput.ok() ) {
-					// 进入顺序捕获 (原版相位 1 设备选择 KB 固定, 直接相位 2)
-					kd.res.SoundBank.playSe("Click");
-					keyCaptureSlot = 0;
-					keyWaitRelease = false;
-					refreshKeyMenu();
-					updateDesc();
+	function weaponRemaining():Int {
+		var total = 0;
+		for( p in weaponPoints ) total += p;
+		return 140 - total;
+	}
+
+	function tickWeaponMenu() {
+		var dy = keyInput(0, 1, true) ? 1 : (keyInput(0, 0, true) ? -1 : 0);
+		var dx = keyInput(0, 2, true) ? -1 : (keyInput(0, 3, true) ? 1 : 0);
+		var a = keyInput(0, 4), b = keyInput(0, 5), select = keyInput(0, 9);
+		if( dx == 0 && dy == 0 && !a && !b && !select ) return;
+		if( dx != 0 || dy != 0 ) {
+			kd.res.SoundBank.playSe("Cursour");
+			if( weaponEditing ) {
+				var delta = 5 * dy + dx;
+				delta = Std.int(Math.max(-weaponPoints[weaponSel], Math.min(weaponRemaining(), delta)));
+				if( delta != 0 ) { weaponPoints[weaponSel] += delta; kd.core.Config.save(); }
+			} else {
+				var col = weaponSel % 2;
+				if( dx != 0 ) col = 1 - col;
+				var row = Std.int(Math.max(0, Math.min(6, Std.int(weaponSel / 2) + dy)));
+				weaponSel = row * 2 + col;
+				if( row < weaponScrollRow ) weaponScrollRow = row;
+				if( row >= weaponScrollRow + 4 ) weaponScrollRow = row - 3;
+			}
+		}
+		if( a ) {
+			weaponEditing = !weaponEditing;
+			kd.res.SoundBank.playSe("Click");
+		}
+		if( b ) {
+			if( weaponEditing ) weaponEditing = false;
+			else { mode = 0; weaponRoot.visible = false; mainRoot.visible = true; refreshMainItems(); }
+		}
+		if( select ) {
+			var fill = weaponRemaining() != 0 ? 10 : 0;
+			weaponPoints = [for( i in 0...14 ) fill];
+			kd.res.SoundBank.playSe("Click");
+		}
+		refreshWeaponMenu(); updateDesc();
+	}
+
+	function keyInput(player:Int, slot:Int, repeat:Bool = false):Bool {
+		var keys = kd.core.Config.keyBindings[player];
+		if( keys == null || keys.length <= slot ) return false;
+		return repeat ? kd.core.InputEdge.repeated(keys[slot]) : kd.core.InputEdge.pressed(keys[slot]);
+	}
+
+	function tickKeyMenu() {
+		if( keyCaptureSlot >= 0 ) {
+			// C L42694-42723: 入场按住键先松开；随后按住→松开才提交，按VK升序。
+			var releasedVK = 0;
+			for( vk in 1...256 ) {
+				if( hxd.Key.isDown(vk) ) {
+					if( keyCaptureStates[vk] == 0 ) keyCaptureStates[vk] = 1;
+				} else {
+					var released = keyCaptureStates[vk] == 1;
+					keyCaptureStates[vk] = 0;
+					if( released ) {
+						releasedVK = vk;
+						break;
+					}
 				}
-				if( kd.core.UiInput.cancel() ) {
-					mode = 0;
-					keyRoot.visible = false;
-					mainRoot.visible = true;
-					refreshMainItems();
-					updateDesc();
-				}
+			}
+			keyReleaseRun = releasedVK > 0 ? (keyReleaseRun + 1) & 255 : 0;
+			if( keyReleaseRun == 1 ) {
+				kd.core.Config.keyBindings[keyPlayerSel][keyCaptureSlot] = releasedVK;
+				kd.core.Config.save();
+				kd.res.SoundBank.playSe("Click");
+				if( ++keyCaptureSlot >= 11 ) keyCaptureSlot = -1;
+				refreshKeyMenu(); updateDesc();
+			}
+		} else if( keyDeviceSelect ) {
+			// 当前输入后端仅KB；仍保留原版设备确认步骤，由所选玩家操作。
+			var delta = (keyInput(keyPlayerSel, 3, true) ? 1 : 0) - (keyInput(keyPlayerSel, 2, true) ? 1 : 0);
+			if( delta != 0 ) kd.res.SoundBank.playSe("Cursour");
+			else if( keyInput(keyPlayerSel, 4) ) {
+				keyDeviceSelect = false;
+				keyCaptureSlot = 0;
+				keyCaptureStates = [for( vk in 0...256 ) 2];
+				keyReleaseRun = 2;
+				kd.res.SoundBank.playSe("Click");
+				refreshKeyMenu(); updateDesc();
+			} else if( keyInput(keyPlayerSel, 5) ) {
+				keyDeviceSelect = false;
+				refreshKeyMenu(); updateDesc();
+			}
+		} else {
+			var delta = (keyInput(0, 3, true) ? 1 : 0) - (keyInput(0, 2, true) ? 1 : 0);
+			if( delta != 0 ) {
+				keyPlayerSel = Std.int(Math.max(0, Math.min(kd.core.Config.keyBindings.length - 1, keyPlayerSel + delta)));
+				kd.res.SoundBank.playSe("Cursour");
+				refreshKeyMenu();
+			}
+			if( keyInput(0, 4) ) {
+				keyDeviceSelect = true;
+				kd.res.SoundBank.playSe("Click");
+				refreshKeyMenu(); updateDesc();
+			} else if( keyInput(0, 5) ) {
+				mode = 0;
+				keyRoot.visible = false;
+				mainRoot.visible = true;
+				refreshMainItems(); updateDesc();
 			}
 		}
 	}

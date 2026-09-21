@@ -15,7 +15,7 @@ import kd.res.Kd;
  */
 class StageSelectState extends h2d.Object {
 
-	static final ITEMS = 14;         // 0 = 「?」随机, 1..13 = Stage01..13 (sub_467BBB 实盘 13)
+	static final ITEMS = kd.res.Assets.STAGE_COUNT + 1; // 0 = 「?」随机
 	static final SLOT_STEP = 64;     // 缩略图槽间距 px (x = 80 + 64*i, L43594)
 	static final SLIDE_FRAMES = 8;   // 横滑 8 帧 × 8px
 	static final BOUNCE_FRAMES = 8;  // 纵向回弹 8 帧, 中点 (t==4) 换项 ±10
@@ -33,6 +33,7 @@ class StageSelectState extends h2d.Object {
 	var bounceDir = 0;
 	var bounceT = 0;
 	var built = false;
+	var labelsDirty = false;
 
 	public function new(game:kd.core.Game) {
 		super();
@@ -50,7 +51,7 @@ class StageSelectState extends h2d.Object {
 		// 双黑窗 (init L43279-43280): 标题窗 x80..240/y16..48, 主窗 x56..272/y64..160
 		UiKit.menuWindowTiles(this, 10, 2, 20, 4, true);
 		UiKit.menuWindowTiles(this, 7, 8, 27, 12, true);
-		KFont.drawText(this, 160, 28, "ステージ　セレクト", 4); // 0x4B1550
+		KFont.drawText(this, 128, 32, "ステージ　セレクト"); // C L43537 / 0x4B1550
 
 		// 「?」随机图块 = Graphic/StageSelect.bmp 的第 2 枚 32x32 (tile1, L43642; tile0=缺图回退底板)
 		Kd.load("Graphic/StageSelect.bmp", b -> Bmp.parse(b), bmp -> {
@@ -63,17 +64,23 @@ class StageSelectState extends h2d.Object {
 		helps[0] = "ランダムで　ステージが　せんたくされ";        // 0x4B158C
 		for( i in 1...ITEMS ) {
 			var idx = i;
-			names[idx] = "ステージ　" + KFont.fw(idx);           // data.txt 未载入时的回退名 (0x4B1574+番号)
+			names[idx] = ""; // 缺失/空NAME用原版固定标签与独立两位编号。
 			helps[idx] = "";
 			Kd.load('Stage/Stage${p2(idx)}_Select.bmp', b -> Bmp.parse(b), bmp -> {
-				if( bmp == null || !built ) return;
+				if( !built ) return;
+				if( bmp == null ) { loadFallbackThumb(idx); return; }
 				var t = Bmp2Tile.get('sel${idx}', bmp, bmp.palette, -1);
 				placeThumb(idx, new h2d.Bitmap(t));
 			});
 			Kd.loadText('Stage/Stage${p2(idx)}_data.txt', t -> {
 				if( t == null || !built ) return;
 				var info = StageData.parseInfo(idx, t);
-				names[idx] = info.name;
+				var rawName = "";
+				for( line in t.split("\n") ) {
+					var s = StringTools.trim(line);
+					if( StringTools.startsWith(s, "#NAME") ) rawName = StringTools.trim(s.substr(5));
+				}
+				names[idx] = rawName == "" ? "" : info.name;
 				helps[idx] = info.help;
 				if( idx == selected ) updateLabels();
 			});
@@ -88,6 +95,30 @@ class StageSelectState extends h2d.Object {
 	}
 
 	function p2(n:Int):String return StringTools.lpad(Std.string(n), "0", 2);
+
+	function direction(index:Int):Bool {
+		var keys = kd.core.Config.keyBindings[0];
+		return keys != null && keys.length > index && kd.core.InputEdge.repeated(keys[index]);
+	}
+
+	function loadFallbackThumb(idx:Int) {
+		Kd.load('Stage/Stage${p2(idx)}.bmp', b -> Bmp.parse(b), bmp -> {
+			if( !built || bmp == null ) return;
+			Kd.load("Graphic/StageSelect.bmp", b -> Bmp.parse(b), frame -> {
+				if( !built || frame == null ) return;
+				var thumb = new h2d.Bitmap(h2d.Tile.fromColor(0, 32, 32, 0));
+				if( bmp.width >= 176 && bmp.height >= 176 ) {
+					var stageTile = Bmp2Tile.get('sel_fallback${idx}', bmp, bmp.palette, -1);
+					var preview = new h2d.Bitmap(stageTile.sub(Std.int(bmp.width / 2) - 88, 0, 176, 176), thumb);
+					// C L43262 / L75118: (176*46)>>8=31；缩放采样使用引擎Nearest。
+					preview.scaleX = preview.scaleY = 31 / 176;
+				}
+				var frameTile = Bmp2Tile.get("stagesel_frame", frame, frame.palette, 0); // C L43219-43220: 框的色键0透明。
+				new h2d.Bitmap(frameTile.sub(0, 0, 32, 32), thumb);
+				placeThumb(idx, thumb);
+			});
+		});
+	}
 
 	function placeThumb(item:Int, bm:h2d.Bitmap) {
 		thumbs[item] = bm;
@@ -114,17 +145,21 @@ class StageSelectState extends h2d.Object {
 
 	inline function slideOffset():Int return slideDir * slideT * 8;
 
-	/** 纵向回弹三角波 0→32→0 (|2532| 0→4→0, 单位 8px); 下 = 带上移 */
+	/** 纵向切换先从一侧离场，再从对侧入场（C L43596-43618）。 */
 	function bounceOffset():Int {
 		if( bounceT <= 0 ) return 0;
-		var amp = bounceT <= 4 ? bounceT * 8 : (BOUNCE_FRAMES - bounceT) * 8;
+		var amp = bounceT <= 4 ? bounceT * 8 : (bounceT - BOUNCE_FRAMES) * 8;
 		return bounceDir * amp;
 	}
 
 	function updateLabels() {
 		if( nameObj != null ) {
 			nameObj.remove();
-			nameObj = KFont.drawText(this, 160, 94, names[selected], 4); // (160−2*len, 94) 居中
+			nameObj = new h2d.Object(this);
+			if( names[selected] == "" ) {
+				KFont.drawText(nameObj, 160, 94, "ステージ　　", 4);
+				KFont.drawText(nameObj, 168, 94, StringTools.lpad(KFont.fw(selected), "０", 2));
+			} else KFont.drawText(nameObj, 160, 94, names[selected], 4);
 			helpObj.remove();
 			helpObj = KFont.drawMulti(this, 24, 208, helps[selected] == "" ? "　" : helps[selected]);
 		}
@@ -132,54 +167,55 @@ class StageSelectState extends h2d.Object {
 	}
 
 	public function tick() {
-		if( !built || game.inTransition() ) return;
+		if( !built ) return;
+		var acceptInput = !game.inTransition(); // C动画在转场输入门之外，关帘时仍完成选项移动。
+		if( labelsDirty ) { updateLabels(); labelsDirty = false; }
 
-		// 动画进行中不接受输入 (C 转场/动画期同样封锁)
+		// 动画期间只锁方向；A始终在本帧动画推进后确认当前项。
+		var animating = slideT > 0 || bounceT > 0;
+		if( animating ) renderStrip();
+
+		if( acceptInput && !animating && direction(2) ) {
+			slideDir = -1; slideT = 1;
+			kd.res.SoundBank.playSe("Cursour"); // L43525/43532
+			renderStrip();
+		} else if( acceptInput && !animating && direction(3) ) {
+			slideDir = 1; slideT = 1;
+			kd.res.SoundBank.playSe("Cursour");
+			renderStrip();
+		} else if( acceptInput && !animating && direction(1) ) {
+			bounceDir = 1; bounceT = 1;
+			kd.res.SoundBank.playSe("Cursour");
+			renderStrip();
+		} else if( acceptInput && !animating && direction(0) ) {
+			bounceDir = -1; bounceT = 1;
+			kd.res.SoundBank.playSe("Cursour");
+			renderStrip();
+		}
+		// C先绘当前进度，再推进；启动帧也从1推进到2，最后读取A。
 		if( slideT > 0 ) {
 			slideT++;
 			if( slideT >= SLIDE_FRAMES ) {
 				selected = ((selected + slideDir) % ITEMS + ITEMS) % ITEMS;
-				slideDir = 0;
-				slideT = 0;
-				updateLabels();
-			} else renderStrip();
-			return;
+				slideDir = 0; slideT = 0;
+				labelsDirty = true;
+			}
 		}
 		if( bounceT > 0 ) {
 			bounceT++;
-			if( bounceT == 4 ) { // 中点换项 ±10 (L43702-43712)
+			if( bounceT == 4 ) {
 				selected = ((selected + 10 * bounceDir) % ITEMS + ITEMS) % ITEMS;
-				updateLabels();
+				labelsDirty = true;
 			}
 			if( bounceT >= BOUNCE_FRAMES ) {
-				bounceDir = 0;
-				bounceT = 0;
-				updateLabels();
-			} else renderStrip();
-			return;
+				bounceDir = 0; bounceT = 0;
+				labelsDirty = true;
+			}
 		}
-
-		if( kd.core.UiInput.left() ) {
-			slideDir = -1; slideT = 1;
-			kd.res.SoundBank.playSe("Cursour"); // L43525/43532
-			renderStrip();
-		} else if( kd.core.UiInput.right() ) {
-			slideDir = 1; slideT = 1;
-			kd.res.SoundBank.playSe("Cursour");
-			renderStrip();
-		} else if( kd.core.UiInput.up() ) {
-			bounceDir = -1; bounceT = 1;
-			kd.res.SoundBank.playSe("Cursour");
-			renderStrip();
-		} else if( kd.core.UiInput.down() ) {
-			bounceDir = 1; bounceT = 1;
-			kd.res.SoundBank.playSe("Cursour");
-			renderStrip();
-		} else if( kd.core.UiInput.ok() ) {
+		if( acceptInput && kd.core.UiInput.confirm() ) {
 			// 确认 (L43724: 播 Click → 状态 11); 「?」= 0 → 战斗装载随机 1..13 (sub_44508E L38877)
 			kd.res.SoundBank.playSe("Click");
-			game.stageId = selected == 0 ? Std.random(13) + 1 : selected;
-			game.gotoBattle();
+			game.gotoBattle(() -> selected); // 闭幕后读取完成动画的选项；随机值0跨重开保留。
 		}
 		// 原版无取消键 (sub_452368 不查 btn1)
 	}

@@ -26,7 +26,7 @@ class TitleState extends h2d.Object {
 
 	public function tick() {
 		if( game.inTransition() ) return;
-		// 原版: P1 任一动作键 (拳/踢/防御) 推进; 走键位表 (默认 J/K/L + Enter/Space)
+		// 原版: P1 任一动作键 (拳/踢/防御) 推进，仅读配置键位（默认J/K/L）。
 		if( kd.core.UiInput.any() ) {
 			// 确认音 (sub_453AAA L44168: 任意确认键播 Click 后转菜单)
 			kd.res.SoundBank.playSe("Click");

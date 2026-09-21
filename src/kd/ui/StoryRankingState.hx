@@ -23,7 +23,6 @@ class StoryRankingState extends h2d.Object {
 	var listRoot:h2d.Object;
 	var leftArrow:h2d.Bitmap;
 	var rightArrow:h2d.Bitmap;
-	var tickCount = 0;
 	/** 渲染时记录的玩家队名字闪烁坐标 (原 +2528/+2532)，未登记为 -1。 */
 	var blinkX:Int = -1;
 	var blinkY:Int = -1;
@@ -85,7 +84,7 @@ class StoryRankingState extends h2d.Object {
 		var n = S.points.length;
 		if( page > pageMax() ) page = pageMax();
 		if( page < 0 ) page = 0;
-		var blink = (Std.int(tickCount / 5) % 2) == 0;
+		var blink = (Std.int(game.uiFrame / 5) % 2) == 0;
 		var pc = pageCount();
 		leftArrow.visible = page > 0 && blink;
 		rightArrow.visible = page + 2 < pc && blink;
@@ -116,26 +115,22 @@ class StoryRankingState extends h2d.Object {
 	}
 
 	public function tick() {
-		tickCount++;
 		if( !built || game.inTransition() ) return;
-		var moved = false;
-		if( kd.core.UiInput.left() ) {
-			if( page > 0 ) { page--; moved = true; }
+		var delta = (kd.core.UiInput.playerDirection(0, 3) ? 1 : 0) - (kd.core.UiInput.playerDirection(0, 2) ? 1 : 0);
+		if( delta != 0 ) {
+			page = Std.int(Math.max(0, Math.min(pageMax(), page + delta)));
+			kd.res.SoundBank.playSe("Cursour");
 		}
-		if( kd.core.UiInput.right() ) {
-			if( page < pageMax() ) { page++; moved = true; }
-		}
-		if( moved ) kd.res.SoundBank.playSe("Cursour");
 		refresh();
 		// 玩家队名字闪烁补画 (原帧 L47718-47725)
-		if( (Std.int(tickCount / 5) % 2) == 0 && blinkX > 0 && blinkY > 0 ) {
+		if( (Std.int(game.uiFrame / 5) % 2) == 0 && blinkX > 0 && blinkY > 0 ) {
 			var names = heroPairNames();
 			KFont.drawText(listRoot, blinkX, blinkY, names[0]);
 			KFont.drawText(listRoot, blinkX + 40, blinkY, "＆");
 			KFont.drawText(listRoot, blinkX + 48, blinkY, names[1]);
 		}
 
-		if( kd.core.UiInput.ok() ) {
+		if( kd.core.UiInput.confirm() ) {
 			kd.res.SoundBank.playSe("Click");
 			if( viewOnly ) game.gotoAnteroom(game.lastRoundWinTeam, false);
 			else if( kd.core.StoryData.calculateExperience() ) game.gotoStoryLevelUp();

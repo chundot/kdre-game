@@ -665,7 +665,7 @@ class CpuBrain {
 		}
 
 		// D 键合体技邀请 (18964-18975): UseCombineMove 开时 ~10%/tick Select+A 或 Select+B
-		if( kd.core.Config.comboMove && !f.holdWeapon && f.holding == null && Rnd.chance(0.1) ) {
+		if( (f.battle != null ? f.battle.comboMove : kd.core.Config.comboMove) && !f.holdWeapon && f.holding == null && Rnd.chance(0.1) ) {
 			inp.pressedSelect = true;
 			if( Rnd.chance(0.5) ) { inp.pressedA = true; inp.aDown = true; }
 			else { inp.pressedB = true; inp.bDown = true; }
@@ -729,6 +729,16 @@ class CpuBrain {
 				if( toward != 0 && toward == deadSign ) deadSignTicks++;
 				else { deadSign = toward; deadSignTicks = toward != 0 ? 1 : 0; }
 				if( deadSignTicks >= 2 ) faceToward(deadSign);
+				// C L19432-19443 内圈 |Δx|<400(+116≠3 生存除外) 写 +141=−sign(v163):
+				// 原版靠 AI 反推杆把贴身重叠走回 ≥4px, 复刻无角色物理推挤故同法实现。
+				// 稳态同号 ≥2 tick 才反推 (穿越抖动不推), Δx=0 随机一侧。
+				if( f.battle == null || f.battle.mode != 2 ) {
+					if( deadSignTicks >= 2 && deadSign != 0 ) {
+						if( deadSign > 0 ) inp.left = true else inp.right = true;
+					} else if( toward == 0 ) {
+						if( Rnd.chance(0.5) ) inp.left = true else inp.right = true;
+					}
+				}
 			}
 			if( mode != 3 && dist >= 4 ) {
 				var closeCounter = t.hasSkill(0x14) || t.hasSkill(0x15) || t.hasSkill(0x22);

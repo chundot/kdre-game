@@ -149,9 +149,20 @@ class KFont {
 
 	public static function ready():Bool return sheet != null;
 
-	/** 文本像素宽 (全角 8px/字, 二字对 8px) */
+	/** 文本占用宽度：每个绘制字形8px，二字对一格；多行取最长行。无需字体加载完成。 */
 	public static function width(text:String):Int {
-		return Std.int(text.length / 2) * 8 + (text.length % 2) * 8;
+		var widest = 0;
+		for( line in splitLines(text) ) {
+			var count = 0;
+			var i = 0;
+			while( i < line.length ) {
+				if( i + 1 < line.length && pairGlyph(line.substr(i, 2)) >= 0 ) i += 2;
+				else i++;
+				count++;
+			}
+			if( count * 8 > widest ) widest = count * 8;
+		}
+		return widest;
 	}
 
 	/** ASCII 数字 → 全角数字 (原版字体表仅含全角字形) */
@@ -197,7 +208,7 @@ class KFont {
 	/**
 	 * 绘制一行原版字体文本。
 	 * align: 0=左对齐(x 为左缘) / 2=半居中 / 4=水平居中(原 a4&2 / a4&4);
-	 * shadow: 右移 1px 重画一遍 (原 a4&1); color: 白色字形染色。
+	 * shadow: 右移 1px 不透明重画以加粗 (原 a4&1); color: 白色字形染色。
 	 */
 	public static function drawText(parent:h2d.Object, x:Float, y:Float, text:String,
 			?align:Int = 0, ?shadow:Bool = false, ?color:Null<Int> = null):h2d.Object {
@@ -206,7 +217,33 @@ class KFont {
 		for( n in 0...passes ) {
 			var cx = x + n;
 			var cy = y;
-			emitLine(root, cx, cy, text, align, n > 0 ? 0.55 : 1.0, color);
+			emitLine(root, cx, cy, text, align, 1.0, color);
+		}
+		return root;
+	}
+
+	/** Original sub_47B91A byte-pair path, used by stage names truncated in CP932 buffers. */
+	public static function drawSjisPairs(parent:h2d.Object, x:Float, y:Float, bytes:haxe.io.Bytes):h2d.Object {
+		var root = new h2d.Object(parent);
+		if( sheet == null || bytes == null ) return root;
+		var cx = x;
+		var cy = y;
+		var i = 0;
+		while( i < bytes.length && bytes.get(i) != 0 ) {
+			var a = bytes.get(i);
+			var b = i + 1 < bytes.length ? bytes.get(i + 1) : 0;
+			if( a == 92 && b == 110 ) { cy += 16; cx = x; }
+			else {
+				var pair = haxe.io.Bytes.alloc(2);
+				pair.set(0, a); pair.set(1, b);
+				var text = kd.res.Kd.bytesToSjis(pair);
+				// Never split an unknown two-byte cell into two Unicode glyphs.
+				if( b != 0 && (two.exists(text) || (text.length == 1
+					&& (one.exists(text) || dak.exists(text) || han.exists(text)))) )
+					emitLine(root, cx, cy, text, 0, 1.0, null);
+				cx += 8;
+			}
+			i += 2;
 		}
 		return root;
 	}
@@ -294,18 +331,11 @@ class KFont {
 	static function emitLine(parent:h2d.Object, x:Float, y:Float, text:String, align:Int, alpha:Float, color:Null<Int>) {
 		if( sheet == null ) return;
 		var startX = x;
+		var span = align == 0 ? 0 : width(text);
 		if( align == 8 ) {
-			// 右对齐: text 尾端对齐 x
-			var count = 0;
-			var k = 0;
-			while( k < text.length ) {
-				var pair = k + 2 <= text.length ? text.substr(k, 2) : null;
-				if( pair != null && two.exists(pair) ) { count++; k += 2; }
-				else { count++; k++; }
-			}
-			startX = x - count * 8;
-		} else if( align & 2 != 0 ) startX -= 2 * text.length;      // 半居中 (4px/字)
-		else if( align & 4 != 0 ) startX -= 4 * text.length; // 居中 (8px/字)
+			startX -= span;
+		} else if( align & 2 != 0 ) startX -= span / 4;
+		else if( align & 4 != 0 ) startX -= span / 2;
 		var cx = startX;
 		var cy = y;
 		var i = 0;

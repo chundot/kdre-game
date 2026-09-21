@@ -43,6 +43,7 @@ class StoryConfigState extends h2d.Object {
 	static final CPU_COMBOS = ["ファイル", "ランダム"];
 
 	var game:kd.core.Game;
+	var resumeFromSave:Bool;
 	var sel:Int = 0;
 	var scrollOffset:Int = 0;
 	var itemRoot:h2d.Object;
@@ -53,9 +54,10 @@ class StoryConfigState extends h2d.Object {
 	var tickCount = 0;
 	var built = false;
 
-	public function new(game:kd.core.Game) {
+	public function new(game:kd.core.Game, resumeFromSave:Bool = false) {
 		super();
 		this.game = game;
+		this.resumeFromSave = resumeFromSave;
 		KFont.ensure(() -> build());
 	}
 
@@ -111,7 +113,7 @@ class StoryConfigState extends h2d.Object {
 
 	/** ▲▼ 滚动条件 + tick/5%2 闪烁门 (sub_4805DF L63301-63319) — 原版随光标绘制每帧求值, 须逐 tick 刷新 */
 	function updateArrows() {
-		var blink = (Std.int(tickCount / 5) % 2) == 0;
+		var blink = (Std.int(game.uiFrame / 5) % 2) == 0;
 		upArrow.visible = (scrollOffset > 0) && blink;
 		downArrow.visible = (scrollOffset < ITEMS.length - 7) && blink;
 	}
@@ -142,26 +144,26 @@ class StoryConfigState extends h2d.Object {
 
 		updateArrows();
 
-		if( kd.core.UiInput.up() ) {
-			sel = (sel + ITEMS.length - 1) % ITEMS.length;
-			if( sel < scrollOffset ) scrollOffset = sel;
-			else if( sel >= scrollOffset + 7 ) scrollOffset = sel - 6;
-			kd.res.SoundBank.playSe("Cursour");
-			refreshItems();
-			updateDesc();
+		// Shared C menu dispatcher: A > B > horizontal > vertical (L63170-63192).
+		if( kd.core.UiInput.confirm() ) {
+			kd.res.SoundBank.playSe("Click");
+			if( resumeFromSave ) {
+				kd.core.StoryData.resumeCycleFromSave();
+				game.gotoAnteroom(-1, false, false);
+				return;
+			}
+			var players = game.storyPlayerCount;
+			kd.core.StoryData.reset();
+			kd.core.StoryData.editMode = players;
+			kd.core.StoryData.editIdx = 0;
+			game.gotoStoryEdit(0);
+			return;
 		}
-		if( kd.core.UiInput.down() ) {
-			sel = (sel + 1) % ITEMS.length;
-			if( sel >= scrollOffset + 7 ) scrollOffset = sel - 6;
-			else if( sel < scrollOffset ) scrollOffset = sel;
-			kd.res.SoundBank.playSe("Cursour");
-			refreshItems();
-			updateDesc();
-		}
+		// B consumes this frame, but this menu has no cancel destination.
+		if( kd.core.UiInput.cancel() ) return;
 
-		var change = 0;
-		if( kd.core.UiInput.left() ) change = -1;
-		if( kd.core.UiInput.right() ) change = 1;
+		var change = (kd.core.UiInput.right() ? 1 : 0) - (kd.core.UiInput.left() ? 1 : 0);
+		var move = (kd.core.UiInput.down() ? 1 : 0) - (kd.core.UiInput.up() ? 1 : 0);
 
 		if( change != 0 ) {
 			var S = kd.core.StoryData;
@@ -172,30 +174,32 @@ class StoryConfigState extends h2d.Object {
 				case 3: S.weaponCount = (S.weaponCount + 9 + change) % 9;
 				case 4:
 					// さんかするチームすう 2..16, 且强制为 いちどにたたかうチームすう 的倍数 (L69876-69880)
-					var v = S.totalTeams + change;
-					v = Std.int(Math.max(2, Math.min(16, v)));
 					var b = Std.int(Math.max(2, S.battleTeams));
+					// Menu step equals battleTeams, and wraps before normalization.
+					var v = S.totalTeams + change * b;
+					if( v > 16 ) v = 2;
+					else if( v < 2 ) v = 16;
 					v = Std.int(v / b) * b;
 					if( v < b ) v = b;
 					S.totalTeams = v;
 				case 5:
 					// いちどにたたかうチームすう 2..4 (L69862-69874); 调整后总队伍数取倍数
-					S.battleTeams = Std.int(Math.max(2, Math.min(4, S.battleTeams + change)));
+					S.battleTeams = 2 + (S.battleTeams - 2 + 3 + change) % 3;
 					var b = S.battleTeams;
 					S.totalTeams = Std.int(Math.max(b, Std.int(S.totalTeams / b) * b));
+				case 6: S.combineMove = !S.combineMove;
+				case 7: S.groundDamage = !S.groundDamage;
+				case 8: S.instantKillGround = !S.instantKillGround;
 			}
 			kd.res.SoundBank.playSe("Cursour");
 			refreshItems();
-		}
-
-		if( kd.core.UiInput.ok() ) {
-			// 任意项确认 → 自创编辑流程 (原版 L57271-57289: +112==3 → +108=13)
-			kd.res.SoundBank.playSe("Click");
-			var players = game.storyPlayerCount;
-			kd.core.StoryData.reset();
-			kd.core.StoryData.editMode = players;
-			kd.core.StoryData.editIdx = 0;
-			game.gotoStoryEdit(0);
+		} else if( move != 0 ) {
+			sel = (sel + ITEMS.length + move) % ITEMS.length;
+			if( sel < scrollOffset ) scrollOffset = sel;
+			else if( sel >= scrollOffset + 7 ) scrollOffset = sel - 6;
+			kd.res.SoundBank.playSe("Cursour");
+			refreshItems();
+			updateDesc();
 		}
 		// 原版此画面无取消出口 (57271-57301 v6==2 无分支): 只能确认进入编辑流程
 	}

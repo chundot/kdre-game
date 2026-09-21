@@ -13,15 +13,17 @@ import kd.stage.StageMap;
 @:access(kd.fighter.CpuBrain)
 class BatchFixTest {
 
-	public static function run(map:StageMap):{ ok:Bool, passed:Int, failed:Int } {
+	public static function run(map:StageMap):{ ok:Bool, passed:Int, failed:Int, failedNames:Array<String> } {
 		var passed = 0;
 		var failed = 0;
+		var failedNames:Array<String> = [];
 
 		inline function check(name:String, cond:Bool) {
 			if( cond ) {
 				passed++;
 			} else {
 				failed++;
+				failedNames.push(name);
 				trace('[BatchFixTest] FAIL ✗ : $name');
 			}
 		}
@@ -1771,6 +1773,8 @@ class BatchFixTest {
 
 		// 42. 测试同队合体技索敌 (sub_465E7E) 与 Action 82 待机进入
 		{
+			var savedCombo42 = kd.core.Config.comboMove;
+			kd.core.Config.comboMove = true; // 环境存档可能关掉合体 — 显式置位
 			var b = new Battle();
 			b.map = map;
 			var f1 = new Fighter();
@@ -1804,6 +1808,7 @@ class BatchFixTest {
 				f1.actionId == Aids.COMBINE_WAIT && f2.actionId == Aids.COMBINE_WAIT);
 			check("双方互为 partnerTarget", f1.partnerTarget == f2 && f2.partnerTarget == f1);
 			check("领队标志正确设置 (f1 领队, f2 跟随)", f1.isCombineLeader == true && f2.isCombineLeader == false);
+			kd.core.Config.comboMove = savedCombo42;
 		}
 
 		// 43. 测试 Action 82 按 A 触发 Action 85，瞬移换位与冲天起飞
@@ -3692,14 +3697,14 @@ class BatchFixTest {
 			f.hp = 80; f.dead = true; f.score = 0;
 			d.recordRound([1, 2, 3, 4], [f]);
 			check("败北残血 80→40", m.currentHp == 40);
-			// 存活持武 → +10=wtype+1, +11=power/100 低字节; 出场 roster 回带
+			// 存活持武 → +10=wtype+1, +11=原power低字节; 出场 roster 回带
 			f.hp = 120; f.dead = false; f.heldWeapon = w;
 			d.recordRound([1, 2, 3, 4], [f]);
 			check("存活 HP 原样 120", m.currentHp == 120);
 			check("持武 +10=3+1=4", m.weaponId == 4);
-			check("耐久 +11=17500/100=175", m.weaponDur == 175);
+			check("威力 +11=17500&255=92", m.weaponDur == 92);
 			var r3 = d.buildBattleRoster();
-			check("roster 武器槽回带", r3.weapons[0] == 4 && r3.weaponDurs[0] == 175);
+			check("roster 武器槽回带", r3.weapons[0] == 4 && r3.weaponDurs[0] == 92);
 			// 存活无武器 → 清零
 			f.heldWeapon = null;
 			d.recordRound([1, 2, 3, 4], [f]);
@@ -3716,7 +3721,7 @@ class BatchFixTest {
 			check("equip: 入武器表", b.weapons.indexOf(w) >= 0);
 			b.initWeapons();
 			check("initWeapons 保留预持", b.weapons.indexOf(w) >= 0);
-			check("场地槽照布", b.weapons.length == 1 + kd.core.Config.weaponCount);
+			check("预持占总槽，地面仅补余量", b.weapons.length == Std.int(Math.max(1, kd.core.Config.weaponCount)));
 		}
 
 		// 89. 状态25 五项奖惩 (sub_4710B5): 判定/空席/入账字段
@@ -4375,8 +4380,9 @@ class BatchFixTest {
 			check("pair 编成: 坏行弃用→行B {8,9}", S.teams[1][0] == 8 && S.teams[1][1] == 9);
 			check("pair 编成: 色列-1 → 队色2", S.teamColors[1] == 2);
 			check("pair 编成: 队2 随机补满", S.teams.length == 3 && S.teams[2].length == 2);
-			check("pair 随机补: 非玩家/同伴/boss段/已用",
+			check("pair 随机补: 非玩家/同伴/boss段/已用，队员=" + S.teams[2].join(","),
 				S.teams[2][0] != S.teams[2][1] && [8, 9, 0, 4].indexOf(S.teams[2][0]) < 0
+				&& [8, 9, 0, 4].indexOf(S.teams[2][1]) < 0
 				&& (S.teams[2][0] < 16 || S.teams[2][0] > 21) && (S.teams[2][1] < 16 || S.teams[2][1] > 21));
 
 			// 替补提交 {0,2}: 名2=玩家 → 无效 → 名1+名3
@@ -4508,7 +4514,7 @@ class BatchFixTest {
 			}
 			var d4 = kd.parsers.SaveDat.parse(o.getBytes());
 			check("v4 档: pitCount=round/2, avgLv=30×周回 (v<5 合成)", d4 != null && d4.pitCount == 6 && d4.avgLv == 60);
-			check("v4 档: groundDamage=1/即死=0 (v<7 默认)", d4.groundDamage && !d4.instantKill);
+			check("v4 档: 地形伤害启用/即死启用 (v<7 原始即死索引0)", d4.groundDamage && d4.instantKill);
 			check("v4 档: skin=(face==22)→1, 隐藏计数=0 (v<6)", d4.profiles[0].skinId == 1 && d4.profiles[0].hidden[0] == 0);
 			check("v4 档: 名/队色/编成还原", d4.profiles[0].name == "さがた" && d4.teams[1].color == 1 && d4.profiles[1].baseCharId == 6);
 			check("坏头拒绝", kd.parsers.SaveDat.parse(haxe.io.Bytes.ofString("NOTASAVEDAT")) == null);
@@ -4589,6 +4595,28 @@ class BatchFixTest {
 			check("bin 回放: 流耗尽→中立 dir=1/btn=0", pv.outDir == 1 && !pv.outA && !pv.outC);
 			// 坏头拒绝
 			check("bin 坏头拒绝", kd.parsers.ReplayFile.parse(haxe.io.Bytes.ofString("NOPE")) == null);
+
+			// v2 往返: 盘序无 +214 (内存序 index2 占位) — write 须跳过占位、read 须补回,
+			// 重启链 restartReplay→write→parse 不丢 stats[11] (ぼうぎょ)
+			{
+				var rp2 = new kd.parsers.ReplayFile();
+				rp2.version = 2;
+				rp2.slotCount = 1; rp2.providerMap = [0]; rp2.teamCount = 1;
+				var sv = new kd.parsers.ReplayFile.ReplayFighter();
+				sv.name = "くにお"; sv.charId = 0;
+				sv.stats = [9, 210, 200, 10, 11, 12, 13, 14, 15, 16, 17, 18]; // 内存序 12 项
+				sv.specials = [1, 2, 3]; sv.team = 0; sv.palette = 0;
+				rp2.fighters = [sv];
+				rp2.providers = [new kd.parsers.ReplayFile.ReplayProvider()];
+				var b2 = rp2.write();
+				var d2 = kd.parsers.ReplayFile.parse(b2);
+				check("v2 回放往返: stats 保真 (+214 占位复原, ぼうぎょ 不丢)",
+					d2 != null && d2.fighters.length == 1
+					&& d2.fighters[0].stats[0] == 9 && d2.fighters[0].stats[1] == 210
+					&& d2.fighters[0].stats[2] == 0
+					&& d2.fighters[0].stats[3] == 10 && d2.fighters[0].stats[11] == 18
+					&& d2.fighters[0].stats.length == 12);
+			}
 		}
 
 		// 111b. 原版实盘样本 KD/Replay.bin (くにお vs りき, 对战 mode1, 82 秒) — 缺席则跳过
@@ -4665,7 +4693,7 @@ class BatchFixTest {
 				&& Config.sameChar && !Config.itemSpawn && Config.friendlyFire && Config.weaponCount == 7
 				&& Config.comboMove && !Config.attackButtonGuard && Config.terrainDamage
 				&& Config.deathTerrainMode == 2 && Config.randomMartialType && Config.survivalRecords[2] == 99);
-			check("ini GameSpeed 除数语义 3→33%", Config.speedPercent() == 100.0 / 3);
+			check("ini GameSpeed 每3帧跳过1帧→66.67%", Config.speedPercent() == 200.0 / 3);
 			check("ini [KKConfig] 映射", Config.kkGameNum == 5 && Config.kkIsTag && Config.kkPlayerNum == 2
 				&& !Config.kkUseItem && Config.kkWeaponNum == 6 && !Config.kkShowPoint && !Config.kkGroundDamage
 				&& Config.kkBlackHole == 1 && !Config.kkCombine && Config.kkHitSameTeam);
@@ -4834,6 +4862,6 @@ class BatchFixTest {
 
 		var ok = failed == 0;
 		trace('[BatchFixTest] 结果: 通过 $passed 项, 失败 $failed 项 -> ' + (ok ? "PASS ✓" : "FAIL ✗"));
-		return { ok: ok, passed: passed, failed: failed };
+		return { ok: ok, passed: passed, failed: failed, failedNames: failedNames };
 	}
 }

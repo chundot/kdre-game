@@ -52,6 +52,7 @@ class FighterSprite extends h2d.Object {
 	var headPool:Array<h2d.Bitmap> = [];
 	/** 被持武器 (子节点, 在当前帧 weaponLayer 处插层合成 — C sub_40230C 10186-10197) */
 	var weaponSpr:kd.gfx.WeaponSprite = null;
+	var previewWeaponId:Int = -1;
 
 	public var frameId:Int = -1;
 	public var flipped:Bool = false; // 面朝右(false 朝右) — 语义: flipHorizontal 镜像
@@ -147,6 +148,23 @@ class FighterSprite extends h2d.Object {
 		var flashTick = f.battle != null ? f.battle.tick : 0;
 		weaponSpr.setFlash(w.flashKind, flashTick);
 		weaponSpr.setFrameById(kd.core.WeaponEnt.heldFrame(w.wtype, curFrame.poseClass), right);
+	}
+
+	/** UI actor composition with a 1-based weapon id (0 = empty hands). */
+	public function setPreviewFrame(f:CharGraphicFrame, flipH:Bool = false, weaponId:Int = 0) {
+		var changed = curFrame != f || flipped != flipH || previewWeaponId != weaponId;
+		previewWeaponId = weaponId;
+		if( weaponId <= 0 || f == null || f.poseClass == 0 ) {
+			if( weaponSpr != null ) weaponSpr.visible = false;
+		} else {
+			if( weaponSpr == null ) weaponSpr = new kd.gfx.WeaponSprite(this);
+			weaponSpr.visible = true;
+			weaponSpr.x = flipH ? -f.handX : f.handX;
+			weaponSpr.y = f.handY;
+			weaponSpr.setFlash(0, 0);
+			weaponSpr.setFrameById(kd.core.WeaponEnt.heldFrame(weaponId - 1, f.poseClass), flipH);
+		}
+		if( changed ) setFrame(f, flipH);
 	}
 
 	public function setFrame(f:CharGraphicFrame, flipH:Bool = false) {
@@ -251,10 +269,10 @@ class FighterSprite extends h2d.Object {
 		if( i == targetHeadLayer ) {
 			emitHead();
 		}
+		if( i == wl ) addChild(weaponSpr); // C: head, weapon, then this body part.
 		if( i < f.parts.length ) {
 			emitPart(f.parts[i]);
 		}
-		if( i == wl ) addChild(weaponSpr); // 重挂 = 插到已画内容之上、未画部件之下
 	}
 	if( wl >= totalLayers && weaponSpr != null && weaponSpr.visible ) addChild(weaponSpr);
 

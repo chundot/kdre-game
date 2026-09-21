@@ -6,6 +6,7 @@ import kd.parsers.Palette;
 import kd.parsers.Types.CharacterDef;
 import kd.res.Assets;
 import kd.core.KnockoutData;
+import kd.ui.CharSelectState.CharSelectHelp;
 import kd.core.KnockoutData.KnockoutTeam;
 
 /**
@@ -16,7 +17,7 @@ import kd.core.KnockoutData.KnockoutTeam;
  *   - 下方 152×80 带框资料窗，第一行显示 姓名 + HP 当前/最大
  *   - 资料窗左下 25×44 橙色框：站立全身立绘（跑走后变为空白橙底框）
  *   - 资料窗右侧展示 5 项基本属性 (てわざ, なげわざ, ぶきなげ | あしわざ, ぶき)
- * - 独立起跑：CPU 队伍进场后稍作停留立即单独向左起跑离场；1P 队伍由玩家按 A 确认后单独向左起跑
+ * - 逐名起跑：CPU 首名立即出发，第二名等首名离屏；人类每次 A 确认即对应成员向左起跑
  * - 原生朝左奔跑 (flipped = false)，每帧向左位移 4 像素，移出屏幕后全体等待 60 帧进入战斗
  */
 class KnockoutLineupState extends h2d.Object {
@@ -25,14 +26,19 @@ class KnockoutLineupState extends h2d.Object {
 	var built = false;
 
 	// 各队独立选人/跑动状态 (C +2612 每队已选槽数 / +2616 pad 号 / +2580 正在填的槽)
+	var infoPage:Array<Int> = [0, 0, 0, 0];
+	var skillCursor:Array<Int> = [0, 0, 0, 0];
 	var cursor:Array<Int> = [0, 0, 0, 0];          // 当前槽的候补光标
 	var pickPos:Array<Int> = [0, 0, 0, 0];         // 正在填的槽号 (team.active.length 同义)
 	var pads:Array<Null<kd.core.PlayerInput>> = [null, null, null, null];
 	var teamRunning:Array<Bool> = [false, false, false, false];
 	var runFinished:Array<Bool> = [false, false, false, false];
-	var cpuStartDelay:Array<Int> = [0, 45, 75, 105];
+	var runPhases:Array<Array<Int>> = [[], [], [], []]; // C +2588: 1 departing, 2 offscreen, 3 complete
 	var teamRunTick:Array<Int> = [0, 0, 0, 0];
 	var sprites:Array<Null<FighterSprite>> = [null, null, null, null];
+	var runners:Array<Array<FighterSprite>> = [[], [], [], []];
+	var returning:Array<Bool> = [false, false, false, false];
+	var returnNeedsSnap:Array<Bool> = [false, false, false, false];
 	var waitFrames:Int = 0;
 
 	var dyn:h2d.Object;
@@ -78,8 +84,10 @@ class KnockoutLineupState extends h2d.Object {
 		var topBar = new h2d.Bitmap(h2d.Tile.fromColor(0xFF000000, 320, 16), this);
 		topBar.x = 0; topBar.y = 0;
 		var d = game.knockout;
-		var title = '${d.playedCount + 1}／${d.gameCount}かいせん　しゅつじょうする　せんしゅを　きめてください♥';
-		KFont.drawText(this, 12, 2, title);
+		var titleX = kd.core.Config.fpsDisplay ? 24 : 8;
+		KFont.drawHalf(this, titleX, 2, '${d.playedCount + 1}/${d.gameCount}');
+		KFont.drawText(this, titleX + 24, 2, "かいせん");
+		KFont.drawText(this, titleX + 72, 2, "しゅつじょうする　せんしゅを　きめてください$1");
 
 		dyn = new h2d.Object(this);
 		charLayer = new h2d.Object(this);
@@ -131,11 +139,10 @@ class KnockoutLineupState extends h2d.Object {
 			}
 		}
 
-		// 2. 下方资料窗 (152×80 带边框黑底窗口) — 基于 x0 对齐
-		var winRoot = new h2d.Object(dyn);
-		winRoot.x = x0;
-		winRoot.y = y0 + 24;
-		UiKit.menuWindowTiles(winRoot, 0, 0, 19, 10, false);
+		// C55123: a plain black panel, with no frame over the rightmost digits.
+		var panel = new h2d.Bitmap(h2d.Tile.fromColor(0x000000, 152, 80), dyn);
+		panel.x = x0;
+		panel.y = y0 + 24;
 
 		if( chosenIdx < team.members.length ) {
 			var mem = team.members[chosenIdx];
@@ -143,39 +150,106 @@ class KnockoutLineupState extends h2d.Object {
 
 			// 第一行：姓名与 HP (原版不显示流派文本)
 			KFont.drawText(dyn, x0 + 8, y0 + 32, mem.name);
-			var hpStr = "HP  " + pad3(mem.currentHp) + "／" + pad3(mem.maxHp);
-			KFont.drawText(dyn, x0 + 64, y0 + 32, hpStr);
-
-			// 资料窗左下橙色立绘框 (25×44 像素) — 由 charLayer 中的 FighterSprite 待机入驻
+			KFont.drawHalf(dyn, x0 + 64, y0 + 32, "HP " + pad3(mem.currentHp) + "/" + pad3(mem.maxHp));
 			var standBg = new h2d.Bitmap(h2d.Tile.fromColor(0xFFC67100, 25, 44), dyn);
 			standBg.x = x0 + 3; standBg.y = y0 + 56;
-
-			// 右侧展示 5 项基础能力值 (双列 3 行)
-			var tp = mem.type;
-			var pAdd = tp == 0 ? 5 : (tp == 1 ? 15 : 0);
-			var kAdd = tp == 0 ? 5 : (tp == 2 ? 15 : 0);
-			var tAdd = tp == 0 ? 5 : (tp == 3 ? 15 : 0);
-			var punch = cDef.punch + pAdd;
-			var kick = cDef.kick + kAdd;
-			var thw = cDef.thw + tAdd;
-			var weapon = cDef.weapon;
-			var wt = cDef.wt;
-
-			KFont.drawText(dyn, x0 + 30, y0 + 56, "てわざ");
-			KFont.drawText(dyn, x0 + 64, y0 + 56, pad2(punch));
-			KFont.drawText(dyn, x0 + 90, y0 + 56, "あしわざ");
-			KFont.drawText(dyn, x0 + 124, y0 + 56, pad2(kick));
-
-			KFont.drawText(dyn, x0 + 30, y0 + 70, "なげわざ");
-			KFont.drawText(dyn, x0 + 64, y0 + 70, pad2(thw));
-			KFont.drawText(dyn, x0 + 90, y0 + 70, "ぶき");
-			KFont.drawText(dyn, x0 + 124, y0 + 70, pad2(weapon));
-
-			KFont.drawText(dyn, x0 + 30, y0 + 84, "ぶきなげ");
-			KFont.drawText(dyn, x0 + 64, y0 + 84, pad2(wt));
+			if( infoPage[t] == 2 ) {
+				var skills = lineupSkills(t, cDef.specials);
+				if( skillCursor[t] == 0 ) {
+					for( n in 0...3 ) KFont.drawText(dyn, x0 + 32, y0 + 56 + n * 16, skillName(skills[n]));
+				} else {
+					var id = skills[skillCursor[t] - 1];
+					KFont.drawText(dyn, x0 + 32, y0 + 56, skillName(id));
+					KFont.drawMulti(dyn, x0 + 32, y0 + 72, CharSelectHelp.description(id));
+				}
+			} else {
+				var values = [cDef.punch, cDef.kick, cDef.thw, cDef.weapon, cDef.wt, cDef.def, cDef.agl, cDef.jmp, cDef.rev];
+				var statusIds = [1, 2, 3, 4, 5, 9, 6, 7, 8];
+				for( n in 0...9 ) values[n] += game.knockout.girlStatus(t, statusIds[n]);
+				switch( mem.type ) {
+					case 0: for( n in 0...3 ) values[n] += 5;
+					case 1: values[0] += 15;
+					case 2: values[1] += 15;
+					case 3: values[2] += 15;
+					default:
+				}
+				var labels = ["てわざ", "あしわざ", "なげわざ", "ぶき", "ぶきなげ", "ぼうぎょ", "すばやさ", "ばね", "りばーす"];
+				var first = infoPage[t] * 5;
+				var count = infoPage[t] == 0 ? 5 : 4;
+				for( n in 0...count ) {
+					var x = x0 + 32 + (n % 2) * 64, y = y0 + 56 + Std.int(n / 2) * 16;
+					KFont.drawText(dyn, x, y, labels[first + n]);
+					KFont.drawHalf(dyn, x + 32, y, pad3(Std.int(Math.max(1, values[first + n]))));
+				}
+			}
+		} else if( chosenIdx == 6 ) {
+			drawCheer(t, x0, y0);
 		}
 
 		updateFighterSprite(t);
+	}
+
+	// C sub_47744C: duplicate or mutually exclusive techniques share one slot.
+	static function conflicts(a:Int, b:Int):Bool {
+		if( a == 255 || b == 255 ) return false;
+		if( a == b ) return true;
+		var groups = [[3,12,72], [4,13,15,72], [16,27,45,55,56,57,58,59,71], [25,54],
+			[29,31,44,49,51,61,63,65,67,70], [30,50,52,60,62,64,66,68,69,70]];
+		for( g in groups ) if( g.indexOf(a) >= 0 && g.indexOf(b) >= 0 ) return true;
+		var lo = Std.int(Math.min(a,b)), hi = Std.int(Math.max(a,b));
+		return switch( lo ) {
+			case 1: hi == 22 || hi == 46;
+			case 2: hi == 18 || hi == 47;
+			case 6,11: hi == 14 || hi == 22;
+			case 7: hi == 37;
+			case 8,14: hi == 22;
+			case 17: hi == 41;
+			case 18: hi == 47;
+			case 20: hi == 21;
+			case 22: hi == 46;
+			case 23: hi == 24 || hi == 40 || hi == 41 || hi == 53;
+			case 24: hi == 40 || hi == 53;
+			case 32: hi == 33;
+			case 40: hi == 41 || hi == 53;
+			default: false;
+		};
+	}
+	function lineupSkills(t:Int, base:Array<Int>):Array<Int> {
+		var result = [for( n in 0...3 ) n < base.length ? base[n] : 0];
+		var girl = game.knockout.girlDef(t);
+		if( girl != null ) for( id in girl.spMoves ) {
+			if( id == 0 ) continue;
+			var n = 0;
+			while( n < 3 && result[n] != 0 && !conflicts(result[n], id) ) n++;
+			if( n == 3 ) break;
+			if( result[n] == 0 ) result[n] = id;
+		}
+		return result;
+	}
+	static function skillName(id:Int):String {
+		if( id > 72 && (id < 128 || id > 140) ) return "？？？？";
+		return (id >= 128 && id <= 140 ? "$1" : "") + kd.res.SpecialNames.nameOf(id);
+	}
+	function drawCheer(t:Int, x:Float, y:Float) {
+		var g = game.knockout.girlDef(t);
+		if( g == null ) return;
+		KFont.drawText(dyn, x + 8, y + 28, g.name);
+		KFont.drawText(dyn, x + 72, y + 28, "おうえんガール");
+		for( n in 0...5 ) if( g.help.exists(n) ) KFont.drawText(dyn, x + 32, y + 44 + 12 * n, g.help.get(n));
+		if( Assets.cheerGirlSelect != null ) {
+			var body = new h2d.Bitmap(Assets.cheerGirlSelect.sub(0, 0, 16, 24), dyn);
+			body.x = x + 8; body.y = y + 72;
+		}
+		if( Assets.cheerGirlFace != null ) {
+			var face = new h2d.Bitmap(Assets.cheerGirlFace.sub(0, 16 * g.face, 32, 16), dyn);
+			face.x = x; face.y = y + 64;
+		}
+		if( Assets.cheerGirlSelect != null ) {
+			var left = new h2d.Bitmap(Assets.cheerGirlSelect.sub(16 * t + 16, 0, 16, 16), dyn);
+			left.x = x; left.y = y + 76;
+			var right = new h2d.Bitmap(Assets.cheerGirlSelect.sub(16 * t + 24, 0, 8, 16), dyn);
+			right.x = x + 21; right.y = y + 76;
+		}
 	}
 
 	function getBestMemberIdx(t:Int):Int {
@@ -196,7 +270,10 @@ class KnockoutLineupState extends h2d.Object {
 		var team = game.knockout.teams[t];
 		var picking = teamPad(team) >= 0 && !teamRunning[t] && !runFinished[t];
 		var chosenIdx = picking ? cursor[t] : (team.active.length > 0 ? team.active[0] : getBestMemberIdx(t));
-		if( chosenIdx >= team.members.length ) return;
+		if( chosenIdx >= team.members.length ) {
+			if( sprites[t] != null ) sprites[t].visible = false;
+			return;
+		}
 		var mem = team.members[chosenIdx];
 		var o = quadrantOrigin(t);
 
@@ -205,6 +282,18 @@ class KnockoutLineupState extends h2d.Object {
 			sp = new FighterSprite(charLayer);
 			sprites[t] = sp;
 		}
+		configureSprite(sp, t, chosenIdx);
+		sp.visible = !teamRunning[t] && !runFinished[t] && team.active.indexOf(chosenIdx) < 0;
+		if( sp.visible && !returning[t] ) {
+			sp.x = o.x + 16;
+			sp.y = o.y + 96;
+			sp.setFrame(Assets.baseCg[0], false);
+		}
+	}
+
+	function configureSprite(sp:FighterSprite, t:Int, memberIdx:Int) {
+		var team = game.knockout.teams[t];
+		var mem = team.members[memberIdx];
 		var def = (Assets.chars != null && mem.charId < Assets.chars.length) ? Assets.chars[mem.charId] : null;
 		if( def == null ) return;
 		var body = Assets.bodyBmps[mem.type % 5];
@@ -219,23 +308,32 @@ class KnockoutLineupState extends h2d.Object {
 		sp.faceId = def.faceId;
 		sp.headId = def.headId;
 		sp.flipped = false;
+	}
 
-		if( !teamRunning[t] && !runFinished[t] ) {
-			sp.x = o.x + 16;
-			sp.y = o.y + 100;
-			sp.visible = true;
-			sp.setFrame(Assets.baseCg[0], false);
-		}
+	function startMemberRun(t:Int, memberIdx:Int) {
+		// C reuses the slot object even when A interrupts its state-4 return.
+		var sp = sprites[t];
+		var reusePosition = sp != null && (returning[t] || returnNeedsSnap[t] || sp.visible);
+		if( sp == null ) sp = new FighterSprite(charLayer);
+		sprites[t] = null;
+		returning[t] = false;
+		returnNeedsSnap[t] = false;
+		configureSprite(sp, t, memberIdx);
+		var o = quadrantOrigin(t);
+		if( !reusePosition ) sp.x = o.x + 16;
+		sp.y = o.y + 96;
+		sp.visible = true;
+		sp.setFrame(Assets.baseCg[7], false);
+		runners[t].push(sp);
+		runPhases[t].push(1);
 	}
 
 	function startTeamRun(t:Int) {
 		if( teamRunning[t] || runFinished[t] ) return;
 		teamRunning[t] = true;
 		teamRunTick[t] = 0;
-		var sp = sprites[t];
-		if( sp != null ) {
-			sp.setFrame(Assets.baseCg[7], false);
-		}
+		var active = game.knockout.teams[t].active;
+		if( runners[t].length == 0 && active.length > 0 ) startMemberRun(t, active[0]);
 		refresh();
 	}
 
@@ -264,61 +362,22 @@ class KnockoutLineupState extends h2d.Object {
 		game.participants = r.chars.length;
 
 		// 场地处理：若预设为 0 (随机) 则随机抽取 1..13
-		var plannedStage = d.stagePlan[d.playedCount];
-		game.stageId = (plannedStage == 0) ? (Std.random(13) + 1) : plannedStage;
+		var plannedStage = d.playedCount < d.stagePlan.length ? d.stagePlan[d.playedCount] : 0;
+		game.stageId = (plannedStage == 0) ? (Std.random(kd.res.Assets.STAGE_COUNT) + 1) : plannedStage;
 		game.gotoBattle();
 	}
 
 	public function tick() {
 		if( !built || game.inTransition() ) return;
 
-		// 1. CPU 队伍延迟起跑判定 (进场稍作停留即自动单独跑走)
+		// C54742: CPU second slot starts in the first runner's phase 2.
 		for( t in 0...4 ) {
 			var team = game.knockout.teams[t];
-			if( team.controller < 0 && !teamRunning[t] && !runFinished[t] ) {
-				cpuStartDelay[t]--;
-				if( cpuStartDelay[t] <= 0 ) {
-					startTeamRun(t);
-				}
+			if( team.controller < 0 ) {
+				if( !teamRunning[t] && !runFinished[t] ) startTeamRun(t);
+				else if( runners[t].length == 1 && team.active.length > 1 && runPhases[t][0] == 2 ) startMemberRun(t, team.active[1]);
 			}
 		}
-
-		// 2. 推进所有正在奔跑中的角色
-		for( t in 0...4 ) {
-			if( teamRunning[t] ) {
-				teamRunTick[t]++;
-				var sp = sprites[t];
-				if( sp != null ) {
-					sp.x -= 4;
-					var fIdx = (Std.int(teamRunTick[t] / 4) % 6) + 7;
-					if( fIdx < Assets.baseCg.length ) {
-						sp.setFrame(Assets.baseCg[fIdx], false); // 原生朝左奔跑
-					}
-					if( sp.x <= -32 ) {
-						sp.visible = false;
-						teamRunning[t] = false;
-						runFinished[t] = true;
-					}
-				}
-			}
-		}
-
-		// 3. 全体角色离屏后等待 60 帧进入战斗
-		var allOut = true;
-		for( t in 0...4 ) {
-			if( !runFinished[t] ) {
-				allOut = false;
-				break;
-			}
-		}
-		if( allOut ) {
-			waitFrames++;
-			if( waitFrames >= 60 ) {
-				launch();
-			}
-			return;
-		}
-
 		// 4. 人类选人: 各人类队独立 pad (C +2616 每队槽0的手柄), tag 由同一 pad 逐槽选满 need 人
 		if( kd.core.InputEdge.pressed(hxd.Key.ESCAPE) ) {
 			kd.res.SoundBank.playSe("Click");
@@ -329,52 +388,97 @@ class KnockoutLineupState extends h2d.Object {
 		var se = kd.res.SoundBank;
 		for( t in 0...4 ) {
 			var pad = pads[t];
-			if( pad == null || teamRunning[t] || runFinished[t] ) continue;
+			if( pad == null ) continue;
 			pad.sample();
 			var team = game.knockout.teams[t];
 			var mCount = team.members.length > 0 ? team.members.length : 6;
-
-			if( pad.pressedLeft || pad.pressedRight ) {
-				var dir = pad.pressedRight ? 1 : -1;
-				// 跳过本队已选中的候补 (C sub_46E35A: 槽位 k != +2580 已选成员)
-				var c = cursor[t];
-				for( i in 0...mCount ) {
-					c = (c + dir + mCount) % mCount;
-					if( team.active.indexOf(c) < 0 ) break;
+			if( pad.pressedB && !(pad.pressedA && cursor[t] < 6 && team.active.length < need) ) {
+				if( team.active.length == 0 ) continue;
+				se.playSe("Click");
+				cursor[t] = team.active.pop();
+				pickPos[t] = team.active.length;
+				teamRunning[t] = false; runFinished[t] = false; waitFrames = 0;
+				if( sprites[t] != null ) sprites[t].remove();
+				var sp = runners[t].pop();
+				runPhases[t].pop();
+				returnNeedsSnap[t] = false;
+				sprites[t] = sp;
+				if( sp != null ) {
+					sp.visible = true; returning[t] = true;
 				}
-				cursor[t] = c;
-				se.playSe("Cursour");
 				refresh();
+				continue;
 			}
+			if( team.active.length >= need ) continue;
 
-			if( pad.pressedA || pad.pressedStart ) {
+
+			if( pad.pressedA && cursor[t] < 6 ) {
+				if( cursor[t] >= team.members.length || team.active.indexOf(cursor[t]) >= 0 ) continue;
 				se.playSe("Click");
 				team.active.push(cursor[t]);
+				startMemberRun(t, cursor[t]);
 				if( team.active.length >= need ) {
 					startTeamRun(t);
 				} else {
-					// 下一槽: 光标落到首个未选候补
-					var c = cursor[t];
-					for( i in 0...mCount ) {
-						c = (c + 1) % mCount;
-						if( team.active.indexOf(c) < 0 ) break;
-					}
-					cursor[t] = c;
+					// C L54781-54784: 第二槽继承当前候补；重复确认被拒绝。
 					pickPos[t] = team.active.length;
 					refresh();
 				}
-			} else if( pad.pressedB ) {
-				se.playSe("Click");
-				if( team.active.length > 0 ) {
-					// 撤销上一槽 (C +2612-1 回到上一选槽)
-					cursor[t] = team.active.pop();
-					pickPos[t] = team.active.length;
-					refresh();
-				} else {
-					game.gotoKnockoutStagePlan();
+			} else if( pad.pressedC ) {
+				infoPage[t] = (infoPage[t] + 1) % 3; skillCursor[t] = 0;
+				se.playSe("Cursour"); refresh();
+			} else {
+				var h = (pad.pressedRight ? 1 : 0) - (pad.pressedLeft ? 1 : 0);
+				var v = (pad.pressedDown ? 1 : 0) - (pad.pressedUp ? 1 : 0);
+				if( h != 0 ) {
+					cursor[t] = (cursor[t] + h + 7) % 7; skillCursor[t] = 0;
+					se.playSe("Cursour"); refresh();
+				} else if( v != 0 && infoPage[t] == 2 ) {
+					skillCursor[t] = (skillCursor[t] + v + 4) % 4;
+					se.playSe("Cursour"); refresh();
 				}
 			}
 		}
+		// C54860-54898: input before movement, including the intermediate offscreen phase.
+		for( t in 0...4 ) {
+			teamRunTick[t]++;
+			var fIdx = (Std.int(teamRunTick[t] / 4) % 6) + 7;
+			for( i in 0...runners[t].length ) {
+				var sp = runners[t][i];
+				switch( runPhases[t][i] ) {
+					case 1:
+						if( sp.x <= -32 ) runPhases[t][i] = 2;
+						sp.x -= 4;
+						sp.setFrame(Assets.baseCg[fIdx], false);
+					case 2: runPhases[t][i] = 3;
+					case 3: sp.x = 340;
+				}
+				sp.visible = runPhases[t][i] == 1;
+			}
+			if( returning[t] && sprites[t] != null ) {
+				var sp = sprites[t];
+				var targetX = quadrantOrigin(t).x + 16;
+				if( cursor[t] >= 6 || game.knockout.teams[t].active.indexOf(cursor[t]) >= 0 ) targetX += 320;
+				if( sp.x - targetX <= 5 ) { returning[t] = false; returnNeedsSnap[t] = true; }
+				sp.x -= 5;
+				sp.setFrame(Assets.baseCg[fIdx], false);
+			} else if( returnNeedsSnap[t] ) {
+				returnNeedsSnap[t] = false;
+				updateFighterSprite(t);
+			}
+			var active = game.knockout.teams[t].active;
+			var allDone = active.length >= need && runners[t].length == active.length;
+			for( phase in runPhases[t] ) if( phase != 3 ) allDone = false;
+			runFinished[t] = allDone;
+			teamRunning[t] = active.length >= need && !allDone;
+		}
+		// C54920-54942: all slot phases must be 3, then the 61st consecutive tick launches.
+		var allOut = true;
+		for( t in 0...4 ) if( !runFinished[t] ) allOut = false;
+		if( allOut ) {
+			waitFrames++;
+			if( waitFrames > 60 ) launch();
+		} else waitFrames = 0;
 	}
 
 	function drawFaceIcon(parent:h2d.Object, faceId:Int, fx:Float, fy:Float) {

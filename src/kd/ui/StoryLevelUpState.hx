@@ -23,15 +23,18 @@ class StoryLevelUpState extends h2d.Object {
 
 	var game:kd.core.Game;
 	var built = false;
+	var leaving = false;
 	var deltas:Array<Array<Int>>;
-	/** 两名 profile 的 LV 增量 (原 v26[0], 由 applyPendingGrowth 前的 pendingLevelUps 捕获)。 */
+	/** 两名 profile 成长前后的实际 LV 差值，包含等级上限裁剪。 */
 	var lvGains:Array<Int> = [];
 
 	public function new(game:kd.core.Game) {
 		super();
 		this.game = game;
-		lvGains = [for( p in kd.core.StoryData.profiles ) p.pendingLevelUps];
+		var beforeLevels = [for( p in kd.core.StoryData.profiles ) p.level];
 		deltas = kd.core.StoryData.applyPendingGrowth();
+		lvGains = [for( i in 0...kd.core.StoryData.profiles.length ) kd.core.StoryData.profiles[i].level - beforeLevels[i]];
+		kd.core.StoryData.unlockHiddenSkills();
 		KFont.ensure(build);
 	}
 
@@ -76,8 +79,9 @@ class StoryLevelUpState extends h2d.Object {
 	}
 
 	public function tick() {
-		if( !built || game.inTransition() ) return;
-		if( kd.core.UiInput.ok() ) {
+		if( !built || leaving ) return;
+		if( kd.core.UiInput.confirm() ) {
+			leaving = true;
 			kd.res.SoundBank.playSe("Click");
 			game.gotoAnteroom(game.lastRoundWinTeam);
 		}

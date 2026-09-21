@@ -18,6 +18,8 @@ class Game {
 	public var app:hxd.App;
 	public var root:h2d.Object;
 	public var s2d:h2d.Scene;
+	/** C dword_4B93B0: unsigned output-frame counter, independent of state and battle simulation. */
+	public var uiFrame:Float = 0;
 
 	var stateObj:h2d.Object = null;
 	var stateTick:Void->Void = null;
@@ -33,6 +35,7 @@ class Game {
 	// 跨状态数据
 	public var mode:Int = 0;            // 0=对战 1=故事 2=生存 3=胜抜き 4=七面楚歌
 	public var stageId:Int = 1;
+	public var stageChoice:Null<Int> = null; // 选关值0保留随机；stageId为本场实际场地。
 	public var p1Char:Int = 0;
 	public var p2Char:Int = 1;
 	public var p1Pal:Int = 0;
@@ -169,6 +172,10 @@ class Game {
 	}
 
 	public function inTransition():Bool return transPhase != 0;
+
+	public function advanceUiFrame() {
+		uiFrame = (uiFrame + 1) % 4294967296.0;
+	}
 
 	public function tick(dt:Float) {
 		// 执行黑幕开合动效 (sub_4532F2)
@@ -332,6 +339,11 @@ class Game {
 		return true;
 	}
 
+	/** 从原始记录重建提供器，不复用已经消费的输入游标。 */
+	public function restartReplay(source:kd.parsers.ReplayFile):Bool {
+		return tryStartReplay(source.write());
+	}
+
 	/** C sub_484723 读侧: 头字段直写全局 (byte_4B9985..4B99CD + 队色表) */
 	// C +116: 0=ストーリー 1=バトル(对战) 2=快速对战(七面) 3=サバイバル 4=かちぬき (菜单写点 L41603/41618-41620/41650/41712)
 	public static final MODE_TO_C = [1, 0, 3, 4, 2];   // remake→C: 对战0↔1, 故事1↔0, 生存2↔3, 勝抜き3↔4, 七面4↔2
@@ -343,16 +355,17 @@ class Game {
 		participants = rp.slotCount;
 		players = rp.providerCount;
 		kd.core.StoryData.finalSetup = rp.setup;
-		survivalDifficulty = rp.difficulty;
-		Config.weaponCount = rp.weaponCount;
+		survivalDifficulty = Std.int(Math.min(Math.max(rp.difficulty, 0), kd.core.Config.survivalRecords.length - 1)); // 回放头 u8 未校验 → 钳 0..4
+		Config.weaponCount = Std.int(Math.min(Math.max(rp.weaponCount, 0), 8)); // C 域 0..8
 		if( rp.weaponProbs.length == 14 )
 			for( i in 0...14 ) Config.weaponPoints[i] = rp.weaponProbs[i];
-		// 旗标 byte_4B99C8..CD → Config (写序 = friendlyFire/comboMove/terrainDamage/deathTerrain/itemSpawn/sameChar)
-		Config.friendlyFire = rp.flags[0] != 0;
-		Config.comboMove = rp.flags[1] != 0;
-		Config.terrainDamage = rp.flags[2] != 0;
-		Config.deathTerrainMode = rp.flags[3];
-		Config.itemSpawn = rp.flags[4] != 0;
+		// C L65002-65011 / L65285-65290: consecutive bytes C8..CD.
+		// Terrain DF/E0 are absent from Replay.bin and retain the current settings.
+		Config.comboMove = rp.flags[0] != 0;
+		Config.hitStop = rp.flags[1] != 0;
+		Config.attackButtonGuard = rp.flags[2] != 0;
+		Config.itemSpawn = rp.flags[3] != 0;
+		Config.friendlyFire = rp.flags[4] != 0;
 		Config.sameChar = rp.flags[5] != 0;
 	}
 
@@ -454,10 +467,10 @@ class Game {
 		});
 	}
 
-	public function gotoStoryConfig() {
+	public function gotoStoryConfig(resumeFromSave:Bool = false) {
 		transitionTo(() -> {
 			kd.res.SoundBank.playBgm("Menu");
-			var s = new kd.ui.StoryConfigState(this);
+			var s = new kd.ui.StoryConfigState(this, resumeFromSave);
 			switchTo(s, () -> s.tick());
 		});
 	}
@@ -492,7 +505,7 @@ class Game {
 	public function gotoStoryResult(winTeam:Int) {
 		lastRoundWinTeam = winTeam;
 		transitionTo(() -> {
-			kd.res.SoundBank.playBgm(winTeam == 0 ? "Winner" : "Loser");
+			kd.res.SoundBank.playBgm("Menu"); // C L47588: 故事回合结果使用菜单曲。
 			var s = new kd.ui.StoryResultState(this);
 			switchTo(s, () -> s.tick());
 		});
@@ -544,12 +557,13 @@ class Game {
 	}
 
 	/** 播放故事演示，并自动追随 NextDemoFileName 直到脚本链结束。 */
-	public function playStoryDemo(name:String, onDone:Void->Void) {
+	public function playStoryDemo(name:String, onDone:Void->Void, ?chainEntryName:String) {
 		var base = demoBaseName(name);
 		transitionTo(() -> {
 			var p = new DemoPlayer(base, kd.core.StoryData.demoVars);
+			p.chainEntryName = chainEntryName;
 			p.onDone = onDone;
-			p.onNextDemo = next -> playStoryDemo(demoBaseName(next), onDone);
+			p.onNextDemo = next -> playStoryDemo(demoBaseName(next), onDone, next);
 			switchTo(p, () -> p.tick());
 			p.loadAndStart();
 		});
@@ -624,6 +638,7 @@ class Game {
 
 	public function gotoStageSelect() {
 		transitionTo(() -> {
+			stageChoice = 0; // C L43212: 进入轮盘才重置共享选关值。
 			kd.res.SoundBank.playBgm("CharSel"); // 原版状态 9 init 播 CharSel.wav 循环 (L43281)
 			var s = new StageSelectState(this);
 			switchTo(s, () -> s.tick());
@@ -671,11 +686,24 @@ class Game {
 	public function playKnockoutEnd() {
 		// 状态27入口 C 层直播 KK_End.wav 循环 (sub_473CFA L56844, a3=1); 脚本无 BgmFileName 声明
 		kd.res.SoundBank.playBgm("KK_End");
-		playStoryDemo("KK_End", () -> gotoTitle());
+		transitionTo(() -> {
+			var p = new DemoPlayer("KK_End", kd.core.StoryData.demoVars);
+			p.allowSkip = false;
+			p.onDone = () -> gotoTitle();
+			switchTo(p, () -> {
+				if( !inTransition() && UiInput.confirm() ) gotoTitle();
+				else p.tick();
+			});
+			p.loadAndStart();
+		});
 	}
 
-	public function gotoBattle() {
+	public function gotoBattle(?getStageChoice:Void->Int) {
 		transitionTo(() -> {
+			if( getStageChoice != null ) stageChoice = getStageChoice();
+			if( !replayMode && (mode == 0 || mode == 2 || mode == 4) && stageChoice != null )
+				stageId = stageChoice == 0 ? Std.random(kd.res.Assets.STAGE_COUNT) + 1 : stageChoice;
+			if( mode == 2 && !replayMode ) { survivalStreak = 0; survivalNewRecord = false; }
 			var n = StringTools.lpad(Std.string(stageId), "0", 2);
 			// C sub_44508E L38879-38896: 故事模式 (+116==0 ↔ remake mode==1) 且
 			// byte_4B9984 (=sub_462BA9 编成 setup 号直写, 复刻 StoryData.finalSetup) ∈{2,3,4}
@@ -717,6 +745,7 @@ class Game {
 	 *                 true  = 从战斗结算链 (16/17/18) 进入 → 按回合数出提示页。
 	 */
 	public function gotoAnteroom(winTeam:Int, recordWin:Bool = true, ?messages:Bool = true) {
+		if( mode == 1 && recordWin ) kd.core.StoryData.anteroomPose = 0;
 		lastRoundWinTeam = winTeam;
 		if( recordWin && winTeam >= 0 ) winHistory.push(winTeam);
 		transitionTo(() -> {

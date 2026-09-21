@@ -25,6 +25,11 @@ import kd.core.Rnd;
 class Fighter {
 
 	public var battle:kd.core.Battle;
+	// Per-battle signed DWORD statistics (C +564..+576, sub_407756/sub_402C05).
+	public var hitsGiven:Int = 0;
+	public var hitsTaken:Int = 0;
+	public var dashMoveBalance:Int = 0;
+	public var jumpMoveBalance:Int = 0;
 
 	// ---- 状态机字段 (C 偏移) ----
 	public var actionId:Int = Aids.IDLE;       // +428
@@ -236,6 +241,7 @@ class Fighter {
 	}
 
 	public function setChar(def:kd.parsers.Types.CharacterDef, idx:Int, styleBonus:Bool = true) {
+		hitsGiven = hitsTaken = dashMoveBalance = jumpMoveBalance = 0;
 		name = def.name;
 		charId = idx;
 		skinId = def.skinId;
@@ -429,7 +435,7 @@ class Fighter {
 				|| (brain != null && (input.aDown || input.bDown || input.cDown));
 			// C 生存 (+116==3, 复刻 mode 2) 入口强制 byte_4B99C8=0 (L41713) — 全合体邀请禁用;
 			// 七面楚歌 (mode 4, 快速対戦系) 同式强制关 (L41672)
-			if( kd.core.Config.comboMove && (battle == null || (battle.mode != 4 && battle.mode != 2)) && inviteBtn ) {
+			if( (battle != null ? battle.comboMove : kd.core.Config.comboMove) && (battle == null || (battle.mode != 4 && battle.mode != 2)) && inviteBtn ) {
 				var kind = (input.pressedA || input.aDown) ? 1
 					: ((input.pressedB || input.bDown) ? 2 : 3);
 				var paired = actionId == Aids.COMBINE_WAIT
@@ -670,6 +676,11 @@ class Fighter {
 			default:
 				// 受击/空中/出招/倒地等无输入态 (计时退出在 tickState)
 		}
+		// C 11929-11944: after input dispatch, before commit; frozen ticks never reach here.
+		if( actionId > 83 && animTick == 1 ) {
+			dashMoveBalance += dashFlag ? 1 : -1;
+			jumpMoveBalance += airborne && jumpType != 0 ? 1 : -1;
+		}
 	}
 
 	// ================= 提交管线 (sub_408F50 12648-12681) =================
@@ -765,6 +776,10 @@ class Fighter {
 						throwDmg = 0;
 					} else {
 						kd.res.SoundBank.playSe("Hit03");
+					}
+					if( airborne ) {
+						heldBy = null;
+						setState(Aids.LAUNCH_RECOVER); // C L14933-14936: 空中撞击继续击飞，地面等待转俯卧。
 					}
 				} else if( stateArg0 == 2 ) {
 					frameOverride = 28;
@@ -2454,6 +2469,17 @@ class Fighter {
 			default:
 		}
 		switch( actionId ) {
+			case Aids.HIT_GUARD:
+				// C L14906-14922: 反弹入口必须脱离抓持，否则 physics 会一直早退。
+				stateArg0 = 0;
+				frameOverride = 49;
+				projAtk = Std.int(Math.min(65535, 2 * throwDmg));
+				if( heldBy != null ) {
+					throwFrom = heldBy;
+					if( heldBy.holding == this ) heldBy.holding = null;
+					heldBy = null;
+				}
+				conMask = 0;
 			case Aids.JUMP_GUILLOTINE, Aids.JUMP_ELBOW, Aids.RUN_KICK:
 				stateArg0 = 0; // +436 触地反弹/翻越计数清零 (L29709/29739/27088)
 			case Aids.GUARD:
@@ -3582,8 +3608,8 @@ class Fighter {
 				// そくしちけい byte_4B99E0 三态 (sub_4259A4 L24725-24746, 全模式统一无 mode 分支):
 				// 0=あり 坠坑即死 (Action 80); ≠0 安全地块随机重生; 2=げんてん 重生前 +580/+588 各 −5。
 				// (2026-09 勘误: 旧版故事模式扣 punch/def −5 系误读 +145/+147 = 分数字段, C 无该分支)
-				if( kd.core.Config.deathTerrainMode != 0 ) {
-					if( kd.core.Config.deathTerrainMode == 2 ) {
+				if( (battle != null ? battle.deathTerrainMode : kd.core.Config.deathTerrainMode) != 0 ) {
+					if( (battle != null ? battle.deathTerrainMode : kd.core.Config.deathTerrainMode) == 2 ) {
 						score -= 5;
 						scoreDelta -= 5; // +588 同减 → ShowPoint 指示与 Cursour 音联动 (L24732)
 					}
@@ -4836,7 +4862,7 @@ class Fighter {
 		if( actionId == Aids.READY || kd.core.Battle.inputLock || gone() || damageCooldown > 0 ) return false; // READY/inputLock 期间免疫伤害地块; +177 门 (78/79/80 免疫); hp0 站立照常触电
 		damageCooldown = 2; // C 无冷却; 此处仅防同拍多路径 (站立/撞入/落地) 重复结算
 		// C 24217-24226: base + 平均LVL(+496)*factor/div; 复刻无练功等级字段且全 shipped 数据 factor=0 → 纯 base
-		var dmg = kd.core.Config.terrainDamage ? def.damageBase : 0;
+		var dmg = (battle != null ? battle.terrainDamage : kd.core.Config.terrainDamage) ? def.damageBase : 0;
 		if( dmg > 0 ) {
 			hp -= dmg;
 			recordDamage(dmg);

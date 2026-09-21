@@ -61,6 +61,7 @@ class Main extends hxd.App {
 				return;
 			}
 			if( q.indexOf("knockout_team=1") >= 0 ) {
+				game.mode = 3;
 				var s = new kd.ui.KnockoutTeamSelectState(game);
 				game.switchTo(s, () -> s.tick());
 				if( q.indexOf("test_preset=1") >= 0 ) {
@@ -157,6 +158,7 @@ class Main extends hxd.App {
 				game.knockout.resetDefaults();
 				for( t in 0...4 ) game.knockout.loadPresetTeam(t, t, null);
 				game.knockout.roundPlacement = [1, 2, 3, 4];
+				game.knockout.stagePlan = [for( i in 0...game.knockout.gameCount ) 1];
 				game.knockout.playedCount = 1;
 				game.gotoKnockoutRoundResult();
 				return;
@@ -357,19 +359,22 @@ class Main extends hxd.App {
 		kd.core.InputEdge.init(); // 渲染帧层捕获按键沿 (逻辑 tick 与渲染帧解耦后必须缓冲)
 		// 逻辑固定 60Hz 定步: 用真实时间戳累积 (hxd.Timer.dt 是 0.95 平滑 EMA, 不反映真实间隔),
 		// 与显示刷新率无关 (144Hz 屏不再整体加速)。
-		// ゲームスピード 百分比 = 逻辑帧执行率 (100% = 60 逻辑帧/秒)
+		// 菜单/演出固定60Hz；GameSpeed仅在战斗逻辑内按原版跳帧。
 		var now = haxe.Timer.stamp();
 		var realDt = lastStamp <= 0 ? 1 / 60 : now - lastStamp;
 		lastStamp = now;
-		var pct = kd.core.Config.speedPercent();
-		speedAcc += realDt * 60 * (pct / 100);
+		speedAcc += realDt * 60;
 		if( speedAcc > 2 ) speedAcc = 2; // 卡顿后不追帧, 避免一帧内多次 tick 重放输入
-		if( speedAcc >= 1 ) {
+		var outputFrame = speedAcc >= 1;
+		if( outputFrame ) {
 			speedAcc -= 1;
-			if( game != null ) game.tick(dt);
+			if( game != null ) {
+				game.advanceUiFrame(); // Once per output dispatch; skipped battle simulation still advances UI time.
+				game.tick(dt);
+			}
 			kd.core.InputEdge.endTick();
 		}
-		updateFps(dt);
+		updateFps(realDt, outputFrame);
 	}
 
 	// ---- FPS 表示 (コンフィグ ＦＰＳのひょうじ) ----
@@ -377,22 +382,34 @@ class Main extends hxd.App {
 	var lastStamp:Float = 0;
 	var fpsAcc:Float = 0;
 	var fpsFrames:Int = 0;
+	var fpsValue:Int = 0;
+	var fpsShown:Int = -1;
 	var fpsObj:h2d.Object = null;
 
-	function updateFps(dt:Float) {
+	function updateFps(dt:Float, outputFrame:Bool) {
+		// C L62003-62016: count output dispatches regardless of ShowFPS,
+		// then publish the count after strictly more than one second (no averaging).
+		fpsAcc += dt;
+		if( outputFrame ) {
+			fpsFrames++;
+			if( fpsAcc > 1 ) {
+				fpsValue = fpsFrames;
+				fpsFrames = 0;
+				fpsAcc = 0;
+			}
+		}
 		if( !kd.core.Config.fpsDisplay ) {
 			if( fpsObj != null ) { fpsObj.remove(); fpsObj = null; }
+			fpsShown = -1;
 			return;
 		}
-		fpsFrames++;
-		fpsAcc += dt;
-		if( fpsAcc < 0.5 ) return;
-		var v = Std.int(fpsFrames / fpsAcc);
-		fpsAcc = 0;
-		fpsFrames = 0;
+		if( fpsObj != null && fpsShown == fpsValue ) return;
 		KFont.ensure(() -> {
+			if( !kd.core.Config.fpsDisplay ) return;
 			if( fpsObj != null ) fpsObj.remove();
-			fpsObj = KFont.drawText(s2d, 4, 4, v + "FPS", 0);
+			// sub_47BC5A uses Font00 digits (ASCII code+15), not Font01 drawHalf.
+			fpsObj = KFont.drawText(s2d, 0, 0, KFont.fw(fpsValue));
+			fpsShown = fpsValue;
 		});
 	}
 

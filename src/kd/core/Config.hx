@@ -15,7 +15,7 @@ package kd.core;
 class Config {
 
 	public static var fpsDisplay:Bool = false;
-	/** GameSpeed (KD.ini [Config], C +2496): 0..9 → 除数 idx+1; 逻辑帧 `frame%N!=0` 跳过 → 速度=100/N% */
+	/** GameSpeed (KD.ini [Config], C +2496): idx+1=N；N==1全速，其余跳过frame%N==0。 */
 	public static var speedIndex:Int = 0;
 	public static var hitStop:Bool = true;
 	public static var sameChar:Bool = false;
@@ -79,7 +79,7 @@ class Config {
 	public static var kkCombine:Bool = true;    // UseCombineMove
 	public static var kkHitSameTeam:Bool = false;  // HitSameTeam
 
-	public static final SPEEDS:Array<String> = ["100%", "50%", "33%", "25%", "20%", "16%", "14%", "12%", "11%", "10%"];
+	public static final SPEEDS:Array<String> = ["100%", "50%", "66%", "75%", "80%", "83%", "85%", "87%", "88%", "90%"];
 
 	static var loaded = false;
 
@@ -101,16 +101,9 @@ class Config {
 		{
 				if( o.exists("fps") ) fpsDisplay = o.get("fps") == true;
 				if( o.exists("spd") ) {
-					// 旧档 spd = 旧百分比表索引 {100,50,66,75,80,83,85,87,88,90} → 迁移到 100/N 除数索引
-					var oldPct = [100, 50, 66, 75, 80, 83, 85, 87, 88, 90];
 					var v:Int = o.get("spd");
-					var pct = v >= 0 && v < oldPct.length ? oldPct[v] : 100;
-					var best = 0, bd = 1e9;
-					for( i in 0...10 ) {
-						var d = Math.abs(100.0 / (i + 1) - pct);
-						if( d < bd ) { bd = d; best = i; }
-					}
-					speedIndex = best;
+					// 保存的是 GameSpeed 除数-1；重复读档不能重新映射档位。
+					speedIndex = v >= 0 && v < SPEEDS.length ? v : 0;
 				}
 				if( o.exists("hs") ) hitStop = o.get("hs") == true;
 				if( o.exists("sc") ) sameChar = o.get("sc") == true;
@@ -127,6 +120,28 @@ class Config {
 					var v:Int = o.get("dtm");
 					if( v >= 0 && v <= 2 ) deathTerrainMode = v; // KKConfig %3 域
 				}
+				if( o.exists("kkGameNum") ) {
+					var v:Int = o.get("kkGameNum");
+					if( v >= 1 && v <= 9 ) kkGameNum = v;
+				}
+				if( o.exists("kkIsTag") ) kkIsTag = o.get("kkIsTag") == true;
+				if( o.exists("kkPlayerNum") ) {
+					var v:Int = o.get("kkPlayerNum");
+					if( v >= 1 && v <= 8 ) kkPlayerNum = v;
+				}
+				if( o.exists("kkWeaponNum") ) {
+					var v:Int = o.get("kkWeaponNum");
+					if( v >= 0 && v <= 8 ) kkWeaponNum = v;
+				}
+				if( o.exists("kkBlackHole") ) {
+					var v:Int = o.get("kkBlackHole");
+					if( v >= 0 && v <= 2 ) kkBlackHole = v;
+				}
+				if( o.exists("kkUseItem") ) kkUseItem = o.get("kkUseItem") == true;
+				if( o.exists("kkShowPoint") ) kkShowPoint = o.get("kkShowPoint") == true;
+				if( o.exists("kkGroundDamage") ) kkGroundDamage = o.get("kkGroundDamage") == true;
+				if( o.exists("kkCombine") ) kkCombine = o.get("kkCombine") == true;
+				if( o.exists("kkHitSameTeam") ) kkHitSameTeam = o.get("kkHitSameTeam") == true;
 				if( o.exists("sr") ) {
 					var arr:Array<Dynamic> = o.get("sr");
 					for( i in 0...survivalRecords.length )
@@ -179,23 +194,23 @@ class Config {
 		sameChar = b("Config", "SameChar", sameChar, false);
 		itemSpawn = b("Config", "UseItem", itemSpawn, true);
 		friendlyFire = b("Config", "HitSameTeam", friendlyFire, false);
-		weaponCount = ini.getInt("Config", "UseWeaponNum", weaponCount) % 9;
+		weaponCount = Std.int(Math.max(0, ini.getInt("Config", "UseWeaponNum", weaponCount) % 9));
 		comboMove = b("Config", "UseCombineMove", comboMove, true);
 		attackButtonGuard = b("Config", "AttackButtonGuard", attackButtonGuard, true);
 		terrainDamage = b("Config", "GroundDamage", terrainDamage, true);
-		deathTerrainMode = ini.getInt("Config", "BlackHoleType", deathTerrainMode) % 3;
+		deathTerrainMode = Std.int(Math.max(0, ini.getInt("Config", "BlackHoleType", deathTerrainMode) % 3));
 		randomMartialType = b("Config", "RandomSelectFightType", randomMartialType, false);
 		for( i in 0...5 )
 			survivalRecords[i] = ini.getInt("Config", "SurvivalRecord" + SURV_NAMES[i], survivalRecords[i]);
-		// [KKConfig] → 勝抜き组局缺省 (k=mode4 存储 +2477..+2452)
-		kkGameNum = ini.getInt("KKConfig", "GameNum", kkGameNum) % 10;
+		// [KKConfig] → 勝抜き组局缺省 (k=mode4 存储 +2477..+2452); 负值/越界按 applyJson 域钳
+		kkGameNum = Std.int(Math.max(1, ini.getInt("KKConfig", "GameNum", kkGameNum) % 10));
 		kkIsTag = b("KKConfig", "IsTag", kkIsTag, false);
-		kkPlayerNum = ini.getInt("KKConfig", "PlayerNum", kkPlayerNum);
+		kkPlayerNum = Std.int(Math.min(Math.max(ini.getInt("KKConfig", "PlayerNum", kkPlayerNum), 1), 8));
 		kkUseItem = b("KKConfig", "IsUseItem", kkUseItem, true);
-		kkWeaponNum = ini.getInt("KKConfig", "WeaponNum", kkWeaponNum) % 9;
+		kkWeaponNum = Std.int(Math.max(0, ini.getInt("KKConfig", "WeaponNum", kkWeaponNum) % 9));
 		kkShowPoint = b("KKConfig", "ShowPoint", kkShowPoint, false);
 		kkGroundDamage = b("KKConfig", "GroundDamage", kkGroundDamage, true);
-		kkBlackHole = ini.getInt("KKConfig", "BlackHoleType", kkBlackHole) % 3;
+		kkBlackHole = Std.int(Math.max(0, ini.getInt("KKConfig", "BlackHoleType", kkBlackHole) % 3));
 		kkCombine = b("KKConfig", "UseCombineMove", kkCombine, true);
 		kkHitSameTeam = b("KKConfig", "HitSameTeam", kkHitSameTeam, false);
 		// [DirectDrawConfig] / [InitDevice] — 浏览器无对应后端, 存值保往返
@@ -268,7 +283,11 @@ class Config {
 				dd: damageDisplay, wc: weaponCount, abg: attackButtonGuard,
 				rmt: randomMartialType, sr: survivalRecords.copy(), wp: wp, kb: kb,
 				isp: itemSpawn, ff: friendlyFire, cm: comboMove,
-				td: terrainDamage, dtm: deathTerrainMode
+				td: terrainDamage, dtm: deathTerrainMode,
+				kkGameNum: kkGameNum, kkIsTag: kkIsTag, kkPlayerNum: kkPlayerNum,
+				kkUseItem: kkUseItem, kkWeaponNum: kkWeaponNum, kkShowPoint: kkShowPoint,
+				kkGroundDamage: kkGroundDamage, kkBlackHole: kkBlackHole,
+				kkCombine: kkCombine, kkHitSameTeam: kkHitSameTeam
 			});
 			js.Browser.window.localStorage.setItem("kd.cfg", s);
 			// 同步留一份 KD.ini 文本 (导出/调试可直接取)
@@ -277,9 +296,9 @@ class Config {
 		#end
 	}
 
-	/** 游戏速度百分比 (C +2496 除数语义: GameSpeed=idx+1, frame%N 跳帧 → 100/N%) */
+	/** C L40300-40313: N==1 全执行；其余只跳过 frame%N==0。 */
 	public static function speedPercent():Float {
 		var n = speedIndex % SPEEDS.length + 1;
-		return 100.0 / n;
+		return n == 1 ? 100.0 : 100.0 * (n - 1) / n;
 	}
 }

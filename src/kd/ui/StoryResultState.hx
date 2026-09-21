@@ -20,7 +20,6 @@ class StoryResultState extends h2d.Object {
 
 	var game:kd.core.Game;
 	var built = false;
-	var tickCount = 0;
 	var page:Int = 0;
 	var listRoot:h2d.Object;
 	var leftArrow:h2d.Bitmap;
@@ -46,7 +45,7 @@ class StoryResultState extends h2d.Object {
 	/**
 	 * init 序 (sub_45C3AF L47534-47585):
 	 * - 玩家所在场: 按 +13044 名次升序装显示序 (名次 1 → 第一行);
-	 * - 其它场: 显示序随机打乱 (CPU 场无实战名次)。
+	 * - 其它场: 使用captureBattleResult已经生成的CPU名次，与积分提交共用。
 	 */
 	function initOrder() {
 		var S = kd.core.StoryData;
@@ -55,8 +54,8 @@ class StoryResultState extends h2d.Object {
 			var g = S.battles[bi];
 			var n = g.length;
 			var slots:Array<Int> = [];
-			if( bi == S.battleIdx ) {
-				// 玩家场: rank 1 排最前 (名次 = resultRanks[bi][槽])
+			{
+				// 所有场共享已记录名次，不能为CPU场再抽一份显示结果。
 				var ranks = bi < S.resultRanks.length ? S.resultRanks[bi] : null;
 				var idx = [for( s in 0...n ) s];
 				idx.sort((a, b) -> {
@@ -65,23 +64,18 @@ class StoryResultState extends h2d.Object {
 					return ra == rb ? a - b : ra - rb;
 				});
 				for( s in idx ) slots.push(g[s]);
-			} else {
-				for( s in 0...n ) slots.push(g[s]);
-				for( i in 0...n ) {
-					var j = Std.int(Math.random() * n);
-					var t = slots[i]; slots[i] = slots[j]; slots[j] = t;
-				}
 			}
 			displayOrder.push(slots);
 		}
 	}
 
-	/** 本场第 j 队的名次 (1-based；玩家场用实战名次, 其它场用显示序+1)。 */
+	/** 排序只改变显示顺序，名次始终按队号映射回原比赛槽。 */
 	function rankOf(bi:Int, slot:Int, team:Int):Int {
 		var S = kd.core.StoryData;
-		if( bi == S.battleIdx && bi < S.resultRanks.length ) {
+		if( bi < S.resultRanks.length && bi < S.battles.length ) {
 			var ranks = S.resultRanks[bi];
-			if( slot < ranks.length ) return ranks[slot];
+			var sourceSlot = S.battles[bi].indexOf(team);
+			if( ranks != null && sourceSlot >= 0 && sourceSlot < ranks.length ) return ranks[sourceSlot];
 		}
 		return slot + 1;
 	}
@@ -137,7 +131,7 @@ class StoryResultState extends h2d.Object {
 		var n = S.battles.length;
 		if( page > pageMax() ) page = pageMax();
 		if( page < 0 ) page = 0;
-		var blink = (Std.int(tickCount / 5) % 2) == 0;
+		var blink = (Std.int(game.uiFrame / 5) % 2) == 0;
 		leftArrow.visible = page > 0 && blink;
 		rightArrow.visible = page + 2 < n && blink;
 
@@ -171,25 +165,21 @@ class StoryResultState extends h2d.Object {
 	}
 
 	public function tick() {
-		tickCount++;
 		if( !built || game.inTransition() ) return;
-		var moved = false;
-		if( kd.core.UiInput.left() ) {
-			if( page > 0 ) { page--; moved = true; }
+		var delta = (kd.core.UiInput.playerDirection(0, 3) ? 1 : 0) - (kd.core.UiInput.playerDirection(0, 2) ? 1 : 0);
+		if( delta != 0 ) {
+			page = Std.int(Math.max(0, Math.min(pageMax(), page + delta)));
+			kd.res.SoundBank.playSe("Cursour");
 		}
-		if( kd.core.UiInput.right() ) {
-			if( page < pageMax() ) { page++; moved = true; }
-		}
-		if( moved ) kd.res.SoundBank.playSe("Cursour");
 		refresh();
 		// 玩家队名字闪烁补画 (原帧 L47615-47623)
-		if( (Std.int(tickCount / 5) % 2) == 0 && blinkX >= 0 && blinkY >= 0 ) {
+		if( (Std.int(game.uiFrame / 5) % 2) == 0 && blinkX >= 0 && blinkY >= 0 ) {
 			var names = heroPairNames();
 			KFont.drawText(listRoot, blinkX, blinkY, names[0]);
 			KFont.drawText(listRoot, blinkX + 40, blinkY, "＆");
 			KFont.drawText(listRoot, blinkX + 48, blinkY, names[1]);
 		}
-		if( kd.core.UiInput.ok() ) {
+		if( kd.core.UiInput.confirm() ) {
 			kd.res.SoundBank.playSe("Click");
 			kd.core.StoryData.commitRoundPoints();
 			if( kd.core.StoryData.round <= 15 && kd.core.StoryData.round % 5 == 0 ) {

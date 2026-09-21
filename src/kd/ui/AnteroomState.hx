@@ -43,6 +43,7 @@ class AnteroomState extends h2d.Object {
 
 	var game:kd.core.Game;
 	var tickCount = 0;
+	var promptArrow:h2d.Object;
 	var sel = 0;
 	var sp1:FighterSprite;
 	var sp2:FighterSprite;
@@ -81,11 +82,12 @@ class AnteroomState extends h2d.Object {
 			}
 		}
 
-		// +13100 分派 (sub_45DC7E L48244-48255): 持武器→4 (复刻无武器素材未接);
+		// +13100 分派 (sub_45DC7E L48244-48255): either player holding a weapon selects pose 4.
 		// 否则 (玩家队名次 +13044 < 3 且 同场队伍数 +11812 > 2) 或 名次==1 → rand%3+1 (庆祝 1/2/3);
 		// 名次>=3 (本章败退) → rand%4+100 (100..103 败者/终章姿势)。
 		// 名次取自 +13044[0]：本场刚打完 = resultRanks；读档后 = 存档恢复的 playerRank；0 = 未知/未开打。
-		{
+		var initializePose = game.mode != 1 || kd.core.StoryData.anteroomPose == 0;
+		if( initializePose ) {
 			var rank = 0;
 			var teams = 2;
 			if( game.mode == 1 ) {
@@ -95,13 +97,16 @@ class AnteroomState extends h2d.Object {
 			}
 			var isWinner = (rank <= 0 || rank == 1 || (rank < 3 && teams > 2));
 			actState = isWinner ? Std.int(Math.random() * 3) + 1 : Std.int(Math.random() * 4) + 100;
-		}
-		if( actState > 103 || (actState > 3 && actState < 100) ) actState = 1;
+			if( game.mode == 1 && (kd.core.StoryData.heldWeapons[0] != 0 || kd.core.StoryData.heldWeapons[1] != 0) )
+				actState = 4;
+			if( actState > 103 || (actState > 4 && actState < 100) ) actState = 1;
+			if( game.mode == 1 ) kd.core.StoryData.anteroomPose = actState;
+		} else actState = kd.core.StoryData.anteroomPose;
 
 		// +13101 提示集 (sub_45DC7E L48257-48279): 仅当上一状态 (+112) 不是 きろく(20)/コンフィグ(4) 时才置位。
 		// 回合 17: 联赛顺位 ==1 → 1 (「つぎは　さいごの　しあいだ！」) 否则 → 2 (「のがしてしまった…」);
 		// 回合 >17: 上一场是美铃 (BossType 1) → 4, 否则 → 3。提示集非 0 时页号从第 1 页开始。
-		if( messages && game.mode == 1 ) {
+		if( initializePose && messages && game.mode == 1 ) {
 			var S = kd.core.StoryData;
 			if( S.round == 17 ) {
 				// 原版 sub_45DC7E L48268-48273: 若刚从普通美铃战败回退 (finalSetup==3), 播放提示集 4
@@ -189,6 +194,12 @@ class AnteroomState extends h2d.Object {
 		banner.removeChildren();
 		var lines = msgPage != 0 ? msgPageLines() : menuHintLines();
 		for( l in lines ) KFont.drawText(banner, 16, l.y, l.s, 0);
+		promptArrow = KFont.drawText(banner, 156, 232, "↓");
+		updatePromptArrow();
+	}
+
+	function updatePromptArrow() {
+		if( promptArrow != null ) promptArrow.visible = msgPage != 0 && Std.int(game.uiFrame / 5) % 2 == 0;
 	}
 
 	function msgPageLines():Array<{ y:Int, s:String }> {
@@ -306,7 +317,7 @@ class AnteroomState extends h2d.Object {
 	function frameFor(idx:Int):Int {
 		var n = Assets.anteroomCg.length;
 		if( n == 0 ) return 0;
-		var t = tickCount;
+		var t = game.uiFrame;
 		var f:Int;
 		var swayTick:Int;
 		switch( actState ) {
@@ -330,12 +341,13 @@ class AnteroomState extends h2d.Object {
 
 		// 角色渲染 (sub_45E773 case): 站位依 +13100
 		renderPair();
+		updatePromptArrow();
 
 		if( game.inTransition() ) return;
 
 		// 提示页 (sub_45E773 L48548-48565: +2564 != 0 时 A 只翻页, 菜单不处理)
 		if( msgPage != 0 ) {
-			if( kd.core.UiInput.ok() ) {
+			if( kd.core.UiInput.confirm() ) {
 				kd.res.SoundBank.playSe("Click");
 				msgPage++;
 				if( msgPage == 4 && msgSet == 1 ) msgPage = 0;                                // 3 页后进菜单
@@ -348,28 +360,25 @@ class AnteroomState extends h2d.Object {
 
 		// 2x2 菜单导航 (sub_45E773 L48533-48549):
 		// 左右输入仅换列, 上下输入仅换行; 不可选项回跳
-		var left = kd.core.UiInput.left();
-		var right = kd.core.UiInput.right();
-		var up = kd.core.UiInput.up();
-		var down = kd.core.UiInput.down();
+		var left = kd.core.UiInput.playerDirection(0, 2);
+		var right = kd.core.UiInput.playerDirection(0, 3);
+		var up = kd.core.UiInput.playerDirection(0, 0);
+		var down = kd.core.UiInput.playerDirection(0, 1);
 		var hdir = (right ? 1 : 0) - (left ? 1 : 0);
 		var vdir = (down ? 1 : 0) - (up ? 1 : 0);
 		if( hdir != 0 ) {
 			sel = (sel + hdir + 2) % 2 + 2 * Std.int(sel / 2);
 			kd.res.SoundBank.playSe("Cursour");
-			refreshCursor();
-			refreshBanner();
 		} else if( vdir != 0 ) {
 			sel = (sel + 2 * vdir + 4) % 4;
 			kd.res.SoundBank.playSe("Cursour");
-			refreshCursor();
-			refreshBanner();
 		}
 		if( sel == 2 && rankAvail == 0 ) sel = 0;
 		if( sel == 0 && nextAvail == 0 ) sel = 1;
+		refreshCursor();
 		refreshBanner();
 
-		if( kd.core.UiInput.ok() ) {
+		if( kd.core.UiInput.confirm() ) {
 			// 确认音 (sub_45E773 L48553: sub_476DC7(0,0) 即播 Click, 先于菜单分派)
 			kd.res.SoundBank.playSe("Click");
 			// 确认分派 (sub_45E773 L48569-587): 0 次战 / 1 ステータス / 2 ランキング / 3 きろく
@@ -424,7 +433,7 @@ class AnteroomState extends h2d.Object {
 				// 帧 = 基址+608 固定 (= 4 帧), flip=(j==1), 后画盖在主组上
 				if( sp1 != null ) place(sp1, game.p1Char, 0, 152, 112, true, frameFor(0));
 				if( sp2 != null ) place(sp2, game.p2Char, 1, 167, 112, false, frameFor(1));
-				var sway2 = 112 + 2 * (Std.int(tickCount / 10) % 2);
+				var sway2 = 112 + 2 * (Std.int(game.uiFrame / 10) % 2);
 				if( sp3 != null ) place(sp3, game.p1Char, 0, 168, sway2, false, 4 % n);
 				if( sp4 != null ) place(sp4, game.p2Char, 1, 151, sway2, true, 4 % n);
 			case 100:
@@ -452,8 +461,8 @@ class AnteroomState extends h2d.Object {
 		sp.visible = true;
 		sp.x = x;
 		sp.y = y;
-		// setFrame 会重设 flipped (默认 false), 因此翻转必须作为参数传入
-		if( sp.flipped != flip || sp.frameId != f )
-			sp.setFrame(Assets.anteroomCg[f], flip);
+		var weaponId = game.mode == 1 && actState == 4 && (sp == sp1 || sp == sp2)
+			? kd.core.StoryData.heldWeapons[idx] : 0;
+		sp.setPreviewFrame(Assets.anteroomCg[f], flip, weaponId);
 	}
 }

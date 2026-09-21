@@ -15,7 +15,6 @@ class SaveSelectState extends h2d.Object {
 	var cursorIcon:h2d.Bitmap;
 	var slotsRoot:h2d.Object;
 	var descRoot:h2d.Object;
-	var tickCount = 0;
 	var built = false;
 	var mode:Int; // 0=读档, 1=保存选槽, 2=覆盖确认, 3=保存完成
 	var endingEntry:Bool;
@@ -71,6 +70,7 @@ class SaveSelectState extends h2d.Object {
 	/** I: 从文件选原版 .dat 导入当前槽 (SaveDat.parse 校验头) */
 	function importSlot() {
 		#if js
+		var targetSlot = sel;
 		var inp = js.Browser.document.createInputElement();
 		inp.type = "file";
 		inp.accept = ".dat";
@@ -79,7 +79,7 @@ class SaveSelectState extends h2d.Object {
 			if( f == null ) return;
 			var r = new js.html.FileReader();
 			r.onload = function(_) {
-				var ok = kd.core.StoryData.importBytes(sel, haxe.io.Bytes.ofData(cast r.result));
+				var ok = kd.core.StoryData.importBytes(targetSlot, haxe.io.Bytes.ofData(cast r.result));
 				if( ok ) { kd.res.SoundBank.playSe("Click"); renderSlots(); }
 			};
 			r.readAsArrayBuffer(f);
@@ -136,18 +136,18 @@ class SaveSelectState extends h2d.Object {
 				KFont.drawText(slotsRoot, x + 96, y + 8, names[1]);
 				// 第几回大会 + かいせん
 				var round = Std.int(Reflect.field(data, "round"));
-				if( round == 1 ) {
+				if( round == 0 ) {
 					KFont.drawText(slotsRoot, x + 8, y + 20, "はじめから");
-				} else if( round <= 17 ) {
-					KFont.drawHalf(slotsRoot, x + 8, y + 20, KFont.half2(round), 0);
+				} else if( round < 17 ) {
+					KFont.drawHalf(slotsRoot, x + 8, y + 20, KFont.half2(round + 1), 0);
 					KFont.drawText(slotsRoot, x + 24, y + 20, "かいせん");
 				} else {
 					KFont.drawText(slotsRoot, x + 8, y + 20, "さいしゅうけっせん");
 				}
-				// 累计点数 (%2d POINT)
+				// 玩家队累计点数 (%2d POINT)，不包含其他队伍。
 				var pts:Array<Dynamic> = Reflect.hasField(data, "points") ? (cast Reflect.field(data, "points") : Array<Dynamic>) : null;
 				var point = 0;
-				if( pts != null && pts.length > 0 ) for( v in pts ) point += Std.int(v);
+				if( pts != null && pts.length > 0 ) point = Std.int(pts[0]);
 				KFont.drawHalf(slotsRoot, x + 8, y + 32, KFont.half2(point) + "POINT", 0);
 				// 两人等级 (半宽 "LV%2d")
 				KFont.drawHalf(slotsRoot, x + 88, y + 20, "LV" + KFont.half2(levels[0]), 0);
@@ -156,13 +156,21 @@ class SaveSelectState extends h2d.Object {
 		}
 	}
 
+	function drawFileShortcuts() {
+		var keys = kd.core.Config.keyBindings[0];
+		var hints:Array<String> = [];
+		if( keys == null || keys.indexOf(hxd.Key.E) < 0 ) hints.push("E:EXPORT .DAT");
+		if( keys == null || keys.indexOf(hxd.Key.I) < 0 ) hints.push("I:IMPORT");
+		if( hints.length > 0 ) KFont.drawHalf(descRoot, 160, 224, hints.join("  "), 0);
+	}
+
 	function refreshDescription() {
 		if( descRoot != null ) descRoot.remove();
 		descRoot = new h2d.Object(this);
 		switch( mode ) {
 			case 0:
 				KFont.drawText(descRoot, 16, 208, "よみこむ　ファイルを　えらんでください");
-				KFont.drawHalf(descRoot, 160, 224, "E:EXPORT .DAT  I:IMPORT", 0);
+				drawFileShortcuts();
 			case 2:
 				// byte_4B2F38 @(16,208) + byte_4B2F64 @(16,224) (全角空白×5 + いいよ！ + ×2 + だめだ！)
 				KFont.drawText(descRoot, 16, 208, "ほんとうに　きろくして　よろしいですか？");
@@ -172,12 +180,12 @@ class SaveSelectState extends h2d.Object {
 				bm.x = 48 * (confirmYes ? 0 : 1) + 44;
 				bm.y = 224;
 			case 3:
-				// byte_4B2F84 @(16,208) ("$1" = 继续标记, 复刻字表无此格)
-				KFont.drawText(descRoot, 16, 208, "ばっちり　きろく　しました");
+				// byte_4B2F84 @(16,208)，$1为原版心形字形。
+				KFont.drawText(descRoot, 16, 208, "ばっちり　きろく　しました$1");
 			default:
 				// mode 1 与覆盖确认取消后 (byte_4B2FA4) 同文案
 				KFont.drawText(descRoot, 16, 208, "きろくする　ファイルを　えらんでください");
-				KFont.drawHalf(descRoot, 160, 224, "E:EXPORT .DAT  I:IMPORT", 0);
+				drawFileShortcuts();
 		}
 	}
 
@@ -193,18 +201,16 @@ class SaveSelectState extends h2d.Object {
 	}
 
 	public function tick() {
-		tickCount++;
 		if( !built || game.inTransition() ) return;
-		var ok = kd.core.UiInput.ok();
-		var cancel = kd.core.UiInput.cancel();
+		var ok = kd.core.UiInput.confirm();
+		var cancel = kd.core.UiInput.cancelButton();
 
 		if( mode == 3 ) {
 			if( ok ) finishSave();
 			return;
 		}
 		if( mode == 2 ) {
-			if( kd.core.UiInput.left()
-				|| kd.core.UiInput.right() ) {
+			if( (kd.core.UiInput.playerDirection(0, 3) ? 1 : 0) - (kd.core.UiInput.playerDirection(0, 2) ? 1 : 0) != 0 ) {
 				confirmYes = !confirmYes;
 				kd.res.SoundBank.playSe("Cursour");
 				refreshDescription();
@@ -222,27 +228,20 @@ class SaveSelectState extends h2d.Object {
 		}
 
 		// E/I = .dat 导出/导入 (复刻扩展, 原版无此键; 槽内容即原版二进制)
-		if( kd.core.InputEdge.pressed(hxd.Key.E) ) { exportSlot(); return; }
-		if( kd.core.InputEdge.pressed(hxd.Key.I) ) { importSlot(); return; }
+		// 玩家改键优先，扩展快捷键不能截走原版按钮或方向。
+		var keys = kd.core.Config.keyBindings[0];
+		if( (keys == null || keys.indexOf(hxd.Key.E) < 0) && kd.core.InputEdge.pressed(hxd.Key.E) ) { exportSlot(); return; }
+		if( (keys == null || keys.indexOf(hxd.Key.I) < 0) && kd.core.InputEdge.pressed(hxd.Key.I) ) { importSlot(); return; }
 
-		// 光标音 (原版故事菜单态同模式: 光标移动播 Cursour)
-		if( kd.core.UiInput.up() ) {
-			var col = Std.int(sel / 3);
-			var row = (sel % 3 + 3 - 1) % 3;
-			sel = col * 3 + row;
-			kd.res.SoundBank.playSe("Cursour");
-			refreshCursor();
-		}
-		if( kd.core.UiInput.down() ) {
-			var col = Std.int(sel / 3);
-			var row = (sel % 3 + 1) % 3;
-			sel = col * 3 + row;
-			kd.res.SoundBank.playSe("Cursour");
-			refreshCursor();
-		}
-		if( kd.core.UiInput.left() ||
-			kd.core.UiInput.right() ) {
+		// C L49496-49504: opposite directions cancel; horizontal takes priority.
+		var horizontal = (kd.core.UiInput.playerDirection(0, 3) ? 1 : 0) - (kd.core.UiInput.playerDirection(0, 2) ? 1 : 0);
+		var vertical = (kd.core.UiInput.playerDirection(0, 1) ? 1 : 0) - (kd.core.UiInput.playerDirection(0, 0) ? 1 : 0);
+		if( horizontal != 0 ) {
 			sel = (sel + 3) % 6;
+		} else if( vertical != 0 ) {
+			sel = Std.int(sel / 3) * 3 + (sel % 3 + 3 + vertical) % 3;
+		}
+		if( horizontal != 0 || vertical != 0 ) {
 			kd.res.SoundBank.playSe("Cursour");
 			refreshCursor();
 		}
@@ -259,7 +258,7 @@ class SaveSelectState extends h2d.Object {
 					var p1 = kd.core.StoryData.profiles[1];
 					if( p0 != null && p0.baseCharId > 0 ) game.p1Char = p0.baseCharId - 1;
 					if( p1 != null && p1.baseCharId > 0 ) game.p2Char = p1.baseCharId - 1;
-					if( kd.core.StoryData.round == 0 ) game.gotoStoryConfig();
+					if( kd.core.StoryData.round == 0 ) game.gotoStoryConfig(true);
 					else game.gotoAnteroom(-1, false, false);
 				}
 			} else {
@@ -269,7 +268,7 @@ class SaveSelectState extends h2d.Object {
 			}
 		}
 
-		if( cancel ) {
+		if( !ok && cancel ) {
 			if( mode == 0 ) game.gotoMenu();
 			else if( endingEntry ) game.gotoTitle();
 			else game.gotoAnteroom(game.lastRoundWinTeam, false, false);

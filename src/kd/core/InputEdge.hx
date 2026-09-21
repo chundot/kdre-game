@@ -10,6 +10,7 @@ class InputEdge {
 
 	static var pending:Map<Int, Bool> = new Map();
 	static var downState:Map<Int, Bool> = new Map();
+	static var heldTicks:Map<Int, Int> = new Map();
 	static var registered = false;
 
 	/** 本逻辑 tick 内新按下的键码 (改键顺序捕获用, endTick 清空) */
@@ -29,10 +30,12 @@ class InputEdge {
 				// 与 hxd.Key.ALLOW_KEY_REPEAT=false 一致: 过滤 OS 自动重复, 只保留真按下沿
 				if( downState.get(e.keyCode) == true ) return;
 				downState.set(e.keyCode, true);
+				heldTicks.set(e.keyCode, 0);
 				pending.set(e.keyCode, true);
 				pressedCodes.push(e.keyCode);
 			case EKeyUp:
 				downState.set(e.keyCode, false);
+				heldTicks.set(e.keyCode, 0);
 				releasedCodes.push(e.keyCode);
 			default:
 		}
@@ -43,8 +46,23 @@ class InputEdge {
 		return pending.get(code) == true;
 	}
 
+	/** 菜单方向连发：C sub_477F0C / 方向getter，第1、10、14、18…tick。 */
+	public static function repeated(code:Int):Bool {
+		if( pressed(code) ) return true;
+		if( downState.get(code) != true ) return false;
+		var held = heldTicks.get(code);
+		var tick = (held == null ? 0 : held) + 1;
+		return tick == 1 || (tick >= 10 && (tick - 10) % 4 == 0);
+	}
+
 	/** 每个逻辑 tick 结束后调用: 清空已消费/未消费的沿 */
 	public static function endTick() {
+		for( k in downState.keys() ) {
+			if( downState.get(k) == true ) {
+				var held = heldTicks.get(k);
+				heldTicks.set(k, held == null ? 1 : held + 1);
+			}
+		}
 		for( k in pending.keys() ) pending.set(k, false);
 		if( pressedCodes.length > 0 ) pressedCodes = [];
 		if( releasedCodes.length > 0 ) releasedCodes = [];
