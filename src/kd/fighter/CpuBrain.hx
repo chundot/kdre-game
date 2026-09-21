@@ -1277,7 +1277,8 @@ class CpuBrain {
 		if( fighter.facing > 0 ) inp.left = true else inp.right = true;
 	}
 
-	/** sub_41BB24 (20040-20150) 近似: 焦点目标正被威胁 — 攻击态第三方 32px 内面朝目标, 或逃走跑 91/162 */
+	/** sub_41BB24 (20040-20150): 焦点目标正被威胁 — 攻击态第三方命中帧阶段非收招(+257≠2 等价
+	 *  攻击框活动) 32px 内面朝目标且纵深<+250; 逃走跑 91/162 tick≥37 全图; 或飞近武器 32px 内。 */
 	function threatNear(t:Fighter):Bool {
 		for( f in fighter.battle.fighters ) {
 			if( f == t || f.gone() || f.team == t.team ) continue;
@@ -1287,11 +1288,16 @@ class CpuBrain {
 				continue;
 			}
 			if( aid < Aids.ATK_BASE ) continue;
+			if( f.attackBox() == null && !f.fieldHit() ) continue; // +257==2 收招/无攻击框不算威胁
 			var dx = t.x - f.x;
 			if( Math.abs(dx) >= 32 ) continue;
 			if( dx != 0 && (dx > 0 ? 1 : -1) != f.facing ) continue;
-			if( Math.abs(t.y - f.y) > 16 ) continue;
+			if( Math.abs(t.y - f.y) >= f.attackDepth ) continue; // 100×(+250) 纵深门
 			return true;
+		}
+		for( w in fighter.battle.weapons ) {
+			if( w.state != 2 && w.state != 3 ) continue;
+			if( Math.abs(w.x - t.x) < 32 && Math.abs(w.y - t.y) < 32 ) return true;
 		}
 		return false;
 	}

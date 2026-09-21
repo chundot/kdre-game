@@ -117,9 +117,10 @@ class BattleScene {
 		}
 		var battleMulti = (mode == 0 || mode == 3 || mode == 4) && rosterChars.length > 1;
 		var survivalMulti = mode == 2;
-		// C 快速対戦 (mode 4): 道具/同队伤害/合体技强制关 (L41661-41674) — FF 恒 false
+		// C 快速対戦 (mode 4) 与生存 (mode 2): 道具/同队伤害/合体技强制关 (L41661-41674/L41713)
+		if( mode == 2 || mode == 4 ) battle.weaponCountOverride = 0;
 		battle.friendlyFire = replay != null ? kd.core.Config.friendlyFire : (storyMulti ? kd.core.StoryData.friendlyFire
-			: (mode == 3 ? rosterFriendlyFire : (mode != 4 && battleMulti && kd.core.Config.friendlyFire)));
+			: (mode == 3 ? rosterFriendlyFire : (mode != 4 && mode != 2 && battleMulti && kd.core.Config.friendlyFire)));
 
 		var f1:Fighter = null;
 		var f2:Fighter = null;
@@ -522,19 +523,19 @@ class BattleScene {
 	function applySurvivalScale(f:Fighter, restoreHp:Bool) {
 		var def = Assets.chars[f.charId];
 		var m = survivalMultiplier();
-		// 原版 sub_41D61F (L20733): 生存模式仅缩放 HP (v3 = +11400 * baseHp / 200)，
-		// 敏捷、攻击、跳跃等各项属性完全不打折，保留原型满值！
+		// sub_41D61F (L20733): 最大 HP 按 +11400/200 缩放;
+		// sub_426250: 其余攻防属性按 +11400/100 同倍缩放 (钳 1..255, 故事模式不参与)
 		f.maxHp = scaledStat(def.hp, m, 200);
 		if( restoreHp ) f.hp = f.maxHp;
-		f.punch = def.punch;
-		f.kick = def.kick;
-		f.thw = def.thw;
-		f.weapon = def.weapon;
-		f.wt = def.wt;
-		f.agl = def.agl;
-		f.jmp = def.jmp;
-		f.rev = def.rev;
-		f.defense = def.def;
+		f.punch = scaledStat(def.punch, m, 100);
+		f.kick = scaledStat(def.kick, m, 100);
+		f.thw = scaledStat(def.thw, m, 100);
+		f.weapon = scaledStat(def.weapon, m, 100);
+		f.wt = scaledStat(def.wt, m, 100);
+		f.agl = scaledStat(def.agl, m, 100);
+		f.jmp = scaledStat(def.jmp, m, 100);
+		f.rev = scaledStat(def.rev, m, 100);
+		f.defense = scaledStat(def.def, m, 100);
 	}
 
 	function refreshSurvivalCpuScale() {

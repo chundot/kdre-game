@@ -297,6 +297,8 @@ class Fighter {
 	var morphAgl:Int = 0;
 	var morphJmp:Int = 0;
 	var morphDef:Int = 0;
+	var morphRev:Int = 0;
+	var morphFace:Int = 0;               // +528 变身前原脸备份 (HUD sub_420F74: +524 时读 +528)
 	var morphType:Int = 0;
 	public function hasSkill(id:Int):Bool {
 		if( morphOn && id == 0x26 ) return false;
@@ -854,7 +856,7 @@ class Fighter {
 					if( holding != null ) {
 						var d = Std.int(thw * (switch( type ) { case 1: 40; case 2: 35; case 3: 50; case 4: 55; default: 45; }) / 100) + 10;
 						if( grab258 == 1 ) d = Std.int(d * 12 / 10) else if( grab258 == 2 ) d = Std.int(d / 2);
-						holding.throwDmg = d > 0 ? d : 1; // sub_41EF8A (30156-30157)
+						holding.throwDmg = compressThrow(d); // sub_41EF8A 压缩 (30156-30157)
 					}
 					velX = 0; velY = 0; decX = 0; decY = 0; bufX = 0; bufY = 0;
 					velZ = -1200; gravity = 30; airborne = true;
@@ -875,7 +877,7 @@ class Fighter {
 					if( holding != null ) {
 						var d = Std.int(punch / 3) + 10; // TY 段被 L31103 无条件覆盖 = 死代码
 						if( grab258 == 1 ) d = Std.int(d * 12 / 10) else if( grab258 == 2 ) d = Std.int(d / 2);
-						holding.throwDmg = d > 0 ? d : 1;
+						holding.throwDmg = compressThrow(d);
 					}
 					velX = 0; velY = 0; decX = 0; decY = 0; bufX = 0; bufY = 0;
 					stateArg0 = 0;
@@ -916,12 +918,12 @@ class Fighter {
 				if( animTick == 1 && holding != null ) {
 					var d = Std.int(12 * punch / 100);
 					if( grab258 == 1 ) d = Std.int(d * 12 / 10) else if( grab258 == 2 ) d = Std.int(d / 2);
-					holding.throwDmg = d > 0 ? d : 1;
+					holding.throwDmg = compressThrow(d);
 				}
 				if( animTick == 40 && holding != null ) {
 					var d = Std.int(18 * punch / 100);
 					if( grab258 == 1 ) d = Std.int(d * 12 / 10) else if( grab258 == 2 ) d = Std.int(d / 2);
-					holding.throwDmg = d > 0 ? d : 1;
+					holding.throwDmg = compressThrow(d);
 				}
 				if( animTick >= 2 && animTick <= 41 && holding != null && holding.actionId != Aids.VICTIM_TRIPLE ) {
 					dropHeld(); // 窗口期受害脱链 → SA=3 (32541-32545)
@@ -2000,7 +2002,7 @@ class Fighter {
 				}
 			case Aids.VICTORY: // 81 胜利姿势 (sub_4097FE case 0x51 L15873-16240): 帧梯按体格/流派, 定格无出口;
 				// 音效: 美铃 tick4 Tsukitobasi, 其余 tick8 (TY4 tick12) Hit02; 输入使能由提交器 default 全清 (12976-12982);
-				// 体格映射: 复刻 bossType 1=美铃(C 体格1) / 2=DD(C BT4→流派支) 或 BT3(取体格2 梯近似)
+				// 体格映射: C 体格1=美铃梯, 体格2/3/4 均走 type 流派支 (DD 即 TY4; 16026-16239)
 				{
 					var vt = animTick;
 					victorySO = true;
@@ -2008,14 +2010,6 @@ class Fighter {
 						frameOverride = vt < 5 ? 6 : vt < 10 ? 7 : vt < 15 ? 8 : vt < 20 ? 9 : 60;
 						if( vt == 4 ) kd.res.SoundBank.playSe("Tsukitobasi"); // dword_4B9A24 (L15903-15905)
 						if( vt == 8 ) kd.res.SoundBank.playSe("Hit02"); // dword_4B9A10
-					} else if( bossType == 2 && type == 4 ) { // DD (C 体格4 → default 支 TY4, L16139-16200)
-						frameOverride = vt < 4 ? 6 : vt < 8 ? 7 : vt < 12 ? 8 : vt < 16 ? 9 : vt < 26 ? 10 : vt < 30 ? 11 : vt < 34 ? 7 : vt < 38 ? 6 : 69;
-						victorySO = frameOverride != 69;
-						if( vt == 12 ) kd.res.SoundBank.playSe("Hit02");
-					} else if( bossType == 2 ) { // C 体格2 梯精确 (16026-16088; BT3 走 type 支即体格3 梯)
-						frameOverride = vt < 4 ? 5 : vt < 8 ? 6 : vt < 12 ? 7 : vt < 16 ? 8 : vt < 20 ? 9 : vt < 24 ? 10 : vt < 28 ? 11 : vt < 32 ? 3 : 69;
-						victorySO = frameOverride != 3 && frameOverride != 69;
-						if( vt == 8 ) kd.res.SoundBank.playSe("Hit02");
 					} else {
 						switch( type ) {
 							case 1: // TY1 (15984-16025)
@@ -2082,15 +2076,18 @@ class Fighter {
 					if( !morphOn && t != null ) {
 						morphPunch = punch; morphKick = kick; morphThw = thw;
 						morphWeapon = weapon; morphWt = wt; morphAgl = agl;
-						morphJmp = jmp; morphDef = defense; morphType = type;
+						morphJmp = jmp; morphDef = defense; morphRev = rev;
+						morphFace = faceId; morphType = type;
 						punch = t.punch; kick = t.kick; thw = t.thw;
 						weapon = t.weapon; wt = t.wt; agl = t.agl;
-						jmp = t.jmp; defense = t.defense; type = t.type;
+						jmp = t.jmp; defense = t.defense; rev = t.rev;
+						faceId = t.faceId; type = t.type;
 						morphOn = true;
 					} else if( morphOn ) {
 						punch = morphPunch; kick = morphKick; thw = morphThw;
 						weapon = morphWeapon; wt = morphWt; agl = morphAgl;
-						jmp = morphJmp; defense = morphDef; type = morphType;
+						jmp = morphJmp; defense = morphDef; rev = morphRev;
+						faceId = morphFace; type = morphType;
 						morphOn = false;
 					}
 					kd.res.SoundBank.playSe("Special17"); // C L31168: 变身 (174) → Special17 (旧版误绑 Special08)
@@ -2123,7 +2120,7 @@ class Fighter {
 				var vic = holding; // +304 = 被持受害
 				if( animTick == 1 ) {
 					if( vic != null ) {
-						vic.throwDmg = thwVal(); // sub_4175B4(1) 投 stat → sub_41EF8A 受害 +242 延迟伤害
+						vic.throwDmg = compressThrow(thwVal()); // sub_4175B4(1) 投 stat → sub_41EF8A 受害 +242 延迟伤害
 						vic.stateArg0 = vic.stateArg1 = vic.stateArg2 = 0; // sub_423CF2 清受害场
 						vic.conMask = 0;
 					}
@@ -2635,7 +2632,7 @@ class Fighter {
 					return;
 				}
 			}
-			// 奔跑触发: 双击方向缓冲 (近似原版"同向持续≥10帧→输入相位翻转")
+			// 奔跑触发: +416..422 双击状态机 (PlayerInput.dashed, C 10610-10760)
 			if( dx != 0 && inp.dashed ) {
 				startRun(dx);
 				facing = dx;
@@ -2884,7 +2881,7 @@ class Fighter {
 			t.velZ = -300;
 			t.gravity = 30;
 			t.throwFrom = this;
-			t.throwDmg = Std.int((punchVal() + thwVal()) * 3 / 2) + 20;
+			t.throwDmg = compressThrow(Std.int((punchVal() + thwVal()) * 3 / 2) + 20);
 		} else {
 			t.heldBy = this;
 			holding = t;
@@ -3264,7 +3261,8 @@ class Fighter {
 		}
 
 		// 传送带推力 (16758-16822): 未倒地时每 tick 施加; 跨格换向一次性补偿残留动量 (开战准备期 READY 与输入封锁期屏蔽)
-		if( st != null && actionId != Aids.READY && !kd.core.Battle.inputLock ) {
+		// 施放门 = +178 自由物理态 (16952-16956): 复刻等价 = !dead (C +178 仅在 78/79 死亡链清 0 等少数点)
+		if( st != null && actionId != Aids.READY && !kd.core.Battle.inputLock && !dead ) {
 			var push = st.pushVx(Std.int(wx / 100), Std.int(wy / 100));
 			if( push != conveyorPrev ) {
 				bufX += (push != 0 && (push > 0) == (conveyorPrev > 0)) ? conveyorPrev - push : conveyorPrev;
@@ -3730,6 +3728,7 @@ class Fighter {
 				wz = -groundZ - 1;
 				velZ = -400;
 				velX = Std.int(velX / 2);
+				gravity = 30; // +360=30 (17387)
 				kd.res.SoundBank.playSe("Down01"); // 触地倒地音 (17384)
 				return true;
 				case Aids.CONVULSE, Aids.CONVULSE2: // 89/135 痉挛: 地面态不弹跳 (27990-28043), 兜底走 42 分派
@@ -3763,7 +3762,10 @@ class Fighter {
 				// +424=(+372<0) (17391): 弹起后翻面与飞行方向相反 (前空翻) — 二触 44/45 判定读
 				// +372 (方向未变), 翻面后才落 44 仰卧; 取同号会误落 45 趴卧 (2026-09 勘误,
 				// "火球投落地弹起仰天 44、落地变趴卧 45"根因); 112 不在翻面支 (17398-17402 仅 vx 半)
-				if( actionId != Aids.COUNTER_VICTIM && velX != 0 ) facing = velX < 0 ? 1 : -1;
+				if( actionId != Aids.COUNTER_VICTIM ) {
+					velY = Std.int(velY / 2); // 169/88/119 另 vy/=2 (17390); 112 不
+					if( velX != 0 ) facing = velX < 0 ? 1 : -1;
+				}
 				velX = Std.int(velX / 2);
 				velZ = -400;
 				gravity = 30;
@@ -4234,7 +4236,7 @@ class Fighter {
 			target.velZ = -300;
 			target.gravity = 30;
 			target.throwFrom = this;
-			target.throwDmg = Std.int((punchVal() + thwVal()) * 3 / 2) + 20;
+			target.throwDmg = compressThrow(Std.int((punchVal() + thwVal()) * 3 / 2) + 20);
 		} else {
 			target.heldBy = this;
 			holding = target;
@@ -4438,7 +4440,7 @@ class Fighter {
 		v.heldBy = null;
 		v.conMask = 0; // 投出即自由体, 清约束残留
 		v.throwFrom = this;
-		v.throwDmg = Std.int(thw / 10); // +242 = 投/10 (18141-18143)
+		v.throwDmg = compressThrow(Std.int(thw / 10)); // +242 = 投/10 (18141-18143)
 		var fdir = facing > 0 ? 1 : -1;
 		v.airborne = true;
 		v.stateArg0 = 0; // 首触计数

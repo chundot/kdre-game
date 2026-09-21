@@ -4081,7 +4081,7 @@ class BatchFixTest {
 			b.fighters = [atk, vic];
 			atk.actionId = Aids.BOSS_COMBO;
 			atk.forcedVictimAid = Aids.COUNTER_VICTIM;
-			var expectDmg = Std.int(atk.thwVal() * 40 / 100);
+			var expectDmg = Fighter.compressThrow(Std.int(atk.thwVal() * 40 / 100)); // +242 经 sub_41EF8A 压缩
 			@:privateAccess b.applyHit(atk, vic);
 			check("97 命中: 攻方 →98 受害 →112", atk.subActionId == Aids.COUNTER_THROW && vic.subActionId == Aids.COUNTER_VICTIM);
 			check("112 延迟伤害 = 40%×投", vic.throwDmg == expectDmg && vic.projAtk == expectDmg);
@@ -4121,7 +4121,7 @@ class BatchFixTest {
 			atk.setState(Aids.MATE_THROW);
 			atk.commitState(); // 86 t1: 装 +242 + 索第二目标
 			check("86 t1 选第二目标 (排除被持受害)", atk.mateTarget == t2);
-			check("86 t1 受害 +242 = 攻方投", vic.throwDmg == atk.thwVal());
+			check("86 t1 受害 +242 = 攻方投", vic.throwDmg == Fighter.compressThrow(atk.thwVal()));
 			vic.setState(Aids.MATE_HELD);
 			vic.commitState();
 			atk.animTick = 21;

@@ -845,7 +845,7 @@ class Battle {
 				atk.setState(Aids.COUNTER_THROW);
 				if( Config.hitStop ) atk.hitStop = 6; // 攻方调用照常写 +474 (L12600)
 				for( f2 in fighters ) if( f2 != atk ) blockHitPair(atk, f2); // +453[全槽]=-1 (L12464)
-				tgt.throwDmg = Std.int(atk.thwVal() * 40 / 100); // 40%×sub_4175B4(1) → +242 (L40652)
+				tgt.throwDmg = Fighter.compressThrow(Std.int(atk.thwVal() * 40 / 100)); // 40%×sub_4175B4(1) → +242 (L40652)
 				tgt.projAtk = tgt.throwDmg;                      // sub_41F169(+242) → +240 (L12081)
 				tgt.heldBy = atk;                                // +304 = a3+32 攻方 (L12269)
 				tgt.stateArg0 = preFacing > 0 ? 0 : 1;           // +436=a3+12 方向: 112 t1 解出速符号(续飞离攻方)
@@ -865,7 +865,7 @@ class Battle {
 				tgt.velZ = -300;
 				tgt.gravity = 30;
 				tgt.throwFrom = atk;
-				tgt.throwDmg = Std.int((atk.punchVal() + atk.thwVal()) * 3 / 2) + 20;
+				tgt.throwDmg = Fighter.compressThrow(Std.int((atk.punchVal() + atk.thwVal()) * 3 / 2) + 20);
 				atk.velX = 0;
 				atk.velY = 0;
 				atk.velZ = 0;
