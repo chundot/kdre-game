@@ -506,12 +506,13 @@ class StoryData {
 	}
 
 	/**
-	 * 自创角色数值生成 (sub_45948C L46328-46536):
-	 * v6 = Σ( profile+15(血液型) + 名字 SJIS 字节[j]×10^j );
+	 * 自创角色数值生成 (sub_45948C L46328-46511):
+	 * 名字剔尾 0x8140 → v6 = Σ_j(血型 + 10^j×SJIS字节) int32 溢出后取绝对值;
 	 * HP=v6%40+168, P=v6%10+25, K=v6/2%10+25, T=v6/3%10+25, W=v6/18%10+35, WT=v6/19%10+35,
 	 * Rev=v6/4%15+35, AGL=v6/5%10+80, JMP=v6/6%18+50, Def=v6/7%50+30; 等级 1;
-	 * 型 = v6/16%4 (0:PKT+10 / 1:P+30 / 2:K+30 / 3:T+30); 脸 = v6/17%4+19;
-	 * 特技由生日四位数与血液型加权派生。
+	 * 型 = v6/16%4 (0:PKT+10 成长123+5 / 1:P+30 成长1+10,9+2 / 2:K+30 成长2+10,7+2 / 3:T+30 成长3+10,6+2);
+	 * 脸 = v6/17%4+19 (==22 → skinId=1);
+	 * 特技 = 月日数字位+血型+1 固定权 %72+1, 经 skillConflict(sub_47744C) 去重。
 	 */
 	public static function generate(p:StoryProfile) {
 		if( p.name == "よこよこ" ) {
@@ -526,14 +527,22 @@ class StoryData {
 			p.growthRate = [12, 12, 12, 12, 12, 12, 9, 12, 12, 12];
 			return;
 		}
-		// 原版按 SJIS 字节求和; 复刻按 charCode 低字节近似 (同一名字结果稳定)
-		var v6 = p.blood;
-		var pow = 1.0;
-		for( i in 0...p.name.length ) {
-			v6 += Std.int((p.name.charCodeAt(i) & 0xFF) * pow);
-			pow *= 10;
-			if( pow > 1e9 ) pow = 1;
+		// 名字校验和 (sub_45948C L46357-46368): SJIS 字节逐位 v6 += 血型(+15) + 10^j×字节;
+		// 乘子无回绕 int32 溢出 → 末尾 v6<0 取反。全角空格尾 (0x8140) 先剔 (L46347-46351)
+		var nb = kd.parsers.Sjis.encode(p.name);
+		while( nb.length >= 2 && nb.get(nb.length - 2) == 0x81 && nb.get(nb.length - 1) == 0x40 )
+			nb = nb.sub(0, nb.length - 2);
+		var v6 = 0, pow = 1.0;
+		for( j in 0...nb.length ) {
+			var term = (pow * nb.get(j)) % 4294967296.0;
+			if( term >= 2147483648.0 ) term -= 4294967296.0;
+			var sum = (v6 + p.blood + term) % 4294967296.0; // int32 双侧回绕
+			if( sum >= 2147483648.0 ) sum -= 4294967296.0 else if( sum <= -2147483648.0 ) sum += 4294967296.0;
+			v6 = Std.int(sum);
+			pow = (pow * 10) % 4294967296.0;
+			if( pow >= 2147483648.0 ) pow -= 4294967296.0;
 		}
+		if( v6 < 0 ) v6 = -v6;
 		p.level = 1;
 		p.hp = v6 % 40 + 168;
 		p.punch = Std.int(v6 / 1) % 10 + 25;
@@ -567,23 +576,84 @@ class StoryData {
 		p.faceId = Std.int(v6 / 17) % 4 + 19;
 		p.headId = 0;
 		p.skinId = (p.faceId == 22) ? 1 : 0;
-		// 特技: 生日四位数 + 血液型 的加权和 (原版 %72+1 查重, 复刻同式)
-		var m1 = Std.int(p.month / 10), m2 = p.month % 10, d1 = Std.int(p.day / 10), d2 = p.day % 10;
-		var t = (m1 + m2 + d1 + d2 + p.blood + 1) % 4;
-		var count = [2, 2, 1, 3][t];
-		var w = [7, 5, 3, 2];
-		var used:Array<Int> = [];
-		var vals = [m1, m2, d1, d2];
-		for( k in 0...count ) {
-			var s = 0;
-			for( i in 0...4 ) s += vals[i] * w[(i + k) % 4];
-			s = s % 72 + 1;
-			for( u in used ) if( u == s ) s = s % 72 + 1; // 查重
-			used.push(s);
-			if( k < 3 ) p.specials[k] = s;
+		// 特技槽 (L46423-46503): v14..v17 = 月/日十位个位各 +血型+1;
+		// 个数 v9 = 四值和%4 → 0,1→2 / 2→1 / 3→3; v9<3 时属性补偿 v5(v9==2→5,否则10):
+		// HP/拳/踢/投/りばーす +v5, 敏捷/跳力/防御 +v5/2 (L46445-46458)
+		var blood = p.blood;
+		var v14 = Std.int(p.month / 10) + blood + 1, v15 = p.month % 10 + blood + 1;
+		var v16 = Std.int(p.day / 10) + blood + 1, v17 = p.day % 10 + blood + 1;
+		var v9 = (v14 + v15 + v16 + v17) % 4;
+		v9 = v9 >= 2 ? (v9 == 2 ? 1 : 3) : 2;
+		if( v9 < 3 ) {
+			var v5 = v9 == 2 ? 5 : 10;
+			p.hp += v5; p.punch += v5; p.kick += v5; p.thw += v5; p.rev += v5;
+			var h5 = Std.int(v5 / 2);
+			p.agl += h5; p.jmp += h5; p.def += h5;
 		}
-		for( k in count...3 ) p.specials[k] = 0;
+		// 各位特技种子固定式 (L46460-46477): k0=3·日十+月十+2·月个+4·日个,
+		// k1=MMDD 四位数 (日个+10·日十+100·月个+1000·月十), k2=11·日个+7·日十+5·月个+3·月十
+		for( k in 0...v9 ) {
+			var v7 = switch( k ) {
+				case 0: 3 * v16 + v14 + 2 * v15 + 4 * v17;
+				case 1: v17 + 10 * v16 + 100 * v15 + 1000 * v14;
+				default: 11 * v17 + 7 * v16 + 5 * v15 + 3 * v14;
+			};
+			var s = v7 % 72 + 1;
+			// 去重+同群冲突 (L46479-46497): 与已选位等值或 sub_47744C 冲突 → ++s 重查, ≥0x49 回 1
+			while( true ) {
+				var clash = false;
+				for( m in 0...k ) if( s == p.specials[m] || skillConflict(s, p.specials[m]) ) { clash = true; break; }
+				if( !clash ) break;
+				if( ++s >= 0x49 ) s = 1;
+			}
+			p.specials[k] = s;
+		}
+		for( k in v9...3 ) p.specials[k] = 0;
 		p.created = true;
+	}
+
+	/** sub_47744C (58899-59079): 特技互斥 — 同值/同群 (六组计数≥2) / 显式冲突对 → true */
+	static function skillConflict(a0:Int, b0:Int):Bool {
+		if( a0 == 255 || b0 == 255 ) return false;
+		if( a0 == b0 ) return true;
+		var a = a0 < b0 ? a0 : b0, b = a0 < b0 ? b0 : a0;
+		// 六互斥群 (0x46 同隶 5/6 两群, 0x48 同隶 1/2 两群 — C 单侧 case 双自增)
+		var g1 = 0, g2 = 0, g3 = 0, g4 = 0, g5 = 0, g6 = 0;
+		for( s in [a0, b0] ) switch( s ) {
+			case 3, 0x0C: g1++;
+			case 4, 0x0D, 0x0F: g2++;
+			case 0x10, 0x1B, 0x2D, 0x37, 0x38, 0x39, 0x3A, 0x3B, 0x47: g3++;
+			case 0x19, 0x36: g4++;
+			case 0x1D, 0x1F, 0x2C, 0x31, 0x33, 0x3D, 0x3F, 0x41, 0x43: g5++;
+			case 0x1E, 0x32, 0x34, 0x3C, 0x3E, 0x40, 0x42, 0x44, 0x45: g6++;
+			case 0x46: g5++; g6++;
+			case 0x48: g1++; g2++;
+			default:
+		}
+		if( g1 >= 2 || g2 >= 2 || g3 >= 2 || g4 >= 2 || g5 >= 2 || g6 >= 2 ) return true;
+		return switch( a ) {
+			case 1: b == 22 || b == 46;
+			case 2: b == 18 || b == 47;
+			case 3: b == 12 || b == 72;
+			case 4: b == 13 || b == 15;
+			case 6, 11: b == 14 || b == 22;
+			case 7: b == 37;
+			case 8, 14: b == 22;
+			case 13: b == 15;
+			case 16: b == 27 || b == 45;
+			case 27: b == 45;
+			case 17: b == 41;
+			case 18: b == 47;
+			case 20: b == 21;
+			case 22: b == 46;
+			case 23: b == 24 || b == 40 || b == 41 || b == 53;
+			case 24: b == 40 || b == 53;
+			case 29: b == 31 || b == 44 || b == 49;
+			case 31: b == 44;
+			case 32: b == 33;
+			case 40: b == 41 || b == 53;
+			default: false;
+		};
 	}
 
 	/** 从基础角色 CharData 拷贝进 profile (sub_45B346: しません 路径 / パートナー) */

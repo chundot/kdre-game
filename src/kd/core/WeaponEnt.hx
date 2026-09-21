@@ -1267,7 +1267,7 @@ class WeaponEnt {
 			holder.holdWeapon = false;
 			holder = null;
 		}
-		// +192 = (+80−300)/10 + +190/8 (L74403 区; +80 引信/威力基数近似取引信剩余与 300 的较大值)
+		// +192 = (max(+80,300)−300)/10 + +190/8 (L74401-74403; C 回写 +80=300 钳制, 爆炸后无消费从略)
 		var base80 = fuse > 300 ? fuse : 300;
 		dmg = Std.int((base80 - 300) / 10 + power / 8);
 		kType = (wtype == 13 ? 24 : 16); // 爆炸: type11=16, type13=16+8=24 (C L74404-74406)

@@ -1461,7 +1461,7 @@ class StatePhysicsTest {
 		pa.e.wx = 2400; // 14px
 		pa.brain.aggression = 70;
 		pa.brain.punchPref = 100;
-		pa.brain.throwPref = 0;
+		pa.brain.grabPref = 0;
 		pa.brain.decide();
 		var armedModeOk = pa.brain.mode != 3 && pa.brain.mode != 4;
 		var armedHits = 0;
@@ -1647,7 +1647,7 @@ class StatePhysicsTest {
 		pc.e.wx = 1500; pc.e.wy = 1000; // +5px, |Δy|=0
 		pc.brain.mode = 2;
 		pc.brain.target = pc.e;
-		pc.brain.throwPref = 0;
+		pc.brain.grabPref = 0;
 		pc.brain.aggression = 0;
 		var nearFlip = 0;
 		var nearSwap = 0;
@@ -1680,7 +1680,7 @@ class StatePhysicsTest {
 		pc.f.facing = 1;
 		pc.brain.aggression = 100;
 		pc.brain.punchPref = 100;
-		pc.brain.throwPref = 0;
+		pc.brain.grabPref = 0;
 		var outHits = 0;
 		var outFaceOk = true;
 		for( _ in 0...40 ) {
@@ -1720,7 +1720,7 @@ class StatePhysicsTest {
 		pd.e.wy = 1000; pd.e.wz = 0;
 		pd.brain.mode = 2;
 		pd.brain.target = pd.e;
-		pd.brain.throwPref = 0;
+		pd.brain.grabPref = 0;
 		pd.brain.aggression = 0;
 		pd.brain.holdABLeft = 0;
 		pd.brain.decideTimer = 99;

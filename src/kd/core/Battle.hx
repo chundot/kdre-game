@@ -439,10 +439,15 @@ class Battle {
 		f.heldWeapon = w;
 		f.holdWeapon = true;
 		f.pickups += f.hasSkill(0x88) ? 2 : 1; // +598 拾取计数 (sub_41E5C9 L21056; 特技0x88 双倍)
+		// 接器动量 (L21551-21577): 逐轴非零门 — 空中 → velX+=wvx/velY+=wvy 且 velZ=0+gravity=30;
+		// 地面 → bufX=wvx decX=-wvx/10 / bufY=wvy decY=-wvy/10 (接后滑行)
 		if( aerial ) {
-			f.velX += Std.int(w.vx / 2); // 动量吸收 (L21551-21577 近似)
+			if( w.vx != 0 ) { f.velX += w.vx; f.velZ = 0; f.gravity = 30; }
+			if( w.vy != 0 ) { f.velY += w.vy; f.velZ = 0; f.gravity = 30; }
 			kd.res.SoundBank.playSe("Tsukami");
 		} else {
+			if( w.vx != 0 ) { f.bufX = w.vx; f.decX = -Std.int(w.vx / 10); }
+			if( w.vy != 0 ) { f.bufY = w.vy; f.decY = -Std.int(w.vy / 10); }
 			f.setState(Aids.PICKUP_WEAPON);
 			kd.res.SoundBank.playSe("WeaponGet");
 		}
@@ -788,8 +793,9 @@ class Battle {
 	function detectAttacks() {
 		for( atk in fighters ) {
 			if( atk.gone() ) continue;
-			var ab = atk.attackBox();
-			if( ab == null ) continue;
+			var allHit = atk.fieldHit(); // +249: 96 爆气 t60-74 全场必中 (sub_443B2A L38306 旁路)
+			var ab = allHit ? null : atk.attackBox();
+			if( ab == null && !allHit ) continue;
 			for( tgt in fighters ) {
 				if( tgt == atk || tgt.gone() ) continue;
 				if( atk.heldBy == tgt || atk.holding == tgt ) continue; // 118/120 +453[攻槽]=-1 (33500/33859)
@@ -809,15 +815,16 @@ class Battle {
 				}
 				if( tgt.team == atk.team && !friendlyFire ) continue; // 同队不伤 (みかたどうし OFF)
 				if( tgt.invuln > 0 ) continue;
-				// 2.5D 纵深容差: |Δwy|/100 ≤ 攻方 +250 (38308-38319; 出招公共段默认 5, 部分招 6..12)
-				var dwy = Math.abs(atk.wy - tgt.wy);
-				if( dwy > atk.attackDepth * 100 ) continue;
-				var hb = tgt.hurtBox();
+				var hb = tgt.hurtBox(); // 守方受击框全零 = 不命中 (C 38304, +249 之前先行判定)
 				if( hb == null ) continue;
-				if( intersect(ab, hb) ) {
-					if( !claimHit(atk, tgt) ) continue;
-					applyHit(atk, tgt);
+				if( !allHit ) {
+					// 2.5D 纵深容差: |Δwy|/100 ≤ 攻方 +250 (38308-38319; 出招公共段默认 5, 部分招 6..12)
+					var dwy = Math.abs(atk.wy - tgt.wy);
+					if( dwy > atk.attackDepth * 100 ) continue;
+					if( !intersect(ab, hb) ) continue;
 				}
+				if( !claimHit(atk, tgt) ) continue;
+				applyHit(atk, tgt);
 			}
 		}
 	}
@@ -1071,25 +1078,37 @@ class Battle {
 			// 151/152 (KD.exe.c L29696-29730): 151=腿+腿×跳/200; 152=1.2×拳+拳×跳/100
 			case Aids.JUMP_GUILLOTINE: f.kickVal() + Std.int(f.kickVal() * f.jmpVal() / 200);
 			case Aids.JUMP_ELBOW: Std.int(f.punchVal() * 6 / 5) + Std.int(f.punchVal() * f.jmpVal() / 100);
-			// 其余特技招: 无 +240 记录, 拳系按拳/踢系按踢 (近似)
-			case 97, 160, 187, 200: f.punchVal();
-			// 85 合体绝招: +254=1 防御减半已走 dmgMode; +240 按领队流派取主属性×3 (TY4 取 agility, 近似)
-			case Aids.COMBINE_ATTACK: switch( f.type ) {
+			// 97 J·スルー tick1 (case 0x61 L31757-31784): 空中 拳·敏·跳/10000+拳 (+248=2); 地面 拳·敏/200+拳 (+248=3)
+			case 97: air
+				? Std.int(f.punchVal() * f.aglVal() * f.jmpVal() / 10000) + f.punchVal()
+				: Std.int(f.punchVal() * f.aglVal() / 200) + f.punchVal();
+			case 160: Std.int(f.punchVal() / 3); // 0xA0 tick1 (L30304-30309): +240=拳/3, +244=-120
+			// 187 冲刺翻滚撞墙 tick1 (0xBB L33135-33144): 1.5·拳 + 敏·拳·跳/10000 + (入招时奔跑tick+436)·拳/180
+			case 187: Std.int(f.punchVal() * 3 / 2)
+				+ Std.int(f.aglVal() * f.punchVal() * f.jmpVal() / 10000)
+				+ Std.int(f.stateArg0 * f.punchVal() / 180);
+			case 200: 0; // 0xC8 合体瞬移 (L34307-34333): 无 +240 — 伤害在后续 SA=50 合体链
+			// 85 合体绝招 tick61 (L28395-28620): 三属性取领队+伙伴均值; TY1→3×拳 TY2→3×腿 TY3→3×投
+			// TY4/无流派 → 拳+腿+投之和 (无 ×3); +254=1 防御减半已走 dmgMode
+			case Aids.COMBINE_ATTACK: {
+				var p = f.partnerTarget != null ? f.partnerTarget : f;
+				var pv = Std.int((f.punchVal() + p.punchVal()) / 2);
+				var kv = Std.int((f.kickVal() + p.kickVal()) / 2);
+				var tv = Std.int((f.thwVal() + p.thwVal()) / 2);
+				switch( f.type ) {
+					case 1: pv * 3;
+					case 2: kv * 3;
+					case 3: tv * 3;
+					default: pv + kv + tv;
+				}
+			}
+			// 84 追踪飞踢 tick1 +240 (L28277-28302): 飞行者自身属性, TY1→3×拳 TY2→3×腿 TY3→3×投
+			// TY4/无流派 → 拳+腿+投之和
+			case Aids.COMBINE_FLY: switch( f.type ) {
 				case 1: f.punchVal() * 3;
 				case 2: f.kickVal() * 3;
 				case 3: f.thwVal() * 3;
-				case 4: f.aglVal() * 3;
 				default: f.punchVal() + f.kickVal() + f.thwVal();
-			}
-			// 84 追踪飞踢 (sub_426990 tick1 +240): TY1→3×拳 TY2→3×踢 TY3→3×投 其他→拳踢投合计
-			case Aids.COMBINE_FLY: {
-				var src = f.throwFrom != null ? f.throwFrom : f;
-				switch( src.type ) {
-					case 1: src.punchVal() * 3;
-					case 2: src.kickVal() * 3;
-					case 3: src.thwVal() * 3;
-					default: src.punchVal() + src.kickVal() + src.thwVal();
-				}
 			}
 			case Aids.RYUBI_KICK: f.kickVal() + Std.int(f.kickVal() * f.jmpVal() / 200);
 			case Aids.ACTION_STOMP_RAPID: Std.int(f.kickVal() * 12 / 10) + Std.int(f.kickVal() * f.jmpVal() / 200);
@@ -1119,6 +1138,7 @@ class Battle {
 			// 135 痉挛体撞人自带攻击数据 (28011-28016): +240=10, +248=2 (hitType 已映射); 89 无此块 → 4×0/def
 			case 135: 10;
 			case 89: 0;
+			case Aids.SPIN_DOWN: 30; // 17 撞墙反弹 tick1 +240=30 直写 (+255=0 不可防走 noGuard)
 			// 专用投本体 90/93/101 无 +240 (伤害走 sub_41261C 直扣/受害侧), 不经命中管线
 			case 90, 93, 101, 103, 105, 107, 110, 111, 115, 117, 119, 121: 0;
 			case 104, 106: 0;
@@ -1126,8 +1146,10 @@ class Battle {
 			// 169 人体弹: 对第三方威力 = +240 (tick1=+242, 每 tick +1, 31263/31305; 落地自伤另用 +242)
 			case 169: f.projAtk > 0 ? f.projAtk : f.punchVal();
 			// 142 武器拳 (27438-27468): 基数 = type1?拳:+508 (+空中×跳/250), ×威力词/100+50, type1 ÷2
-			// 170/174/175 武器横扫/上挑/下砸 — +240 写入点未核, 用 142 式近似
-			case 142, 170, 174, 175: weaponStrikePower(f);
+			case 142: weaponStrikePower(f);
+			// 170/174/175 棒类技 tick1 (31312-31459): 基数恒 +508 (+冲刺+237→敏/250 +空中+392→跳/250),
+			// ×威力词/100+50 后按招分档: 170÷2 / 174÷1 / 175÷3
+			case 170, 174, 175: poleStrikePower(f);
 			case 176: f.weaponVal() > 0 ? f.weaponVal() : f.punchVal();
 			// 143/171..198 投掷变体前段 (27696-27701): +240 = 威力词×+508/100 (弹伤害在掷出时另算)
 			case 143, 171, 172, 173, 180, 183, 184, 185, 186, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198:
@@ -1264,6 +1286,18 @@ class Battle {
 		return t == 1 ? Std.int(d / 2) : d;
 	}
 
+	/** 170/174/175 棒类武器技威力 (L31312-31459): 基数恒 +508 不分武器类型,
+	 * +237 冲刺 +base×敏/250、+392 空中 +base×跳/250; ×威力词/100+50 后 170÷2/174÷1/175÷3。 */
+	function poleStrikePower(f:Fighter):Int {
+		var w = f.heldWeapon;
+		var base = f.weaponVal();
+		if( f.dashFlag ) base += Std.int(f.aglVal() * base / 250);
+		if( f.airborne ) base += Std.int(f.jmpVal() * base / 250);
+		if( w == null ) return base;
+		var d = Std.int(base * w.power / 100) + 50;
+		return f.actionId == 170 ? Std.int(d / 2) : f.actionId == 175 ? Std.int(d / 3) : d;
+	}
+
 	/** 连打/多段系段首 memset 判定 (145 变体差近似取默认周期)。仅当本 tick 提交机推进过
 	 * (冻结中段机停 L12652, memset 不执行); 置 armed 的时点在 tickBattle 统一扫, 命中时消耗。 */
 	function isMemsetTick(atk:Fighter):Bool {
@@ -1319,7 +1353,8 @@ class Battle {
 	 * 击飞类型 (a3+4 = 攻方 +248, 命中时随攻击数据传给受害者分派表; 逐招锚点见 docs/logic.md §3.6)。
 	 * C 机制 = 每个带攻击判定的招在自己 case 的 tick1 初始化段写自己的类型值 (123/127 每 tick 写 0,
 	 * 25779-25795/26150-26155), 提交层无复位 (2026-09 全量核查, 补齐 docs 391 行遗漏写点):
-	 *   0 = 123/124/127/128/132/133/139/142/157/162/174/175/176/178/179/181/198/200/88;
+	 *   0 = 123/124/127/128/132/133/139/142/143/157/162/174/175/176/178/179/181/198/200/88
+	 *       + 投掷变体共享组 171/172/173/180/183/184/185/186/189..197 (L27672-27702);
 	 *   1 = 131/134/140/141/146/147/149/150/151/154(BO2/3→12)/84/163/167/169;
 	 *   2 = 129/130/135/61/89/161/187, 159(TY3→3), 164(条件→3), 97(空中 2/地面 3);
 	 *   3 = 125/126(BO2/3→0)/155/165/158;
@@ -1351,8 +1386,9 @@ class Battle {
 			case 204: atk.stateArg0 == 2 ? 3 : 2;
 			case 206: 0;
 			case 144, 145, 148, 160, 168, 170, 177, 188: -1;
-			// 武器投掷变体前段 +248=1 近似 (C 写点未逐项核; 142/174/175/198 已在上方 0 组, 弹伤害走 +195=5)
-			case 143, 171, 172, 173, 180, 183, 184, 185, 186, 189, 190, 191, 192, 193, 194, 195, 196, 197: 1;
+			// 武器投掷变体前段共享落合 case (L27672-27702): +248=0 统一 (143/171/172/173/180/183-186/189-198);
+			// 弹伤害走武器对象 +195=5 另算
+			case 143, 171, 172, 173, 180, 183, 184, 185, 186, 189, 190, 191, 192, 193, 194, 195, 196, 197: 0;
 			case 166: atk.animTick >= 22 ? 2 : -1;
 			// 连打: tick1 写 +248=255(连打) → 前段无停顿/轻击分级; 收尾重击相位起写 0
 			// (181 末窗 22/25/23/25; 182 +248=0 相位: TY0 F21@22, TY1 F25@20, TY2 F25@23, TY3 F28@23; 持械 F209@17, 35159)

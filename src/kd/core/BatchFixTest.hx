@@ -3084,7 +3084,7 @@ class BatchFixTest {
 			cpu.wx = 1000; enemy.wx = 2400;
 			cpu.holdWeapon = true; cpu.heldWeapon = new WeaponEnt(b);
 			cpu.actionId = Aids.IDLE;
-			brain.aggression = 70; brain.punchPref = 100; brain.throwPref = 0;
+			brain.aggression = 70; brain.punchPref = 100; brain.grabPref = 0;
 			brain.mode = 2; brain.target = enemy;
 			var armedHit = false;
 			for( i in 0...80 ) {
@@ -3149,7 +3149,7 @@ class BatchFixTest {
 			cpu.holdWeapon = false; cpu.heldWeapon = null;
 			enemy.wx = 1300; enemy.wy = 1000;
 			brain.mode = 2; brain.target = enemy;
-			brain.throwPref = 0; brain.aggression = 0; brain.holdABLeft = 0; brain.dashCooldown = 0;
+			brain.grabPref = 0; brain.aggression = 0; brain.holdABLeft = 0; brain.dashCooldown = 0;
 			var closeFlip = 0;
 			var closeSteer = 0;
 			for( i in 0...8 ) {
@@ -3179,7 +3179,7 @@ class BatchFixTest {
 			enemy.actionId = Aids.HELD_FRONT;
 			enemy.wy = 1000; enemy.wz = 0;
 			brain.mode = 2; brain.target = enemy;
-			brain.throwPref = 0; brain.aggression = 0;
+			brain.grabPref = 0; brain.aggression = 0;
 			brain.holdABLeft = 0; brain.dashCooldown = 0; brain.decideTimer = 99;
 			Battle.inputLock = false;
 			var downFlip = 0;

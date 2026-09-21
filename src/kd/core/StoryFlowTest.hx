@@ -2,6 +2,8 @@ package kd.core;
 
 import kd.core.StoryData.StoryProfile;
 
+@:access(kd.core.StoryData)
+
 /** 最终章纯数据自检：特殊编成、TigerDemo03 分支与通关元数据。 */
 class StoryFlowTest {
 	public static function run():{ ok:Bool, checks:Int } {
@@ -44,6 +46,26 @@ class StoryFlowTest {
 			expect(S.pitCount > 6); // 保证再次开打走 setup 1 (双虎兄弟)
 			S.profiles[0].level = 10; S.profiles[1].level = 20; S.clearCount = 254; S.completeEnding();
 			expect(S.round == 0 && S.clearCount == 255 && S.enemyBaseLevel == 15);
+
+			// sub_45948C 生成式手算基准 (name=あああああ → SJIS [0x82,0xA0]×5, blood=1, 6/15):
+			// v6 = 10 + 130·101010101 + 160·1010101010 = 174747474740 → int32 → -1346184396 → abs 1346184396
+			// 基础 204/31/33/27/37/35/44/89/56/36 → type0 拳踢投+10 → v9=2 补偿 +5(半 2)
+			var gp = new StoryProfile();
+			gp.name = "あああああ"; gp.blood = 1; gp.month = 6; gp.day = 15;
+			S.generate(gp);
+			expect(gp.hp == 209 && gp.punch == 46 && gp.kick == 48 && gp.thw == 42);
+			expect(gp.weapon == 37 && gp.wt == 35 && gp.rev == 49 && gp.agl == 91 && gp.jmp == 58 && gp.def == 38);
+			expect(gp.typeId == 0 && gp.faceId == 20 && gp.level == 1);
+			expect(gp.growthRate.join(",") == "11,19,18,16,16,15,8,8,11,9"); // 基准 [11,14,13,11,16,15,8,8,11,9] + type0 → idx1/2/3+5
+			// v14..17 = 2/8/3/7 → Σ%4=0 → v9=2; k0=55%72+1=56, k1=2837%72+1=30, 无冲突
+			expect(gp.specials.join(",") == "56,30,0");
+			// 隐藏名 よこよこ (L46505-46533)
+			var gh = new StoryProfile();
+			gh.name = "よこよこ"; S.generate(gh);
+			expect(gh.level == 19 && gh.hp == 255 && gh.punch == 99 && gh.specials.join(",") == "1,3,0");
+			// 特技互斥谓词 sub_47744C: 同值/同群(0x10+0x1B 同群3)/(1,22) 显式对 冲突; (1,20) 不冲突
+			expect(StoryData.skillConflict(5, 5) && StoryData.skillConflict(0x10, 0x1B) && StoryData.skillConflict(1, 22));
+			expect(!StoryData.skillConflict(1, 20) && !StoryData.skillConflict(0, 255));
 		} catch( e:Dynamic ) ok = false;
 		S.profiles = oldProfiles; S.teams = oldTeams; S.points = oldPoints; S.battles = oldBattles; S.battleIdx = oldBattleIdx;
 		S.round = oldRound; S.pitCount = oldPit; S.clearCount = oldClear; S.enemyBaseLevel = oldBase;

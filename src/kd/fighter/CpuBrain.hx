@@ -39,9 +39,11 @@ class CpuBrain {
 	var decideTimer:Int = 0;      // +140 决策倒计时
 	var guardCount:Int = 0;       // +136 对峙防御计数
 	var aggression:Int = 20;      // +86 攻击性
-	var punchPref:Int = 50;       // +103 拳偏好%
-	var throwPref:Int = 25;       // +106 投技偏好% (近似, 原版按 投/(投+武) )
-	var pickupProb:Int = 50;      // +107 捡道具概率%
+	var punchPref:Int = 50;       // +95 拳偏好%
+	var grabPref:Int = 25;        // 抓投尝试% (复刻设计值; C 走近抓投门=目标反击技+50%, 非 +98)
+	var weaponThrowPref:Int = 0;  // +98 持械投出偏好 (rand%1000 门, L22002)
+	var throwSkillArmed:Bool = false; // +88≠0 等价: 持投掷系特技 (C 位域 (2·B)|A)
+	var pickupProb:Int = 50;      // +99 捡道具概率%
 	var holdABLeft:Int = 0;       // +155/156: A+B 按住剩余 tick (3=短 8=长)
 	var dashCooldown:Int = 0;     // 冲刺攻击后摇 (原版由相位寄存器清零节流)
 	var walkAnchor:Float = 0;     // 卡住检测锚点
@@ -120,20 +122,36 @@ class CpuBrain {
 		initPersonality();
 	}
 
-	/** 人格生成 (sub_41F712 21720 摘要): 攻击性/拳腿偏好按特技与属性加权 */
+	/** 人格生成 (sub_41F712 21720-21865): 攻击性/拳腿/武器偏好按特技与属性加权 */
 	function initPersonality() {
 		var f = fighter;
+		// +88 (21799-21818): 投掷系特技位域 (2·B)|A — 任一しゅーと系即非零 (持械时走特技投, 不走 +98 掷骰)
+		throwSkillArmed = f.hasSkill(0x1D) || f.hasSkill(0x1E) || f.hasSkill(0x1F) || f.hasSkill(0x2C)
+			|| f.hasSkill(0x31) || f.hasSkill(0x32) || f.hasSkill(0x33) || f.hasSkill(0x34)
+			|| f.hasSkill(0x3C) || f.hasSkill(0x3D) || f.hasSkill(0x3E) || f.hasSkill(0x3F)
+			|| f.hasSkill(0x40) || f.hasSkill(0x41) || f.hasSkill(0x42) || f.hasSkill(0x43)
+			|| f.hasSkill(0x44) || f.hasSkill(0x45);
+		// +86 (21819-21826): 20 + 50·(0x1C || +88 || 0x20 || 0x21)
 		aggression = 20;
-		if( f.hasSkill(0x1C) || f.hasSkill(0x17) || f.hasSkill(0x18) || f.hasSkill(0x20) || f.hasSkill(0x21) )
-			aggression += 50; // 投掷/冲刺/武器特技 → 攻击性 70
+		if( f.hasSkill(0x1C) || throwSkillArmed || f.hasSkill(0x20) || f.hasSkill(0x21) )
+			aggression += 50;
+		// +86 武器侧修正 (21827-21832): 用原始属性 (加权块之前) — 武器均值弱于徒手且跌破 20 时压差值
+		var wAvg = Std.int((f.weapon + f.wt) / 2), mAvg = Std.int((f.punch + f.kick) / 2);
+		if( wAvg - mAvg + aggression < 20 ) aggression += wAvg - mAvg;
+		// 注: 原版 Boss 形态 1-3/TY4 攻击性归零 (21833-21835); 复刻故事 Boss 仍走本脑, 不归零避免死板
 		var punch = f.punch, kick = f.kick;
 		if( f.hasSkill(1) || f.hasSkill(0x16) ) kick *= 2;      // 腿特技 ×2
 		if( f.hasSkill(2) || f.hasSkill(0x12) ) punch *= 2;     // 拳特技 ×2
 		punchPref = Std.int(100 * punch / Math.max(1, punch + kick));
 		if( f.bossType == 1 ) punchPref = 100; // Boss 形态 1 → 全拳
-		// 注: 原版 Boss 形态攻击性归零 (脚本化, sub_41F712); 复刻故事 Boss 仍走本脑, 不归零避免死板
-		// 拾取概率: 50 固定 (原版 +107; 0x88 是效果量 ×2 非概率, 2026-09 勘正)
-		pickupProb = 50;
+		// +99 捡道具概率 = 50 + 50·ability(0x88) (21844) — 0x88 既乘效果量也提概率
+		pickupProb = f.hasSkill(0x88) ? 100 : 50;
+		// +97/+98 (21850-21861): w=max(武器+508,1) t=max(武投+510,1);
+		// 挥技(0x1C || +87:0x20||0x21)→w×3, +88→t×3; +97=100w/(w+t), +98=100−+97
+		var wv = f.weapon > 0 ? f.weapon : 1, tv = f.wt > 0 ? f.wt : 1;
+		if( f.hasSkill(0x1C) || f.hasSkill(0x20) || f.hasSkill(0x21) ) wv *= 3;
+		if( throwSkillArmed ) tv *= 3;
+		weaponThrowPref = 100 - Std.int(100 * wv / (wv + tv));
 	}
 
 	public function tick() {
@@ -673,6 +691,14 @@ class CpuBrain {
 			return;
 		}
 
+		// 持械投武器掷骰 (21987-22009): 持械在屏内 → !+88 且 rand%1000 ≤ +98 按 B 投出;
+		// +88 投掷特技持有者走特技投变体链 (armedKick→kickThrowVariant), 不进本掷骰
+		if( f.holdWeapon && !throwSkillArmed && Rnd.n(1000) <= weaponThrowPref ) {
+			inp.pressedB = true;
+			inp.bDown = true;
+			return;
+		}
+
 		// 攻击执行 (§7.4-4); 距离阈值 ~20px = 拳框前伸 26.9px − 受击框半宽 8px (无角色推挤, 贴脸会穿框)
 		if( dist > 128 || Math.abs(dy) > 44 ) {
 			// 远距: 10%/tick 冲刺攻击 (相位 1=A+B 3 tick / 2=8 tick; C 19196-19209)
@@ -742,7 +768,7 @@ class CpuBrain {
 			}
 			if( mode != 3 && dist >= 4 ) {
 				var closeCounter = t.hasSkill(0x14) || t.hasSkill(0x15) || t.hasSkill(0x22);
-				if( (closeCounter && Rnd.chance(0.5)) || (!closeCounter && r2 * 100 < throwPref) ) {
+				if( (closeCounter && Rnd.chance(0.5)) || (!closeCounter && r2 * 100 < grabPref) ) {
 					inp.pressedA = true;
 					inp.aDown = true;
 					inp.cDown = true;
@@ -756,10 +782,10 @@ class CpuBrain {
 			return;
 		}
 		// 走近抓投 A+C (19427-19429: mode≠3, 400≤|Δx|<1600, |Δy|<500;
-		// 目标有反击技 +99 时 50%/tick, 否则沿用投技偏好)
+		// 目标有反击技时 50%/tick; 无反击技分支为复刻设计值 grabPref)
 		if( mode != 3 && dist >= 4 && dist < 16 ) {
 			var counter = t.hasSkill(0x14) || t.hasSkill(0x15) || t.hasSkill(0x22);
-			if( (counter && Rnd.chance(0.5)) || (!counter && r2 * 100 < throwPref) ) {
+			if( (counter && Rnd.chance(0.5)) || (!counter && r2 * 100 < grabPref) ) {
 				setJoystickToward(inp, toward);
 				inp.pressedA = true;
 				inp.aDown = true;

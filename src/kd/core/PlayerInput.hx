@@ -50,14 +50,16 @@ class PlayerInput {
 	var prevRight = false;
 	var prevUp = false;
 	var prevDown = false;
-	var lastDirKey = 0;   // 1=左 2=右
-	var lastDirTick = 0;
+	// 双击冲刺状态机 (C 10610-10760, +416..422): st 0=空/1=首按中/2=松开后待二击;
+	// hold=同向按住计时(+417, ≥10 视为长按重置), rel=松开计时(+418, >10 归零),
+	// st2 内同向再按 → 触发 (+416=255)
+	var dashStX = 0; var dashDirX = 0; var dashHoldX = 0; var dashRelX = 0;
 	public var dashed = false;
 	public var dashedDir = 0;
-	public var dashDown = false;
-	var lastDownTick = 0;
-	public var dashUp = false;   // +420 上双击 (与 +419 下同式 1/2/-1 状态机, L11055 消费: 0x22→94 / 0x27→96)
-	var lastUpTick = 0;
+	public var dashDown = false; // +419 下双击
+	var dashStDn = 0; var dashHoldDn = 0; var dashRelDn = 0;
+	public var dashUp = false;   // +420 上双击 (L11055 消费: 0x22→94 / 0x27→96)
+	var dashStUp = 0; var dashHoldUp = 0; var dashRelUp = 0;
 
 	public var tick = 0;
 
@@ -129,52 +131,40 @@ class PlayerInput {
 		left = l; right = r; up = u; down = d;
 		aDown = a; bDown = b; cDown = c; startDown = st;
 
-		// 双击冲刺: 同一方向键在 14 tick 内连续按下 2 次
+		// 双击冲刺 (C 10610-10760): 短按(<10t)→松开→st2 窗内(≤10t)同向再按 = 触发;
+		// 按住 ≥10t 长按重置 — 与旧「14t 内两按」不同: 长按后速按/慢速两按都不算
 		dashed = false;
-		if( pressedLeft ) {
-			if( lastDirKey == 1 && (tick - lastDirTick) <= 14 ) {
-				dashed = true;
-				dashedDir = 1;
-				lastDirKey = 0;
-			} else {
-				lastDirKey = 1;
-				lastDirTick = tick;
-			}
-		} else if( pressedRight ) {
-			if( lastDirKey == 2 && (tick - lastDirTick) <= 14 ) {
-				dashed = true;
-				dashedDir = 2;
-				lastDirKey = 0;
-			} else {
-				lastDirKey = 2;
-				lastDirTick = tick;
-			}
-		} else if( tick - lastDirTick > 14 ) {
-			lastDirKey = 0;
+		if( pressedLeft || pressedRight ) {
+			var dk = pressedLeft ? 1 : 2;
+			if( dashStX == 2 && dashDirX == dk ) { dashed = true; dashedDir = dk; }
+			dashStX = 1; dashDirX = dk; dashHoldX = 0; dashRelX = 0;
+		} else if( dashStX == 1 ) {
+			if( l || r ) { if( ++dashHoldX >= 10 ) dashStX = 0; }
+			else { dashStX = 2; dashRelX = 0; }
+		} else if( dashStX == 2 && ++dashRelX > 10 ) {
+			dashStX = 0;
 		}
 
 		dashDown = false;
 		if( pressedDown ) {
-			if( (tick - lastDownTick) <= 14 ) {
-				dashDown = true;
-				lastDownTick = 0;
-			} else {
-				lastDownTick = tick;
-			}
-		} else if( tick - lastDownTick > 14 ) {
-			lastDownTick = 0;
+			if( dashStDn == 2 ) dashDown = true;
+			dashStDn = 1; dashHoldDn = 0; dashRelDn = 0;
+		} else if( dashStDn == 1 ) {
+			if( d ) { if( ++dashHoldDn >= 10 ) dashStDn = 0; }
+			else { dashStDn = 2; dashRelDn = 0; }
+		} else if( dashStDn == 2 && ++dashRelDn > 10 ) {
+			dashStDn = 0;
 		}
 
 		dashUp = false;
 		if( pressedUp ) {
-			if( (tick - lastUpTick) <= 14 ) {
-				dashUp = true;
-				lastUpTick = 0;
-			} else {
-				lastUpTick = tick;
-			}
-		} else if( tick - lastUpTick > 14 ) {
-			lastUpTick = 0;
+			if( dashStUp == 2 ) dashUp = true;
+			dashStUp = 1; dashHoldUp = 0; dashRelUp = 0;
+		} else if( dashStUp == 1 ) {
+			if( u ) { if( ++dashHoldUp >= 10 ) dashStUp = 0; }
+			else { dashStUp = 2; dashRelUp = 0; }
+		} else if( dashStUp == 2 && ++dashRelUp > 10 ) {
+			dashStUp = 0;
 		}
 	}
 
@@ -232,12 +222,11 @@ class PlayerInput {
 		dashed = false;
 		dashDown = false;
 		dashUp = false;
-		// 双击追踪器必须一并清: READY/结算锁期间 reset 每 tick 跑,
+		// 双击状态机必须一并清: READY/结算锁期间 reset 每 tick 跑,
 		// 不清则按住的键每 tick 产生伪边沿 → 解锁当 tick 误判第二击 = 冲刺
-		lastDirKey = 0;
-		lastDirTick = 0;
-		lastDownTick = 0;
-		lastUpTick = 0;
+		dashStX = 0; dashDirX = 0; dashHoldX = 0; dashRelX = 0;
+		dashStDn = 0; dashHoldDn = 0; dashRelDn = 0;
+		dashStUp = 0; dashHoldUp = 0; dashRelUp = 0;
 		prevLeft = false;
 		prevRight = false;
 		prevUp = false;
