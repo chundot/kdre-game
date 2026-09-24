@@ -15,10 +15,12 @@ import kd.core.Rnd;
  * - 冲刺攻击 (+155 相位, 19196-19209): 远距 |Δx|>128 或 |Δy|>44 时 10%/tick 发动,
  *   A+B 按住 3 tick (短/短跳) 或 8 tick (长/满跳); 跳起当 tick 剩余按住键被空中分派消费成跳攻 (27/28)。
  * - 模式 3 捡武器 (sub_41FE85): 空手选躺地武器, type-12 仅 0x85; 到达 ≤7 格/5 纵深/3 高按 A。
- * - 合体技邀请 (18964-18975): UseCombineMove 开时 ~10%/tick Select+A 或 Select+B。
+ * - 合体技邀请 (18964-18975): redecide 节拍 (C +132=150..449 tick) 到期掷 10%,
+ *   BossType2/3 不邀请, 须 UseCombineMove 开 + 有存活同队 CPU 同伴 (sub_4666C5>0)
+ *   + 空手/未举/未被举/未持人 → Select+A(举起) 或 Select+B(抱住)。
  * - 坑格反向 (7.4-5): 前进一格 isPitCell 则反向推杆。
- * - 对峙防御 (19034-19049): 目标无敌/持械/非防御态 50% 弃守/无第三方威胁 → 计数清零,
- *   否则按住 C; ≥120 摇杆抖动破僵局。这是 AI 防御的唯一来源。
+ * - 对峙防御 (19033-19047): 条件全在自身 — 自身无敌/持械/(非防御态 50% 弃守)/自身无威胁
+ *   → 计数清零, 否则按住 C; ≥120 摇杆抖动破僵局。敌 91/162 蓄力威胁经 sub_41BB24 特判。
  * - 技能招式不经 AI 特判: 123/124 出口按特技自动升级 (0x2E→181 马赫腿 / 2→145 / 0x2F→182 等,
  *   11871-11876/11186-11204), AI 只需按偏好出拳/踢; 奔跑态 A/B 出冲刺技 (11300-11323)。
  *   因此 CPU "使不出技能" 的旧症结 = 贴身才按 A/B 永远走不进远端升级分支 — 由中远距离出招修复。
@@ -34,6 +36,8 @@ class CpuBrain {
 	public var combineFocus:Null<Fighter> = null; // AI+128 合体邀请对象 (sub_46622B)
 	public var combineTimer:Int = 0;              // AI+132 邀请剩余 tick (C 写 600)
 	public var combineKind:Int = 0;               // 1=举起(mode6) 2=抱住(mode7)
+	var combineCd:Int = 0;                        // 合体邀请掷骰周期 (C +132 redecide 节拍 150..449, 非逐 tick)
+	var combineBackoff:Bool = false;              // mode7 回退滞回位 (8px 边界防逐 tick 换向)
 	var targetItem:Null<{ x:Float, y:Float, z:Int, type:Int, age:Int }> = null; // 模式 4 拾取目标道具
 	var targetWeapon:Null<WeaponEnt> = null; // +80 模式 3 目标武器 (sub_41FE85)
 	var decideTimer:Int = 0;      // +140 决策倒计时
@@ -46,6 +50,7 @@ class CpuBrain {
 	var pickupProb:Int = 50;      // +99 捡道具概率%
 	var holdABLeft:Int = 0;       // +155/156: A+B 按住剩余 tick (3=短 8=长)
 	var dashCooldown:Int = 0;     // 冲刺攻击后摇 (原版由相位寄存器清零节流)
+	var dashLatchT:Int = 0;       // +84→+416==255 闩保持窗 (≤10t 松开期, C L10638-10688)
 	var walkAnchor:Float = 0;     // 卡住检测锚点
 	var walkTicks:Int = 0;
 	var stuckTicks:Int = 0;       // 脱困动作剩余 tick (§7.4-6 卡住复位近似: 跳越障/纵向绕行)
@@ -122,8 +127,8 @@ class CpuBrain {
 		initPersonality();
 	}
 
-	/** 人格生成 (sub_41F712 21720-21865): 攻击性/拳腿/武器偏好按特技与属性加权 */
-	function initPersonality() {
+	/** 人格生成 (sub_41F712 21720-21865): 攻击性/拳腿/武器偏好按特技与属性加权; 95 变身双向重掷 */
+	public function initPersonality() {
 		var f = fighter;
 		// +88 (21799-21818): 投掷系特技位域 (2·B)|A — 任一しゅーと系即非零 (持械时走特技投, 不走 +98 掷骰)
 		throwSkillArmed = f.hasSkill(0x1D) || f.hasSkill(0x1E) || f.hasSkill(0x1F) || f.hasSkill(0x2C)
@@ -173,10 +178,14 @@ class CpuBrain {
 		inp.pressedSelect = false;
 		inp.aDown = inp.bDown = inp.cDown = false;
 		inp.dashed = false;
+		// +416==255 闩的 CPU 侧 +84 写源 (C L22132-22145): 触发后保持 ≤10 tick 松开窗,
+		// 供 RUN/188 态 0x36→188 / 0x19→167 消费 (L10837-11095)
+		if( dashLatchT > 0 && --dashLatchT == 0 ) inp.dashLatched = false;
 		// 摇杆同样逐 tick 重写 (sub_4181B5 每 tick 生成摇杆+按钮): 残留旧方向位 → 目标换边后
 		// left/right 同按 dx=0, 走不动且起跳 velX=150*0=0 (原地循环跳攻)
 		inp.left = inp.right = inp.up = inp.down = false;
 		if( dashCooldown > 0 ) dashCooldown--;
+		if( combineCd > 0 ) combineCd--;
 
 		pfTick++;
 		evalPendingJump();
@@ -311,14 +320,15 @@ class CpuBrain {
 		navigate(inp);
 	}
 
-	/** 对峙防御 (19034-19049, 每 tick): AI 按住 C 的唯一来源 */
+	/** 对峙防御 (sub_4181B5 L19033-19047, 每 tick): AI 按住 C 的唯一来源。
+	 *  条件全在自身 (a1+124=fighter+132=自身指针, 2026-10 勘正旧记"目标") — 自身无敌/持械/
+	 *  (50%掷骰 && 自身非防御态)/自身未被威胁 → +136 清零; 否则 ++ 且 +145(C)=1。
+	 *  敌蓄力 91 在 tick37..100 于同纵深线即算威胁 (320000 横距+免朝向)、>100 无条件,
+	 *  162 全段同 — CPU 看到意念拳蓄力来不及打断 → 举盾 (sub_41BB24 L20069-20143)。 */
 	function standoffTick(inp:PlayerInput) {
-		if( target == null || target.gone() ) target = nearestEnemy();
-		var t = target;
-		if( t == null ) { guardCount = 0; return; }
-		if( t.invuln > 0 || t.holdWeapon
-			|| (Rnd.chance(0.5) && t.actionId != Aids.GUARD)
-			|| !threatNear(t) ) {
+		if( fighter.invuln > 0 || fighter.holdWeapon
+			|| (Rnd.chance(0.5) && fighter.actionId != Aids.GUARD)
+			|| !threatNear(fighter) ) {
 			guardCount = 0;
 			return;
 		}
@@ -390,8 +400,8 @@ class CpuBrain {
 				} else if( Math.abs(rdy) > 4 ) {
 					if( rdy > 0 ) inp.down = true else inp.up = true;
 				} else {
+					// 到位只面向队友站立 — 按面朝推杆会挤过队友使 dx 变号逐 tick 换向
 					faceToward(-f.facing);
-					setJoystickToward(inp, fighter.facing);
 				}
 				return true;
 			}
@@ -567,7 +577,7 @@ class CpuBrain {
 					setJoystickToward(inp, axI);
 					// 同主分支: 转向点 X 距离才是可跑直道 — 近转向不冲 (防过冲弹跳)
 					var runRoomI = wpi != null ? Math.abs(wpi.cx - pfSrcCx) * 8 : idist;
-					if( !itemHigher && runRoomI > 40 && Rnd.chance(0.25) ) inp.dashed = true;
+					if( !itemHigher && runRoomI > 40 && Rnd.chance(0.25) ) { inp.dashed = true; inp.dashLatched = true; dashLatchT = 10; }
 				} else if( !itemHigher ) {
 					// 到达道具处，输入拾取 (原版: 奔跑按C, 通常按A)
 					if( f.actionId == Aids.RUN ) { inp.pressedC = true; inp.cDown = true; }
@@ -579,6 +589,11 @@ class CpuBrain {
 
 		var t = target;
 		if( t == null || t.gone() ) return;
+		// C L18945-18956: 接近模式 (*a1==2) 在自身无敌、或目标进入 {91,92,94,82}
+		// (蓄力/合体/やまだ蓄力系) 时 *a1=0 退出 — 不再向目标推杆, 原地对峙;
+		// 复刻 mode0/2 共用接近驱动 → 直接不发摇杆, 防御由 standoffTick 的 cDown 承担
+		if( f.invuln > 0 || t.actionId == Aids.AURA_PUNCH_CHARGE || t.actionId == Aids.CHARGE_PUNCH_CHARGE
+			|| t.actionId == Aids.YAMADA_FLASH || t.actionId == Aids.COMBINE_WAIT ) return;
 		var dx = t.x - f.x;
 		var dist = Math.abs(dx);
 		var toward = dx > 0 ? 1 : (dx < 0 ? -1 : 0);
@@ -635,6 +650,19 @@ class CpuBrain {
 		}
 
 		if( f.actionId == Aids.RUN ) {
+			// C AI 闩触发 (L22132-22145): 奔跑中 0x36(10% 且前方索敌 sub_4655EF≈128px)
+			//   / 0x19(10% 且 167 锚点 sub_457731) → +84=1 ≈ 置 dashLatched
+			if( f.hasSkill(0x36) && Rnd.chance(0.10) && f.battle != null ) {
+				var ne = f.battle.findNearestEnemy(f);
+				if( ne != null && (ne.wx - f.wx) * (f.facing > 0 ? 1 : -1) > 0
+					&& Math.abs(ne.wx - f.wx) <= 12800 && Math.abs(ne.wy - f.wy) <= 12800 ) {
+					inp.dashLatched = true; dashLatchT = 10;
+				}
+			}
+			if( f.hasSkill(0x19) && Rnd.chance(0.10) && f.battle != null
+				&& f.battle.findDashGrabTarget(f) != null ) {
+				inp.dashLatched = true; dashLatchT = 10;
+			}
 			// 奔跑中: 维持分支不吃方向 (11421-11437) — 冲过目标/贴身时急停或出冲刺技
 			var runDir = f.velX > 0 ? 1 : -1;
 			// passed 按目标直线判过头 — 仅无路径回退时生效; 有路径时绕行方向
@@ -682,13 +710,17 @@ class CpuBrain {
 			}
 		}
 
-		// D 键合体技邀请 (18964-18975): UseCombineMove 开时 ~10%/tick Select+A 或 Select+B
-		if( (f.battle != null ? f.battle.comboMove : kd.core.Config.comboMove) && !f.holdWeapon && f.holding == null && Rnd.chance(0.1) ) {
-			inp.pressedSelect = true;
-			if( Rnd.chance(0.5) ) { inp.pressedA = true; inp.aDown = true; }
-			else { inp.pressedB = true; inp.bDown = true; }
-			if( dist >= 10 ) setJoystickToward(inp, axX);
-			return;
+		// D 键合体技邀请 (18964-18975): redecide 节拍掷骰 — C +132 到期整段重掷
+		// (重置 150..449), 非逐 tick 10% (逐 tick 掷会 ~30-75× 过频 → "合体意图太强烈")
+		if( combineCd <= 0 ) {
+			combineCd = 150 + Rnd.n(300);
+			if( canCombineInvite() && Rnd.n(100) < 10 ) {
+				inp.pressedSelect = true;
+				if( Rnd.chance(0.5) ) { inp.pressedA = true; inp.aDown = true; }
+				else { inp.pressedB = true; inp.bDown = true; }
+				if( dist >= 10 ) setJoystickToward(inp, axX);
+				return;
+			}
 		}
 
 		// 持械投武器掷骰 (21987-22009): 持械在屏内 → !+88 且 rand%1000 ≤ +98 按 B 投出;
@@ -721,6 +753,7 @@ class CpuBrain {
 				var runRoom = wp != null ? Math.abs(wp.cx - pfSrcCx) * 8 : dist;
 				if( runRoom > 40 && Rnd.chance(0.25) ) {
 					inp.dashed = true; // 奔跑接近
+					inp.dashLatched = true; dashLatchT = 10; // +84 脉冲 → +416=255 松开窗保持
 				} else if( dist <= 36 && Rnd.chance(0.15) ) {
 					inp.pressedB = true; // 远踢试探 (出口可升级 144/181)
 				}
@@ -1277,18 +1310,25 @@ class CpuBrain {
 		if( fighter.facing > 0 ) inp.left = true else inp.right = true;
 	}
 
-	/** sub_41BB24 (20040-20150): 焦点目标正被威胁 — 攻击态第三方命中帧阶段非收招(+257≠2 等价
-	 *  攻击框活动) 32px 内面朝目标且纵深<+250; 逃走跑 91/162 tick≥37 全图; 或飞近武器 32px 内。 */
+	/** sub_41BB24 (L20069-20143): 判 t 是否被敌方攻击威胁 — 攻击者循环跳过 t 己槽/同队;
+	 *  门 = 敌 +257!=2(收招) 且 (AID≥123 ‖ 91/162); 91 tick>100 恒真/tick<37 跳过,
+	 *  91@37..100 与 162 走 v16=320000 全横距+免朝向仅纵深门; 其余 |Δx|<3200+面朝 t。 */
 	function threatNear(t:Fighter):Bool {
 		for( f in fighter.battle.fighters ) {
 			if( f == t || f.gone() || f.team == t.team ) continue;
 			var aid = f.actionId;
 			if( aid == 91 || aid == 162 ) {
-				if( f.animTick > 36 ) return true;
+				if( aid == 91 ) {
+					if( f.animTick > 100 ) return true;
+					if( f.animTick < 37 ) continue;
+				} else if( f.type == 1 && f.chargeLevel >= 3 && f.animTick >= 10 ) continue;
+				// 162 满蓄 TY1 支 tick≥10 写 +257=2 (L30502) → 收招不算威胁
+				// 蓄力中后段/释放: 横向全图 (v16=320000), 仅余纵深门, 不查面朝
+				if( Math.abs(t.y - f.y) < f.attackDepth ) return true;
 				continue;
 			}
 			if( aid < Aids.ATK_BASE ) continue;
-			if( f.attackBox() == null && !f.fieldHit() ) continue; // +257==2 收招/无攻击框不算威胁
+			if( f.attackBox() == null ) continue; // +257==2 收招/无攻击框不算威胁 (复刻以无框近似 +257 未建模)
 			var dx = t.x - f.x;
 			if( Math.abs(dx) >= 32 ) continue;
 			if( dx != 0 && (dx > 0 ? 1 : -1) != f.facing ) continue;
@@ -1296,8 +1336,13 @@ class CpuBrain {
 			return true;
 		}
 		for( w in fighter.battle.weapons ) {
-			if( w.state != 2 && w.state != 3 ) continue;
-			if( Math.abs(w.x - t.x) < 32 && Math.abs(w.y - t.y) < 32 ) return true;
+			// sub_494209 (72310-72318): 槽有效 && state∈{2飞,7打飞,8爆} && +168 可命中
+			if( !w.active || (w.state != WeaponEnt.FLY && w.state != WeaponEnt.KNOCK && w.state != WeaponEnt.BOOM)
+				|| !w.hitOk ) continue;
+			if( w.thrower == t || w.holder == t ) continue; // unknown_libname_8(+56 持有者) != 目标
+			if( Math.abs(t.wy - w.y) >= 100 * w.kType ) continue; // 纵深 = 100×武器+195
+			if( Math.abs(t.wx - w.x) >= 3200 || Math.abs(t.wz - w.z) >= 3200 ) continue;
+			return true;
 		}
 		return false;
 	}
@@ -1322,7 +1367,22 @@ class CpuBrain {
 		combineFocus = null;
 		combineTimer = 0;
 		combineKind = 0;
+		combineBackoff = false;
 		if( mode == 6 || mode == 7 || mode == 8 ) mode = 2;
+	}
+
+	/** 合体邀请前置门 (18964-18972): BossType2/3 不邀请; byte_4B99C8(=comboMove/mode2/4 禁);
+	 *  sub_4666C5>0 须 ≥1 存活同队 CPU 同伴; 空手/未举人/未被举/未持人。 */
+	function canCombineInvite():Bool {
+		var f = fighter;
+		if( f.bossType == 2 || f.bossType == 3 ) return false;
+		if( f.battle != null ? (!f.battle.comboMove || f.battle.mode == 2 || f.battle.mode == 4)
+			: !kd.core.Config.comboMove ) return false;
+		if( f.holdWeapon || f.holdPartner != null || f.carriedBy != null || f.holding != null ) return false;
+		if( f.battle == null ) return false;
+		for( t in f.battle.fighters )
+			if( t != f && t.team == f.team && !t.gone() && t.brain != null ) return true;
+		return false;
 	}
 
 	/** 忙碌拒绝: 持械/+288/+292/+304/AID∈{82,84,85,94} (sub_46622B L51580) */
@@ -1350,11 +1410,12 @@ class CpuBrain {
 				if( f.battle != null ) f.battle.startCombineLift(t, f);
 				return;
 			}
-			if( toward != 0 ) {
+			// 条件未齐 (高度差/纵深/空中) 时只横移不挤压: 贴近后 dx 变号会逐 tick 换向乱动
+			if( adx > 1600 && toward != 0 ) {
 				faceToward(toward);
 				setJoystickToward(inp, toward);
 			}
-			if( Math.abs(dy) > 5 ) {
+			if( Math.abs(dy) > 500 ) {
 				if( dy > 0 ) inp.down = true else inp.up = true;
 			}
 			return;
@@ -1365,28 +1426,23 @@ class CpuBrain {
 				clearCombineInvite();
 				return;
 			}
-			if( toward != 0 ) faceToward(toward);
+			if( toward != 0 && adx > 100 ) faceToward(toward);
 			return;
 		}
 
-		// mode 7 抱住: |Δx|>1200 接近, ≤1200 停在 82 窗内 (8..16px) 相向走
-		if( adx > 1200 ) {
-			if( toward != 0 ) {
-				faceToward(toward);
-				setJoystickToward(inp, toward);
-			}
-		} else if( adx < 800 ) {
-			var away = toward != 0 ? -toward : 1;
+		// mode 7 抱住: >1200 接近, ≤750 回退 (滞回 — 8px 窗下界直接换向会逐 tick 抖动),
+		// 回退到 ≥1100 才复前进; 窗内 (800..1600) 相向走触发 sub_465E7E
+		if( adx >= 1100 ) combineBackoff = false;
+		if( adx <= 750 ) combineBackoff = true;
+		if( combineBackoff ) {
+			var away = toward != 0 ? -toward : -f.facing; // 完全重合时背朝后退
 			faceToward(away);
 			setJoystickToward(inp, away);
-		} else {
-			// 8..16px: 面向同伴走动以触发 sub_465E7E
-			if( toward != 0 ) {
-				faceToward(toward);
-				setJoystickToward(inp, toward);
-			}
+		} else if( toward != 0 ) {
+			faceToward(toward);
+			setJoystickToward(inp, toward);
 		}
-		if( Math.abs(dy) > 5 ) {
+		if( Math.abs(dy) > 500 ) {
 			if( dy > 0 ) inp.down = true else inp.up = true;
 		}
 	}
@@ -1396,7 +1452,9 @@ class CpuBrain {
 		var bd = 1e9;
 		for( f in fighter.battle.fighters ) {
 			if( f == fighter || f.gone() ) continue;
-			if( f.team == fighter.team ) continue;
+			// +253 (L50507-50509): 目标 +253≠0 越队索敌 (弹体受害视作敌对); +253==2 且有队 → 永不索敌
+			if( f.team != 0 && f.teamHit == 2 ) continue;
+			if( f.team == fighter.team && f.teamHit == 0 && !fighter.battle.friendlyFire ) continue;
 			var d = Math.abs(f.x - fighter.x);
 			if( d < bd ) { bd = d; best = f; }
 		}

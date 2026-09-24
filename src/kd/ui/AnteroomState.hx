@@ -264,16 +264,16 @@ class AnteroomState extends h2d.Object {
 
 	function makeSprite(bmp:kd.parsers.Types.BMPImage, def:CharacterDef, playerIdx:Int):FighterSprite {
 		var sp = new FighterSprite(this);
-		// 调色板 (sub_478523 L59229): 1P 用 01pPalette.bin, 2P 用 02pPalette.bin
-		// 再叠加 SkinColor(profile+26 = Skin) 覆盖, 透明索引 0
-		var palIdx = playerIdx % Assets.palettes.length;
-		var pal = Palette.clone(Assets.palettes[palIdx]);
+		// 调色板 (sub_478523(File,0,skinId) L48235): a2 写死 0 → **两人均 01pPalette.bin**,
+		// 再叠加 SkinColor(profile+26 = Skin) 覆盖, 透明索引 0 — 衣色一致, 仅肤/发色分;
+		// (playerIdx 不参与调色: 旧码按 playerIdx 换板致 2P 衣色不同, 用户实机报告)
+		var pal = Palette.clone(Assets.palettes[0]);
 		var skin = Assets.skinColors.get(def.skinId);
 		if( skin != null ) pal = Palette.applySkin(pal, skin);
-		// 缓存键必须同时含 身体图(typeId)、队伍色(playerIdx) 与 调色板(skinId)
-		sp.bodyTile = Bmp2Tile.get('antrbody${def.typeId % 4}_p${palIdx}_${def.skinId}', bmp, pal, 0);
+		// 缓存键含 身体图(typeId) 与 调色板(skinId); 队伍色恒 01p 不进键
+		sp.bodyTile = Bmp2Tile.get('antrbody${def.typeId % 4}_p0_${def.skinId}', bmp, pal, 0);
 		sp.faceTile = Bmp2Tile.get('face', Assets.faceBmp, Assets.faceBmp.palette, 0);
-		sp.headTile = Bmp2Tile.get('head_p${palIdx}_${def.skinId}', Assets.headBmp, pal, 0);
+		sp.headTile = Bmp2Tile.get('head_p0_${def.skinId}', Assets.headBmp, pal, 0);
 		sp.patterns = Assets.anteroomTp;
 		sp.faceId = def.faceId;
 		sp.headId = def.headId;

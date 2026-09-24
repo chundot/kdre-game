@@ -23,6 +23,26 @@ class SoundBank {
 	public static var bgmVolume = 1.0;
 	public static var seVolume = 1.0;
 
+	/** 系统 SE 表 (dword_4B99FC, sub_43FC18 装载序 L61494-61555, 共 60 项 — docs/resref.md §SE 表):
+	 *  伤害包 a3+17 (=攻方 +213) 作下标命中音变体 (sub_407756 L12357 dword_4B99FC[v21]);
+	 *  伤害地面线 14=Explosion01 / 19=Down02 同表消费。 */
+	public static final SE_TABLE:Array<String> = [
+		"Cursour","Click","Jump","Karaburi","Hit01","Hit02","Down01","Sliding", // 0..7
+		"Tsukami","Hit03","Tsukitobasi","Guard01","Down03","GoodBy","Explosion01", // 8..14
+		"Special01","Special02","Special03","Special04","Down02","Taihou", // 15..20
+		"Special05","Special06","Special07","Hit04","Special08","Hit05", // 21..26
+		"Special09","Special10","Special11","WeaponGet","Bound01","Bound02","Bound03","Bound04", // 27..34
+		"Karaburi2","Bound05","Special12","Special13","Special14","Special15","Special16", // 35..41
+		"Special17","Special18","Special19","Special20","Command01","Special21", // 42..47
+		"Hit06","Hit07","Explosion02","Dash","Bound06","Throw01","LvUp!!","Cheer", // 48..55
+		"Hit08","SuperCombo","SplashDown","Teleport" // 56..59
+	];
+
+	/** 表下标 → SE 名 (越界返回 null 不播) */
+	public static inline function seName(idx:Int):String {
+		return idx >= 0 && idx < SE_TABLE.length ? SE_TABLE[idx] : null;
+	}
+
 	/** SE 播放 (KD/Sound/{name}.wav); volMul = 演示脚本音量% (cmd16 op3) */
 	public static function playSe(name:String, ?volMul:Float = 1.0) {
 		if( muted ) return;

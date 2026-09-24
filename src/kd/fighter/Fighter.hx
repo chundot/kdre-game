@@ -84,6 +84,8 @@ class Fighter {
 	/** 外部位移缓冲 (+372/+376: 击退/传送带/空中漂移写入) */
 	public var bufX:Int = 0;
 	public var bufY:Int = 0;
+	/** 渲染层平局决胜 (C +223: 受害持中 = 攻层±1, 释放后残留, wy 平局才生效) */
+	public var layerOfs:Int = 0;
 	/** 传送带动量交接: 上一 tick 所在格推力 (sub_4126CE 16795-16822 跨格换向补偿) */
 	var conveyorPrev:Int = 0;
 	/** 冰面位移滞后累积 (frictionB<100: 位移累积器朝目标速度渐进, 16850-16874) */
@@ -187,7 +189,9 @@ class Fighter {
 	public var chargeLevel:Int = 0;            // 蓄力档位 (ためパンチ 0..5, オーラパンチ 0..3)
 	public var storedChargeLevel:Int = 0;      // 防御保存的蓄力档位 (ためパンチ/オーラパンチ)
 	public var chargeTimer:Int = 0;            // 蓄力计时器
-	public var chargeHoldTicks:Int = 0;        // 按住 A 键蓄力起手判定
+	public var aHoldTicks:Int = 0;             // +230 A 按住计数, 饱和 5 (0x14/0x15 蓄力门)
+	public var bRelTicks:Int = 0;              // +231 B 松开连计 (≥2 = C ≤-2)
+	public var cRelTicks:Int = 0;              // +232 C 松开连计
 	public var bounceStunTimer:Int = 0;        // 擂台反弹保护计时 (防卡绳)
 	public var damageCooldown:Int = 0;         // 伤害地面判定冷却
 	/** 每次提交不同动作递增；Battle 用它 + 冷却 tick 将攻击窗口对同一目标限次。 */
@@ -214,6 +218,13 @@ class Fighter {
 	/** +254 伤害模式 (sub_475290): 0=4×atk/def, 1=防御先/2, 2=dmg=atk 不除防。tick1 默认 0。 */
 	public var dmgMode:Int = 0;
 	public var noGuard:Bool = false; // +255==0 不可防御 (tick1 默认 1=可防 L13085; 88 入场/96 t60 写 0)
+	/** +253 阵营命中模式 (提交清 0, L13079): 0=常规(同队受友伤开关控); 1=可击同队 (受害飞行体/弹体系
+	 *  + 爆气/反弹 — 命中扫描 L40533-40547 放行, CPU 索敌 L50507 视作敌对); 2=绝不击同队 (仅 84 合体弹 L28270)。 */
+	public var teamHit:Int = 0;
+	/** +213 命中反应/演出覆盖 id (提交重置 -1, L13080): 命中包 a3+17 → 受方结算命中音走
+	 *  系统 SE 表 dword_4B99FC[+213] 而非击飞类型 Hit01/02 (L12346-12357)。写点: 61/91/97/169=5(Hit02),
+	 *  159/160/161=24(Hit04), 166=26(Hit05), 其余显式 -1。 */
+	public var hitFx:Int = -1;
 	/** +608 覆盖帧 (起身/ねたふり等)。>0 时落地取消技可从当前态打出 (v12)。 */
 	public var overlayFrame:Int = 0;
 	/** +308 冲刺抓 167 锚点 (sub_457731)。 */
@@ -262,6 +273,7 @@ class Fighter {
 		faceId = def.faceId;
 		headId = def.headId;
 		specials = def.specials != null ? def.specials.copy() : [];
+		morphOn = false; // C 角色重置清 +524 (L20272) — 数值由 def 重灌无需 morph 备份还原
 		// 流派补正 (sub_41D84A 20901-20928): type0→P/K/T+5, 1→P+15, 2→K+15, 3→T+15; type4 → P/K/T+20+防+10。
 		// 档案直灌角色 (故事玩家) 数值已定稿, 不重复补正 (C +168 分支不经此处)。
 		if( styleBonus ) {
@@ -299,7 +311,8 @@ class Fighter {
 	var morphDef:Int = 0;
 	var morphRev:Int = 0;
 	var morphFace:Int = 0;               // +528 变身前原脸备份 (HUD sub_420F74: +524 时读 +528)
-	var morphType:Int = 0;
+	/** HUD 显示脸 (sub_420F74 L22527-22534): 变身中 (+524) 显示 +528 原脸, 场上精灵仍画 +190 变身脸 */
+	public inline function hudFaceId():Int return morphOn ? morphFace : faceId;
 	public function hasSkill(id:Int):Bool {
 		if( morphOn && id == 0x26 ) return false;
 		if( (charId == 52 || charId == 53 || bossType >= 3) && type == 4 ) return id <= 0x0A || id == 0x10 || id == 0x17;
@@ -380,7 +393,7 @@ class Fighter {
 		// 旧复刻在此整段 return → 死体冻结在最后受击态 (+474 永不清零), 2026-09 勘误。
 		if( invuln > 0 ) invuln--;
 		if( damageCooldown > 0 ) damageCooldown--;
-		if( tauntTimer > 0 ) tauntTimer--;
+		if( tauntTimer > 0 && --tauntTimer == 0 ) tauntId = 0; // +557 归零清 +556 (L11913-11916) — 邀请门复开
 		if( bounceStunTimer > 0 ) bounceStunTimer--;
 		// 合体气场槽 (sub_43EF86): 特效实体独立于状态机 — 线性三角波每 tick 累加弹回;
 		// 存活门 (L35884-35930): owner.+288≠0(举人中) ‖ owner.AID==82 — 离态下一个特效 tick 即清
@@ -438,30 +451,37 @@ class Fighter {
 		if( scoreRate > 0 && --scoreRate == 0 ) { scoreChain = 0; scoreChainSum = 0; }
 		if( input == null ) return;
 
-		// 合体技邀请 (10559-10597): UseCombineMove && Select 按住 && A|B|C && +556==0
-		// → 记 +556(1/2/3) 锁 60 tick, 当 tick 清 A/B 不出招。人类 Select 单独按下仍走挑衅。
-		if( input.pressedSelect ) {
-			var inviteBtn = input.pressedA || input.pressedB || input.pressedC
-				|| (brain != null && (input.aDown || input.bDown || input.cDown));
+		// 蓄力门计数 (C L11106-11130 读 +230/+231/+232): +230 A按住饱和5;
+		// +231/+232 松开侧连计 (≤-2 即松 ≥2t) — 每 tick 由电平推导, 人机同径, 不限 canAttack
+		if( input.aDown ) { if( aHoldTicks < 5 ) aHoldTicks++; } else aHoldTicks = 0;
+		bRelTicks = input.bDown ? 0 : bRelTicks + 1;
+		cRelTicks = input.cDown ? 0 : cRelTicks + 1;
+
+		// 合体技邀请 (sub_402C05 10559-10597): byte_4B99C8 && Select按住(v65=+235>0)
+		//   && (A新按窗 v59=0<+230<5 ‖ B窗 v55=0<+231<5 ‖ C按住 v53=+232>0) && +556==0
+		//   → +556=1/2/3 + +557=60 + SE + sub_46622B 邀请; 消费 = 关按键窗 (+230/+231=5,
+		//   v59&&v55 再关合键 +233, v59&&v48 关 +234)。人类走 Select 按住电平每 tick 判
+		//   (按住期内 A/B 落窗即邀); CPU 沿用脑写 pressedSelect 边沿 + aDown/bDown/cDown 近似。
+		//   C 无「Select 单按随机挑衅」路径 — +556 的玩家写点仅此块 (L10563-10571)。
+		var selHeld = brain == null ? input.selectDown : input.pressedSelect;
+		if( selHeld ) {
+			var aWin = brain == null ? input.aWindowed() : input.aDown;
+			var bWin = brain == null ? input.bWindowed() : input.bDown;
+			var cHold = input.cDown;
 			// C 生存 (+116==3, 复刻 mode 2) 入口强制 byte_4B99C8=0 (L41713) — 全合体邀请禁用;
 			// 七面楚歌 (mode 4, 快速対戦系) 同式强制关 (L41672)
-			if( (battle != null ? battle.comboMove : kd.core.Config.comboMove) && (battle == null || (battle.mode != 4 && battle.mode != 2)) && inviteBtn ) {
-				var kind = (input.pressedA || input.aDown) ? 1
-					: ((input.pressedB || input.bDown) ? 2 : 3);
-				var paired = actionId == Aids.COMBINE_WAIT
-					|| (holdPartner != null && holdPartner.team == team)
-					|| (carriedBy != null && carriedBy.team == team);
-				if( kind == 3 && paired ) {
-					taunt(3);
-					if( battle != null ) battle.inviteCombine(this, 3);
-				} else if( tauntTimer == 0 ) {
-					taunt(kind);
-					if( battle != null ) battle.inviteCombine(this, kind);
-				}
+			if( (battle != null ? battle.comboMove : kd.core.Config.comboMove) && (battle == null || (battle.mode != 4 && battle.mode != 2))
+				&& (aWin || bWin || cHold) && tauntId == 0 ) {
+				var kind = aWin ? 1 : (bWin ? 2 : 3);
+				taunt(kind);
+				if( battle != null ) battle.inviteCombine(this, kind);
+				// 消费 (10573-10580): +230/+231=5 关窗; v59&&v55 → +233=5 (两窗已关等价);
+				// v59&&v48 → +234=5 (T5 合键 → C 侧同窗也关)
+				if( aWin ) input.closeWindowA();
+				if( bWin ) input.closeWindowB();
+				if( aWin && input.cWindowed() ) input.closeWindowC();
 				input.pressedA = input.pressedB = input.pressedC = false;
 				if( brain != null ) input.aDown = input.bDown = false;
-			} else if( brain == null ) {
-				taunt(Rnd.n(3) + 1);
 			}
 		}
 
@@ -486,22 +506,43 @@ class Fighter {
 			case Aids.COMBINE_WAIT: // 82: A→85 合体绝招 / B→取消跳开 (脑已写键, 须在此消费)
 				if( input.pressedA || (brain != null && input.aDown) ) punchAttack();
 				else if( input.pressedB || (brain != null && input.bDown) ) kickAttack();
+			case Aids.SUKURYU2: // 188 すくりゅうII (0x36): C v62=188→10 映射仅限三处 —
+				//   +308 搜 (L10839 v62==10, 闩仍活时可 167); 拳/踢树 v62 (L11300/L11800 → 126 系/125);
+				//   0x36 再派生与奔跑维持门都是裸 +428==10 — 188 期间不自续也不重写 velX
+				if( input.dashLatched && !holdWeapon && holdPartner == null && battle != null && hasSkill(0x19) ) {
+					var a167 = battle.findDashGrabTarget(this);
+					if( a167 != null ) { dashGrabAnchor = a167; attack(Aids.DASH_GRAB); return; }
+				}
+				if( airborne ) airControl();
+				else {
+					var both = (input.pressedA && input.bDown) || (input.pressedB && input.aDown);
+					if( both ) tryJump(facing, 0);
+					else if( input.pressedA ) punchAttack();
+					else if( input.pressedB ) kickAttack(); // v62=10 → !0x16 ⇒ 125 (L11800)
+				}
 			case Aids.RUN: // 10: 地面奔跑 / 空中腾空循环 (同 ID 双义, 与原版一致)
 				if( animTick == 1 ) runTimer = 0; // +448 (L13431-13433): 入跑清 0 每 tick ++
 				runTimer++;
-				if( airborne ) {
-					airControl();
-				} else {
-					if( tryPickup() ) return; // 拾取块 10814 在奔跑维持 11415 之前 (奔跑中 C 键臂)
-					// 167 冲刺抓: AID==10 且 +416==255 且 0x19 且搜到锚点 (L10837-10844 / L11092-11095)
-					if( input.dashed && hasSkill(0x19) && !holdWeapon && holdPartner == null && battle != null ) {
-						var anchor = battle.findDashGrabTarget(this);
-						if( anchor != null ) {
-							dashGrabAnchor = anchor;
+				// +416==255 闩消费 (L10837-10844 +308 先搜; L11083-11091 0x36→188 写 +432;
+				// 未触发 188 时 L11092-11095 +308≠0 → 167) — 双击后松开当 tick 闩仍 255 → 次 tick 触发;
+				// 按住方向闩落回 1 不触发; 空中循环 (同 AID10) 同门
+				if( input.dashLatched && !holdWeapon && holdPartner == null ) {
+					// 0x36→188 命中即 goto LABEL_921, 跳过 L11092 的 +308→167 (两技兼有时 188 优先)
+					if( hasSkill(0x36) ) { setState(Aids.SUKURYU2); return; } // +432=188
+					if( battle != null && hasSkill(0x19) ) {
+						var anchor167 = battle.findDashGrabTarget(this);
+						if( anchor167 != null ) {
+							dashGrabAnchor = anchor167;
 							attack(Aids.DASH_GRAB);
 							return;
 						}
 					}
+				}
+				if( airborne ) {
+					airControl();
+				} else {
+					if( tryPickup() ) return; // 拾取块 10814 在奔跑维持 11415 之前 (奔跑中 C 键臂)
+					if( tryChargePunch() ) return; // +404=1 (L12809-12818 组) — 奔跑中蓄力门同样成立
 					if( !holdWeapon && holding == null && heldBy == null && holdPartner == null && carriedBy == null && battle != null ) {
 						var panting = battle.findPantingTarget(this);
 						if( panting != null ) {
@@ -638,6 +679,14 @@ class Fighter {
 					if( animTick > 6 ) setState(Aids.IDLE_WINK);
 				}
 			case Aids.AIR_DASH_KICK: // 131: 斜坡滑铲 (KD.exe.c L27340-27361)
+				// 每 tick: +240=拳×1.5 (sub_41CB3B(1)·1.5→sub_41F169) / +248=1(hitType 表同值) / +212=0 / +204=54(seq) / +213=-1
+				projAtk = Std.int(punchVal() * 1.5);
+				specialOverlay = false;
+				hitFx = -1;
+				if( animTick == 1 ) {
+					if( battle != null ) battle.clearHitMarks(this); // memset +453/+461
+					kd.res.SoundBank.playSe("Sliding"); // dword_4B9A18 (L27353); +257=1 无字段
+				}
 				if( input != null ) {
 					var both = (input.pressedA && input.bDown) || (input.pressedB && input.aDown);
 					if( both ) {
@@ -645,7 +694,7 @@ class Fighter {
 						return;
 					}
 				}
-				if( animTick > 30 ) setState(Aids.IDLE_WINK);
+				if( animTick > 30 ) setState(Aids.IDLE_WINK); // +432=4/+444=0 (L27355-27360)
 			case Aids.GRAB1, Aids.GRAB2: // 50/51 落地缓冲: tick≥5 输入使能 (C tick==5 置 +412/+404)
 				if( animTick >= 5 && !airborne ) handleGroundInput(true);
 			case Aids.HOLD_FRONT, Aids.HOLD_BACK, Aids.HOLD_CARRY:
@@ -759,6 +808,15 @@ class Fighter {
 			case Aids.READY:
 				// 0 开战准备待机 (16325-16375): 120 tick 倒计时, tick>=120 → SA=4 (IDLE_WINK)
 				if( animTick >= 120 ) setState(Aids.IDLE_WINK);
+			case Aids.SPAWN_WAIT:
+				// 1 入场/复活待机 (16302-16322): +176=tick/2%2 本体闪烁 (影子常显), 无输入使能不可行动;
+				// tick>=120 → SA=+392?51:4 且 +178=1/+177=0/+176=0 — 可行动当帧无敌与闪烁同灭
+				combineHidden = (Std.int(animTick / 2) % 2) == 1;
+				if( animTick >= 120 ) {
+					combineHidden = false;
+					invuln = 0;
+					setState(airborne ? Aids.GRAB2 : Aids.IDLE_WINK);
+				}
 			case Aids.IDLE, Aids.IDLE_WINK, Aids.IDLE_LOOK, Aids.WALK:
 				dashFlag = false; // case3 L13141 / case4/5 L13161 每 tick 清 +237
 				if( actionId != Aids.WALK ) runTimer = 0; // +448 清零点仅 3/4/5 (13136/13162), 走 6 保留增益
@@ -1184,6 +1242,8 @@ class Fighter {
 				if( animTick == 1 ) {
 					airborne = true;
 					conMask = 0;
+					// +453[+304]=-1 定向封锁 (L33501): 弹体化后不再命中投掷者本人 (队友照打, +253=1)
+					if( battle != null && heldBy != null ) battle.blockHitPair(this, heldBy);
 				}
 				if( animTick > 2 && animTick < 61 && (heldBy == null || heldBy.actionId != Aids.THROW_SPIN) )
 					grabFailDrop();
@@ -1227,7 +1287,7 @@ class Fighter {
 				// 翻滚拖尾 type18 (L33723-33737): tick≥59 每 10t 原地留痕 (owner=0 世界锚定), +436==0 成功支
 				if( animTick >= 59 && animTick % 10 == 0 && stateArg0 == 0 && battle != null ) {
 					var ay = battle.map != null ? battle.map.anchorY() : 32;
-					battle.fx.push({ owner: null, type: 18, age: 0,
+					battle.pushFx({ owner: null, type: 18, age: -1,
 						x: Std.int(wx / 100), y: Std.int(ay + (wy + wz) / 100), param: facing > 0 ? 0 : 1 });
 				}
 			case Aids.VICTIM_WINDMILL: // 120 (case 'x' 33842-33900)
@@ -1263,7 +1323,9 @@ class Fighter {
 					setState(Aids.HELD_FRONT);
 				}
 			case Aids.VICTIM_OVERHEAD:
-				if( animTick == 1 && heldBy != null ) dragTo(3, -16, 0, 0);
+				if( animTick == 1 && heldBy != null ) { dragTo(3, -16, 0, 0);
+					// +453[+304]=-1 定向封锁 (L33859): 同 118 — 弹体不命中投掷者本人
+					if( battle != null ) battle.blockHitPair(this, heldBy); }
 				if( animTick == 6 ) { velZ = -700; gravity = 30; airborne = true; }
 				if( heldBy != null && heldBy.actionId == Aids.THROW_OVERHEAD && heldBy.stateArg0 == 1 ) {
 					setState(Aids.BODY_PROJECTILE);
@@ -1282,6 +1344,8 @@ class Fighter {
 					airborne = true;
 					throwFrom = heldBy; // +316=+304 (31277): 落地自伤记功给投者
 					projAtk = throwDmg; // +240=+242 (31263): 第三方弹体攻击力基数
+					// +453[+304]=-1 定向封锁 (31278-31279): 仅豁免投掷者本人, 不豁免其队友
+					if( battle != null && heldBy != null ) battle.blockHitPair(this, heldBy);
 					heldBy = null; // +304=0 (31289)
 					conMask = 0;
 					stateArg0 = 0;
@@ -1425,20 +1489,14 @@ class Fighter {
 					else if( mountTarget.actionId == Aids.HELD_SIDE2 ) mountTarget.setStateHard(Aids.HELD_SIDE);
 				}
 				if( animTick >= 19 ) setState(Aids.STOMP_STAND);
-			case Aids.MACH_FUMIFUMI: // 148 マッハふみふみ (KD.exe.c L29563-29595): 特技 5 站立快速踩踏 40 ticks
-				velX = velY = velZ = decX = decY = gravity = 0;
+			case Aids.MACH_FUMIFUMI: // 148 マッハふみふみ (case 0x94 L29564-29591): 特技 5 站立快速踩踏
+				//   tick1: +436=0, +340/+344/+348/+352/+360 清 (仅 tick1), memset, +240=kick,
+				//   +248=255 连打 (无 hitstop, hitType=-1), +212=0; 每 tick F=6*(t/4%2)+55;
+				//   每 8t memset + +424 翻转 (memset 由 isMemsetTick(148)=t%8==0 承);
+				//   伤害走普通攻击框扫描 (F55 有框 [-7,-8,6,3], F61 无框 → 该段不打), 站立/倒地皆吃
+				if( animTick == 1 ) velX = velY = velZ = decX = decY = gravity = 0;
 				frameOverride = 6 * (Std.int(animTick / 4) % 2) + 55;
-				if( animTick % 8 == 0 ) {
-					facing = -facing;
-					if( battle != null ) {
-						var pound = battle.findPoundTarget(this);
-						if( pound != null && !pound.dead ) {
-							var dmg = Std.int(Math.max(1, kickVal() * 3 / 10));
-							pound.scriptDamage(dmg, this, "Hit01");
-							pound.lieExtend(8); // sub_41F1A3 L3199: 148 -> +8
-						}
-					}
-				}
+				if( animTick % 8 == 0 ) facing = -facing;
 				if( animTick >= 40 ) setState(Aids.IDLE);
 			case Aids.HELD_FRONT, Aids.HELD_SIDE: // 44/45 仰/俯卧 (2026-09 像素勘误): +470 每 tick -1, 归零 → 48 (15438-15461)
 				if( getupTimer > 0 ) getupTimer--;
@@ -1450,12 +1508,13 @@ class Fighter {
 				if( getupTimer <= 0 ) setState(Aids.GETUP);
 				else if( animTick > 12 ) setState(actionId == Aids.HELD_BEHIND ? Aids.HELD_FRONT : Aids.HELD_SIDE);
 			case Aids.HELD_GROUND: // 60 被抓·背后 (58/182 配对, sub_4097FE 14711-14904): 变体 = stateArg1 (+324 攻方流派快照)
+				if( heldBy == null && airborne && gravity == 0 && velZ == 0 ) gravity = 16; // 攻方中断 (死亡/松手) 悬空冻结兜底: 恢复重力 → 触地分派
 				if( heldBy == null && subActionId != Aids.HIT_GUARD && (stateArg2 == 0 || !airborne) ) {
 					// sa2=1 弹开中 heldBy 断链: 空中继续飞 (落地→46); 贴地死态也放行回 3
 					conMask = 0;
 					setState(Aids.IDLE);
 				} else if( stateArg1 == 3 && animTick >= 16 ) {
-					// TY3: tick16 释放 → 61 被抓反弹 (14846-14855): vx=±600 远离攻方, vz=-50, g10
+					// TY3: tick16 释放 → 61 被抓反弹 (14846-14855): +340=+600 仅攻朝右取负 = 甩向攻方身后
 					var h = heldBy != null ? heldBy : throwFrom;
 					var fdir = (h != null && h.facing > 0) ? 1 : -1;
 					if( h != null ) {
@@ -1464,8 +1523,8 @@ class Fighter {
 					}
 					conMask = 0;
 					setState(Aids.HIT_GUARD);
-					velX = 600 * fdir;
-					decX = -10 * fdir;
+					velX = -600 * fdir; // 攻方朝向反向 (旧码 +600×fdir 朝前 = 方向反)
+					decX = 10 * fdir;
 					velZ = -50;
 					gravity = 10;
 					airborne = true;
@@ -1474,21 +1533,20 @@ class Fighter {
 					var h = heldBy;
 					// 摔击 (14745/14887): TY1 tick24 → Hit02, TY0 tick24 → Hit03; 全额 = tick1 预写 +242; TY2 由攻方落地事件结算
 					if( stateArg1 == 1 ) {
+						airborne = true; // C L14730-14732 每 tick +392=1: 举顶/下落/悬空冻结全段滞空
 						if( animTick == 10 ) {
-							airborne = true;
-							gravity = 16;
 							velZ = 0;
+							gravity = 16; // Z 约束已解 (攻方 L14498): 纯自由落体, 无 wz 写死轨迹
 						} else if( animTick == 24 ) {
+							// C L14741-14748: vz/az 冻结在物理落点 (平地 ~7px 悬空), 不写 wz — 砸地是脚本事件
 							velZ = 0;
 							gravity = 0;
-							airborne = false;
-							wz = h.wz;
 							scriptDamage(throwDmg, h, "Hit02");
 							kd.res.SoundBank.playSe("Down01");
 						} else if( animTick >= 35 && stateArg2 == 0 ) {
+							// C L14751-14756: 清全约束 + 微弹 → 自由落体, 触地分派 → 44 (17615-17622)
 							conMask = 0;
 							stateArg2 = 1;
-							airborne = true;
 							velZ = -16;
 							gravity = 16;
 						}
@@ -1553,7 +1611,8 @@ class Fighter {
 					var h = heldBy;
 					var dmg = throwDmg; // +242 (57 tick1 预写): TY1 tick5/24 分段、TY3/TY0 摔击全额均取此值
 					switch( stateArg1 ) {
-						case 1: // TY1 拳击 (14233-14270): tick5 +242/3, tick24 2×+242/3 (Hit02); tick28 → 44
+						case 1: // TY1 拳击 (14233-14270): tick5 +424取反+转身 +242/3, tick24 2×+242/3 (Hit02); tick28 → 44
+							if( animTick == 5 ) facing = -facing; // L14252: +424 = (+424==0) 朝向翻转
 							if( animTick == 5 || animTick == 24 )
 								scriptDamage(animTick == 5 ? Std.int(dmg / 3) : Std.int(dmg * 2 / 3), h, "Hit02");
 							if( animTick >= 28 ) {
@@ -1570,7 +1629,32 @@ class Fighter {
 								conMask = 0;
 								setState(Aids.HELD_FRONT); // C 无 dead 门: 死亡路由交给死亡前置 (13073-13080)
 							}
-						case 2: // TY2 功夫 (14271-14320): 攻 57 TY2 携行腾空 — 释放/摔伤由攻方落地事件驱动 (landDispatch)
+						case 2: // TY2 功夫 (14271-14320): 无固定 tick — 受害每 tick 轮询攻方 +436 (sub_426010)
+							// 攻方首落置 +436=1 → 受害清约束 (+436=1); 次 tick 吸自己脚下地面+全额伤害 (+436=2);
+							// 再次 tick 弹起释放 (+436=3): vz=-200, az=20, +372=±100 攻方朝向前向; 落地 → 44/45
+							if( stateArg0 == 0 ) {
+								facing = h.facing; // +424=攻+424 每 tick 拷贝 (L14307)
+								if( h.stateArg0 != 0 ) { conMask = 0; stateArg0 = 1; }
+							} else if( stateArg0 == 1 ) {
+								stateArg0 = 2;
+								airborne = false; // +392=0
+								if( battle != null && battle.map != null ) {
+									var g2 = battle.map.groundPx(Std.int(wx / 100), Std.int(wy / 100));
+									if( g2 != kd.stage.StageMap.WALL && g2 != kd.stage.StageMap.PIT )
+										wz = -g2 * 100; // +336=−100×地面(我x,我y)
+								}
+								scriptDamage(dmg, h, "Hit03"); // sub_41261C(+242 全额)
+							} else if( stateArg0 == 2 ) {
+								stateArg0 = 3;
+								stateArg2 = 2; // 弹起释放链 → 落地分派 44/45
+								h.holding = null;
+								heldBy = null;
+								velZ = -200;
+								gravity = 20;
+								velX = (h.facing > 0 ? 1 : -1) * 100; // +372=±100 持久动量: 空中(+392=1)无摩擦恒速; 落地提交 44/45 走 sub_409273 default 支 +392=0 (L12976-12984) → LABEL_565 摩擦 ×50%/tick (L17865-17871) 倒地即停
+								decX = 0;
+								airborne = true;
+							}
 						default: // TY0 格斗 (14368-14439): tick49 摔伤 (4B9A20); tick56 弹开; >100 → 3
 							if( animTick == 49 ) scriptDamage(dmg, h, "Hit03");
 							if( animTick >= 56 && heldBy != null ) {
@@ -1578,8 +1662,8 @@ class Fighter {
 								heldBy = null;
 								conMask = 0;
 								stateArg2 = 1; // 弹开释放 → 落地分派 46 (17591-17604 未约束支)
-								velX = (h.facing > 0 ? 1 : -1) * 100; // +340=±100, +348=-250, +360=30 (14428 区)
-								decX = -Std.int(velX / 5);
+								velX = (h.facing > 0 ? 1 : -1) * 100; // +372=±100 持久动量: 空中(+392=1)无摩擦恒速; 落地提交 46 走 sub_409273 default 支 +392=0 (L12976-12984) → LABEL_565 摩擦 ×50%/tick (L17865-17871) 倒地即停
+								decX = 0;
 								velZ = -250;
 								gravity = 30;
 								airborne = true;
@@ -1616,7 +1700,8 @@ class Fighter {
 					}
 				} else if( type == 2 ) {
 					// TY2 功夫 (14024-14068): tick1 前 16; tick8 前 8 + 携受害腾空 vz=-380 g20;
-					// 无脚本出口 — 首落小跳 (tryLandBounce), 二次落地 → 摔出受害 + 12 (17719-17731 组)
+					// 首落 +436=1 (tryLandBounce) → tick≥8 && +436!=0 → +204=5 + +304=0 (L14055-56, 落地后首个脚本 tick 解配);
+					// 受害伤害/分离由受害 59 脚本轮询 +436 自结算; 二次落地 → 12 (17719-17731 组)
 					if( holding != null && animTick == 1 ) holding.dragTo(7, -16, 0, 0);
 					if( animTick == 8 ) {
 						if( holding != null ) holding.dragTo(7, -8, 0, -8);
@@ -1624,6 +1709,7 @@ class Fighter {
 						gravity = 20;
 						airborne = true;
 					}
+					if( animTick >= 8 && stateArg0 != 0 ) holding = null; // +304=0 (F5 落地帧在 resolveFrame)
 				} else {
 					// 分 TY 拖挂写点 (13883-14147): 受害被"焊"在攻方相对偏移处逐 tick 跟随;
 					// 受害提前弹开/死亡不打断攻方脚本 (TY0 无 +304 检查, C 13950-13954 纯计时退出)
@@ -1644,6 +1730,13 @@ class Fighter {
 						} else if( type == 1 && animTick == 1 ) {
 							holding.dragTo(7, -16, 0, 0); // TY1 拳击: 全程前 16
 						}
+					}
+					if( type == 1 ) {
+						// C L14008-14017: tick15 vz=-300+airborne, tick16 vz=0+az=15 — ~3px 小跳
+						// 经受害 z 约束 (conMask=7) 传导 = 正面投小 Y 轴抖动; 落地置 +436 (17606-17614)
+						if( animTick == 15 ) { velZ = -300; airborne = true; }
+						if( animTick == 16 ) { velZ = 0; gravity = 15; }
+						// F14 打拳闪光在 resolveFrame 内联 (L13984) — 强帧会把 +212 打回基础库闪错帧
 					}
 					// TY0 ≥81→3 / TY1 >60→4 / TY3 ≥40→4 (13883-14147 各自退出)
 					var t57 = switch( type ) { case 0: 81; case 1: 60; case 3: 40; default: 81; };
@@ -1681,13 +1774,19 @@ class Fighter {
 					}
 					steppedBy = null; stompLatch = 0; // 普通起身清踩体链 (sub_417EAD L16402); 0x8B 支自清
 					// 被举中起身 (16403-16414): 异队 → 自身 73 挣脱 + 搬运者 74 承接 (sub_426050 直写);
-					// 同队 → 起身照常 (syncCarried 不查 AID, 站起后仍粘头顶直到投出/被击/自行跳离)
+					// 同队 +292&&+304 → sub_4211F5(+304) 为搬运者建气场特效槽 (L16412, byte_4B99C8 门);
+					// 起身照常 (syncCarried 不查 AID, 站起后仍粘头顶直到投出/被击/自行跳离)
 					if( carriedBy != null ) {
 						if( carriedBy.team != team ) {
 							glueTo = carriedBy; // +304 保留为 73 吸附引用 (+292 在 73 tick1 清)
 							setState(Aids.THROWN_B);
 							carriedBy.setStateHard(Aids.CARRY_RELEASE);
 							return;
+						}
+						if( battle != null && battle.comboMove ) {
+							carriedBy.combineAura = 0;
+							carriedBy.combineAuraDir = 1;
+							carriedBy.combineAuraStep = 15 + 5 * Std.int(carriedBy.combineCount / 3); // 15+5×(+325/3)
 						}
 					}
 					if( overlayFrame > 0 ) { // L16446: +608>0 → 立刻 SA=3 跳过起身
@@ -1757,8 +1856,8 @@ class Fighter {
 									var fdir = facing > 0 ? 1 : -1;
 									v.throwFrom = this;
 									v.setState(Aids.HIT_GUARD);
-									v.velX = 600 * fdir;
-									v.decX = -10 * fdir;
+									v.velX = -600 * fdir; // +340=+600 仅攻朝右取负 = 甩向攻方身后
+									v.decX = 10 * fdir;
 									v.velZ = -50;
 									v.gravity = 10;
 									v.airborne = true;
@@ -1853,26 +1952,42 @@ class Fighter {
 					gravity = 30;
 					setState(Aids.GRAB1);
 				}
-			case Aids.RYUBI_KICK: // 154 りゅうびらんぷうきゃく (0x0B): 40t 旋转踢, 40t 后恢复正常重力
+			case Aids.RYUBI_KICK: // 154 りゅうびらんぷうきゃく (case 0x9A L29759-29825):
+				//   +204 = tick≥40 ? 5 : tick/4%4+78 (基库); BO2/3 (+188∈{2,3}): +212=1,
+				//   +204 = tick≥40 ? 4 : tick/4%4+68 (流派库直写); tick≥40 还写 +257=2/+360=30
+				if( bossType == 2 || bossType == 3 )
+					frameOverride = animTick >= 40 ? 4 : Std.int(animTick / 4) % 4 + 68;
+				else
+					frameOverride = animTick >= 40 ? 5 : Std.int(animTick / 4) % 4 + 78;
 				if( animTick >= 40 ) gravity = 30;
+			case Aids.TENSATSU_PUNCH: // 156 てんさつりゅうじんけん (case 0x9C L29931-30020 帧梯)
+				if( bossType == 2 || bossType == 3 ) {
+					// BO2/3: +204 = <2→87; <4→88; <6→89; <16→102; <19→104; <22→99; <25→100; <28→105; ≥28→4
+					frameOverride = animTick < 2 ? 87 : animTick < 4 ? 88 : animTick < 6 ? 89
+						: animTick < 16 ? 102 : animTick < 19 ? 104 : animTick < 22 ? 99
+						: animTick < 25 ? 100 : animTick < 28 ? 105 : 4;
+					if( animTick == 16 ) { bufX = 0; velX = 0; decX = 0; } // t16 急停 +372/+340/+352=0 (29996-30002)
+				} else {
+					frameOverride = animTick < 5 ? 84 : animTick < 9 ? 85 : 86; // 普通: <5→84; <9→85; ≥9→86 (30004-30020)
+				}
 			case Aids.CHARGE_PUNCH_CHARGE: // 92 ためパンチ蓄力 (Frame 100)
 				if( input != null && input.cDown ) {
 					// 按防御保存蓄力 (KD.exe.c L30677: 切入 GUARD 77, 保留 chargeLevel)
 					storedChargeLevel = chargeLevel;
-					chargeHoldTicks = 0;
 					setState(Aids.GUARD);
 					return;
 				}
-				// 命中闪光 type1 双发 (L30575-30647): +476<5 && (tick-1)%5==0; v341=(tick-1)%30/6 索引上下偏移表
+				// 命中闪光 type1 双发 (L30575-30647): +476<5 && (tick-1)%5==0; v341=(tick-1)%30/6 索引上下偏移表;
+				// x 在 +424!=0(朝右) 取反, param=+424 (旧版朝左才反, 粒子跑到背后)
 				if( chargeLevel < 5 && (animTick - 1) % 5 == 0 && battle != null ) {
 					var v341 = Std.int((animTick - 1) % 30 / 6);
 					var ox = [-8, -7, -6, -5, -4, -3][v341];
 					var oyU = [-26, -26, -25, -25, -24, -24][v341];
 					var oyL = [-15, -15, -16, -16, -17, -17][v341];
-					var p = facing > 0 ? 0 : 1;
+					var p = facing > 0 ? 1 : 0;
 					if( p != 0 ) ox = -ox;
-					battle.fx.push({ owner: this, type: 1, age: 0, x: ox, y: oyU, param: p });
-					battle.fx.push({ owner: this, type: 1, age: 0, x: ox, y: oyL, param: p });
+					battle.pushFx({ owner: this, type: 1, age: -1, x: ox, y: oyU, param: p });
+					battle.pushFx({ owner: this, type: 1, age: -1, x: ox, y: oyL, param: p });
 				}
 				if( input != null && input.aDown ) {
 					chargeTimer++;
@@ -1888,37 +2003,45 @@ class Fighter {
 					setState(Aids.CHARGE_PUNCH_RELEASE);
 					kd.res.SoundBank.playSe("Special07");
 				}
-			case Aids.AURA_PUNCH_CHARGE: // 91 オーラパンチ蓄力 (Frame 99)
-				// 命中闪光 type1 (L30417-30456): tick%38∈{0,2,6,8}, 偏移表 (−6,−32)/(−11,−27)/(−13,−20)/(−11,−13), x 按 +424 取反
+			case Aids.AURA_PUNCH_CHARGE: // 91 オーラパンチ蓄力 (case 0x5B L30382-30477): +204=99 恒帧
+				// +412=1 (L30390): 蓄力中摇杆改朝向不改移动 — v61 每 tick 镜像 +424 (L10626-10637, 先于 case)
+				if( input != null ) {
+					var mdx = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+					if( mdx != 0 ) facing = mdx;
+				}
+				// 聚气粒子 type1 (L30417-30456): +444%38∈{0,2,6,8} → 偏移 (-6,-32)/(-11,-27)/(-13,-20)/(-11,-13);
+				// x 在 +424!=0(朝右) 取反, param=+424 — 粒子聚在出拳侧 (旧版 p/x 双反, 粒子跑到背后)
 				if( battle != null ) {
 					var ph = animTick % 38;
 					var ox = switch( ph ) { case 0: -6; case 2: -11; case 6: -13; case 8: -11; default: 999; };
 					if( ox != 999 ) {
 						var oy = switch( ph ) { case 0: -32; case 2: -27; case 6: -20; default: -13; };
-						var p = facing > 0 ? 0 : 1;
-						battle.fx.push({ owner: this, type: 1, age: 0, x: p != 0 ? -ox : ox, y: oy, param: p });
+						var p = facing > 0 ? 1 : 0;
+						battle.pushFx({ owner: this, type: 1, age: -1, x: p != 0 ? -ox : ox, y: oy, param: p });
 					}
 				}
-				if( input != null && input.cDown ) {
-					// C 91 按 C → 77, 不写 +476 (只有 92 累加 +476)
-					chargeHoldTicks = 0;
-					setState(Aids.GUARD);
-					return;
-				}
+				// C 91 case 无 +232 检查: 按 C 无效 (92 才有防御存蓄 L30665-30680)
 				if( input != null && input.aDown ) {
-					chargeTimer++;
-					if( chargeTimer % 30 == 0 && chargeLevel < 3 ) {
-						chargeLevel++;
-						kd.res.SoundBank.playSe("Click");
-					}
-					if( chargeTimer >= 113 ) {
-						setState(Aids.AURA_PUNCH_RELEASE);
-						kd.res.SoundBank.playSe("Karaburi");
-					}
+					// 档位阈 (+444==37/75/113, L30397-30416): +248=2/3/1, +240=拳×1/2/2.5, +250=·/7/10 —
+					// +248/+240 持续进 162; +250 蓄力期是 CPU 威胁检测的纵深门 (L20119), 进 162 被入场重置 (L13087)
+					if( animTick == 37 ) chargeLevel = 1;
+					else if( animTick == 75 ) { chargeLevel = 2; attackDepth = 7; }
+					else if( animTick == 113 ) { chargeLevel = 3; attackDepth = 10; }
+					if( animTick >= 113 ) setState(Aids.AURA_PUNCH_RELEASE); // +230>0 && +444>=113 → 162 (L30462)
 				} else {
-					setState(Aids.AURA_PUNCH_RELEASE);
-					kd.res.SoundBank.playSe("Karaburi");
+					// 松手 (L30465-30475): +444<=36 → air?50:4 取消; ≥37 → 162 (Karaburi 在 162 tick4)
+					if( animTick <= 36 ) setState(airborne ? Aids.GRAB1 : Aids.IDLE_WINK);
+					else setState(Aids.AURA_PUNCH_RELEASE);
 				}
+			case Aids.AURA_PUNCH_RELEASE: // 162 オーラパンチ释放 (case 0xA2 L30478-30560): tick1 +244=-120(负下限对 +246 无效, 不写)/+257=1/+248==1→+249=1
+				// +412=1 每 tick (L30479): 释放中摇杆仍可换向 (同 91 蓄力, v61→+424 镜像 L10626-10637)
+				if( input != null ) {
+					var mdx = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+					if( mdx != 0 ) facing = mdx;
+				}
+				if( animTick == 4 ) kd.res.SoundBank.playSe("Karaburi"); // +444==4 → dword_4B9A08 (L30524/30556)
+				// 出口: 满蓄 TY1 支 (+248==1 && +195==1) +444>24→4 (L30520); 普通支 +444>=28→4 (L30557)
+				if( (type == 1 && chargeLevel >= 3) ? animTick > 24 : animTick >= 28 ) setState(Aids.IDLE_WINK);
 			case Aids.VICTIM_KUBIKARI_LAND: // 114 首刈り投げ落地翻滚 (32448-32480)
 				if( animTick == 1 ) kd.res.SoundBank.playSe("Down01");
 				if( animTick >= 24 ) {
@@ -1930,6 +2053,7 @@ class Fighter {
 				specialOverlay = false; // +212=0 每 tick (L15245)
 				if( animTick <= 1 ) {
 					invuln = 6000; // +180=1/+177=1 全程无敌不可选 (回场块清; 落地换态经全量重置清)
+					invulnBlink = false; // 反击飞行无敌不闪 (C 仅生成保护期/道具15 写 +176)
 					bufX = stateArg0 != 0 ? 600 : -600; // +372=±600(+436)
 					bufY = 0;
 					velX = velY = decX = decY = 0; // +340/+344/+352/+356=0 (+380 上限槽复刻未建模)
@@ -2002,7 +2126,7 @@ class Fighter {
 				}
 			case Aids.VICTORY: // 81 胜利姿势 (sub_4097FE case 0x51 L15873-16240): 帧梯按体格/流派, 定格无出口;
 				// 音效: 美铃 tick4 Tsukitobasi, 其余 tick8 (TY4 tick12) Hit02; 输入使能由提交器 default 全清 (12976-12982);
-				// 体格映射: C 体格1=美铃梯, 体格2/3/4 均走 type 流派支 (DD 即 TY4; 16026-16239)
+				// 体格映射: switch(+188) — 1=美铃梯, 2/3 各有专用梯 (15912-15978), 仅 default(0/≥4) 走 type 流派支
 				{
 					var vt = animTick;
 					victorySO = true;
@@ -2010,6 +2134,12 @@ class Fighter {
 						frameOverride = vt < 5 ? 6 : vt < 10 ? 7 : vt < 15 ? 8 : vt < 20 ? 9 : 60;
 						if( vt == 4 ) kd.res.SoundBank.playSe("Tsukitobasi"); // dword_4B9A24 (L15903-15905)
 						if( vt == 8 ) kd.res.SoundBank.playSe("Hit02"); // dword_4B9A10
+					} else if( bossType == 2 ) { // 专用梯 (15912-15941): F12/17/18/19/115, +212 恒 1
+						frameOverride = vt < 4 ? 12 : vt < 8 ? 17 : vt < 12 ? 18 : vt < 26 ? 19 : 115;
+						if( vt == 8 ) kd.res.SoundBank.playSe("Hit02");
+					} else if( bossType == 3 ) { // 专用梯 (15942-15978): F12/13/14/15/16/115
+						frameOverride = vt < 4 ? 12 : vt < 8 ? 13 : vt < 12 ? 14 : vt < 22 ? 15 : vt < 26 ? 16 : 115;
+						if( vt == 8 ) kd.res.SoundBank.playSe("Hit02");
 					} else {
 						switch( type ) {
 							case 1: // TY1 (15984-16025)
@@ -2035,61 +2165,60 @@ class Fighter {
 						}
 					}
 				}
-			case Aids.TELEPORT:
+			case Aids.TELEPORT: // 200 テレポート (case 0xC8 L34307-34333)
+				if( animTick == 1 ) {
+					// +257=2(命中帧阶段, 无字段) / +252=0(受击框抑制 → hurtBox animTick<16 门等效);
+					// +440 = sign(+224)+8×sign(+225)+9 — +224/225 累计杆量无字段, 以持键瞬值取号
+					var jx = input != null ? ((input.right ? 1 : 0) - (input.left ? 1 : 0)) : 0;
+					var jy = input != null ? ((input.down ? 1 : 0) - (input.up ? 1 : 0)) : 0;
+					stateArg1 = jx + 8 * jy + 9;
+					kd.res.SoundBank.playSe("Teleport"); // dword_4B9AE8 = SE_TABLE[59]
+				}
+				specialOverlay = false;                               // +212=0 (每 tick)
+				frameOverride = Std.int(animTick / 4) % 2 + 273;      // +204 = +444/4%2+273
 				if( animTick == 16 ) {
-					var joyX = input != null ? ((input.right ? 1 : 0) - (input.left ? 1 : 0)) : 0;
-					var joyY = input != null ? ((input.down ? 1 : 0) - (input.up ? 1 : 0)) : 0;
-					if( stateArg0 == 0 ) {
-						wx += 16000 + (joyX << 7) * 100;
-						wy += joyY * 300;
-					} else {
-						wx += (joyX << 7) * 100;
-						wy += joyY * 4400;
-					}
-					wz = -4000;
-					airborne = true;
-					velX = 0; velY = 0; velZ = 0; gravity = 0;
-					kd.res.SoundBank.playSe("Teleport");
+					// sub_42526D(this, +436) 落点执行; +252=1 → hurtBox 门随 tick16 自动恢复
+					if( battle != null ) battle.teleportMove(this);
 				}
-				if( animTick >= 32 ) {
-					setState(Aids.GRAB1);
-				}
+				if( animTick >= 32 ) setState(Aids.GRAB1);            // +432=50
 			case Aids.YAMADA_FLASH:
 				if( animTick > 60 ) setState(Aids.YAMADA_STRIKE);
 			case Aids.STUN_BURST: // 96 起身爆气 (sub_426990 case0x60 L31721-31759): C 不写帧, 保持 F15
 				if( animTick == 1 && battle != null )
-					battle.fx.push({ owner: this, type: 17, age: 0, x: 8, y: -6, param: facing > 0 ? 0 : 1 }); // L31721-31733 {x=8,y=-6,param=+424}
+					battle.pushFx({ owner: this, type: 17, age: -1, x: 8, y: -6, param: facing > 0 ? 0 : 1 }); // L31721-31733 {x=8,y=-6,param=+424}
 				if( animTick == 15 ) kd.res.SoundBank.playSe("Special18"); // dword_4B9AA8
 				if( animTick == 60 ) {
 					projAtk = Std.int(7 * maxHp / 20); // +240 = 7×sub_41D61F(+500 MaxHP)/20
 					dmgMode = 2;                       // +254=2 直伤不除防 (+248=2 击飞型 → hitType 表)
 					noGuard = true;                    // +255=0 不可防御 (L31745 区)
+					teamHit = 1;                       // +253=1 爆气可击同队 (L31742)
 				}
 				// t60/61 + t62..64 奇数 → sub_465986 屏闪重触发 (+2544=1/+2545=0, 黑白 2t 交替)
 				if( (animTick >= 60 && animTick <= 61) || (animTick >= 62 && animTick < 65 && animTick % 2 == 1) ) {
 					if( battle != null ) battle.startFloorFlash();
 				}
 				if( animTick >= 75 ) setState(Aids.IDLE);
-			case Aids.MORPH:
+			case Aids.MORPH: // 95 变身 (sub_4097FE case0x5F L31644-31716): +524=目标; 复制 +190脸/+192/全属性, 不复制 +195 流派
 				if( animTick == 1 ) {
-					var t = battle != null ? battle.findNearestEnemy(this) : null;
+					var t = battle != null ? battle.findMorphTarget(this) : null; // sub_46588C: 随机存活非Boss槽, 不限敌我
 					if( !morphOn && t != null ) {
 						morphPunch = punch; morphKick = kick; morphThw = thw;
 						morphWeapon = weapon; morphWt = wt; morphAgl = agl;
 						morphJmp = jmp; morphDef = defense; morphRev = rev;
-						morphFace = faceId; morphType = type;
+						morphFace = faceId;
 						punch = t.punch; kick = t.kick; thw = t.thw;
 						weapon = t.weapon; wt = t.wt; agl = t.agl;
 						jmp = t.jmp; defense = t.defense; rev = t.rev;
-						faceId = t.faceId; type = t.type;
+						faceId = t.hudFaceId(); // +190 = sub_420F74(目标) — 目标也变身时取其原脸(+528)
 						morphOn = true;
 					} else if( morphOn ) {
 						punch = morphPunch; kick = morphKick; thw = morphThw;
 						weapon = morphWeapon; wt = morphWt; agl = morphAgl;
 						jmp = morphJmp; defense = morphDef; rev = morphRev;
-						faceId = morphFace; type = morphType;
+						faceId = morphFace;
 						morphOn = false;
 					}
+					if( brain != null ) brain.initPersonality(); // L31704: 双向均重掷 AI 人格 (攻击性/拳腿比随属性变)
 					kd.res.SoundBank.playSe("Special17"); // C L31168: 变身 (174) → Special17 (旧版误绑 Special08)
 				}
 				if( animTick >= 8 ) setState(airborne ? Aids.GRAB1 : Aids.IDLE);
@@ -2205,6 +2334,7 @@ class Fighter {
 					attackDepth = 10; // +250=10
 					dmgMode = 1;      // +254=1
 					invuln = 300;     // +177=1 (飞行全程; 失败出口归还清除)
+					invulnBlink = false; // 84 无敌不闪 (C 仅生成保护期/道具15 写 +176)
 					projAtk = throwDmg; // sub_41F169(+242) → +240 (L32015)
 					throwFrom = heldBy; // +316 = +304 (L32020)
 					// +453[+440]=-1: 飞行体不再命中投掷者槽位
@@ -2256,6 +2386,134 @@ class Fighter {
 				}
 				if( animTick == 28 ) { bufX = 0; velX = 0; decX = 0; } // L34661-34663: 372/340/352 停进
 				// 出口走落地 default → 13 (C 无专案)
+			case Aids.KUBIKARI_THROW: // 99 首刈り投げ·攻方 (case 0x63 L32099-32343)
+				if( animTick == 1 ) {
+					airborne = true;                       // +392=1
+					bufX = bufY = 0;                       // +372/+376
+					velX = velY = velZ = 0;                // +340/+344/+348
+					decX = decY = 0;                       // +352/+356
+					gravity = 0;                           // +360
+					kd.res.SoundBank.playSe("Tsukami");    // dword_4B9A1C = SE表[8] (L32111)
+				}
+				specialOverlay = bossType == 2 || bossType == 3; // +212 (L32113-32116)
+				{
+					// 体格梯: 体格 2/3 提前 (吸附<18/发射 18/断链 28/出口 35),
+					// 普通 (吸附<25/发射 25/断链 36/出口 42); v319=横向偏移(面向右取反), v320=高度偏移
+					var bossLad = bossType == 2 || bossType == 3;
+					var throwT = bossLad ? 18 : 25;
+					var unlinkT = bossLad ? 28 : 36;
+					var exitT = bossLad ? 35 : 42;
+					var ofsX = 0, ofsZ = 0;
+					if( bossLad ) {
+						// F74(6-11)/F75(12-17)/F76(18-23)/F77(24-28)/F79(29-33 突进)/F28(34)/空中F4+缓降‖落13(35+)
+						if( animTick >= 6 ) {
+							if( animTick >= 12 ) {
+								if( animTick >= 18 ) {
+									if( animTick >= 24 ) {
+										if( animTick >= 29 ) {
+											if( animTick >= 34 ) {
+												if( animTick >= 35 ) {
+													if( airborne ) { gravity = 30; frameId = 4; }
+													else setState(Aids.HIT2);
+												} else frameId = 28;
+											} else frameId = 31;
+										} else {
+											velX = 50 * facing; bufY = 0; velZ = 0; frameId = 79; // +372=±50/+376=0/+348=0
+										}
+									} else { ofsX = -1600; ofsZ = -100; frameId = 77; }
+								} else { ofsX = -1200; ofsZ = -2400; frameId = 76; }
+							} else { ofsX = 0; ofsZ = -3000; frameId = 75; }
+						} else { ofsX = 1200; ofsZ = -2400; frameId = 74; }
+					} else {
+						// F181(<9)/F182(9-16)/F183(17-24)/F184(25-32)/F122(33-36 突进)/F23(37-40)/F20(41)/空中F25+缓降‖落13(42+)
+						if( animTick >= 9 ) {
+							if( animTick >= 17 ) {
+								if( animTick >= 25 ) {
+									if( animTick >= 33 ) {
+										if( animTick >= 37 ) {
+											if( animTick >= 41 ) {
+												if( animTick >= 42 ) {
+													if( airborne ) { gravity = 30; frameId = 25; }
+													else setState(Aids.HIT2);
+												} else frameId = 20;
+											} else frameId = 23;
+										} else {
+											velX = 50 * facing; bufY = 0; velZ = 0; frameId = 122;
+										}
+									} else { ofsX = -1600; ofsZ = -100; frameId = 184; }
+								} else { ofsX = -1200; ofsZ = -2400; frameId = 183; }
+							} else { ofsX = 0; ofsZ = -3000; frameId = 182; }
+						} else { ofsX = 1200; ofsZ = -2400; frameId = 181; }
+					}
+					if( animTick < unlinkT ) { bufX = 0; velZ = 0; } // L32186/32300: 悬持期停进
+					var vic113 = holding != null && (holding.actionId == Aids.VICTIM_KUBIKARI_AIR
+						|| holding.subActionId == Aids.VICTIM_KUBIKARI_AIR); // GetSchedulerProxy(+304) — 现行/待执行兼容
+					if( animTick < throwT && holding != null && vic113 ) {
+						if( facing > 0 ) ofsX = -ofsX;              // +424==1 → v319 取反
+						bufX = ofsX + holding.wx - wx;              // +372 = 吸附位 − 自身 x
+						bufY = holding.wy - wy;                     // +376
+						velZ = ofsZ + holding.wz - wz;              // +348 = 目标高度 − 自身 z
+					} else {
+						if( animTick == throwT ) {                  // 发射 tick: ±600 突进 + +348=1600
+							bufX = 600 * facing;
+							velZ = 1600;
+						} else if( animTick == unlinkT ) {          // 断链 tick: +304=0 + Tsukitobasi
+							holding = null;
+							kd.res.SoundBank.playSe("Tsukitobasi"); // dword_4B9A24 = SE表[10]
+						}
+					}
+					// 吸附窗内受害断链/非 113 → 中止: +304=0, +432=50 (L32217-32226/32331-32340)
+					if( animTick > 1 && animTick < throwT && !vic113 ) {
+						holding = null;
+						setState(Aids.GRAB1);
+					}
+				}
+			case Aids.VICTIM_KUBIKARI_AIR: // 113 首刈り投げ受害空 (case 0x71 L32344-32447)
+				if( animTick == 1 ) {
+					airborne = true;                     // +392=1
+					bufX = bufY = 0;                     // +372/+376
+					velX = velY = velZ = 0;              // +340/+344/+348
+					decX = decY = 0;                     // +352/+356
+					gravity = 0;                         // +360
+					if( throwFrom != null ) stateArg1 = throwFrom.bossType; // +440 = +304 的 +188 (攻方体格变体)
+					conMask = 0;                         // memset +453/+461 (L32359-32360)
+				} else if( animTick == 2 && throwFrom != null ) {
+					scriptDamage(Std.int(thwVal() * 60 / 100), throwFrom); // sub_41EF8A(60%×sub_4175B4(1)) (L32366-32368)
+					projAtk = throwDmg;                  // sub_41F169(+242) → +240
+					if( battle != null ) battle.blockHitPair(this, throwFrom); // +453[攻方槽]=-1 (L32370-32372)
+				}
+				specialOverlay = false;                  // +212=0
+				{
+					var bossVic = stateArg1 == 2 || stateArg1 == 3; // +440==2‖3 → 体格变体梯
+					var launchT = bossVic ? 18 : 25;
+					var landT = bossVic ? 24 : 33;
+					// 帧梯: 前段 F15, 中段 F13, 发射窗 F19 (L32378-32398/32412-32426)
+					if( bossVic ) {
+						if( animTick >= 6 ) {
+							if( animTick >= 18 && animTick < 20 ) frameId = 19;
+							else if( animTick < 18 ) frameId = 13;
+						} else frameId = 15;
+					} else {
+						if( animTick >= 9 ) {
+							if( animTick >= 25 && animTick < 29 ) frameId = 19;
+							else if( animTick < 25 ) frameId = 13;
+						} else frameId = 15;
+					}
+					velZ = 0; // +348=0 悬空 (L32383/32428)
+					if( animTick == launchT ) {            // 发射: 翻面 + vz=-3200 + +392=1
+						facing = -facing;                  // +424=(+424==0)
+						velZ = -3200;
+						airborne = true;
+					}
+					if( animTick == landT ) setState(Aids.VICTIM_KUBIKARI_LAND); // +432=114
+					// 断链中止 (L32400-32408/32437-32444): +304 空 ‖ tick>2 且攻方非 99 → +304=0, +432=76
+					var atkGone = throwFrom != null && throwFrom.actionId != Aids.KUBIKARI_THROW
+						&& throwFrom.subActionId != Aids.KUBIKARI_THROW;
+					if( throwFrom == null || (animTick > 2 && atkGone) ) {
+						throwFrom = null;
+						setState(Aids.REBOUND_UP);
+					}
+				}
 			case Aids.COMBINE_WAIT: // 82 同队合体待机 (sub_465E7E L51316, KD.exe.c 10512/11212/12897): F29 握手对立待机
 				velX = velY = velZ = 0;
 				decX = decY = 0;
@@ -2274,33 +2532,33 @@ class Fighter {
 				}
 			case Aids.COMBINE_ATTACK: // 85 多段瞬移拳·合体绝招 (sub_426990 L28304-28621, 逐 tick 核实)
 				if( animTick <= 60 ) {
-					// 蓄力瞬移段 (L28314-28351): phase=(t-1)/4%6, 跟随者+3; 无每4tick音效 (旧 Teleport 误)
+					// 蓄力瞬移段 (L28314-28350): v394=(t-1)/4%6, 跟随者+3; 无每4tick音效 (旧 Teleport 误);
+					// +372=0 每 tick 重写 (L28326) — ±700 仅 (t-1)%4==0 换向 tick (L28328-28348)
 					var phase = Std.int((animTick - 1) / 4) % 6;
 					if( !isCombineLeader ) phase = (phase + 3) % 6;
 					frameOverride = (phase != 0 && phase != 3) ? 173 : 29;
-					combineHidden = (phase == 4 || phase == 5); // +176 闪烁 (L28324-28330)
+					combineHidden = (phase == 4 || phase == 5); // +176 闪烁 (L28324-28325)
+					bufX = 0; // +372 每 tick 清 0 (L28326) — 缓冲位不吃地面摩擦, velX(+340) 会被砍半
 					if( (animTick - 1) % 4 == 0 ) {
 						switch( phase ) {
 							case 1, 4:
-								velX = 700 * facing;
+								bufX = 700 * facing;
 							case 2, 5:
-								facing = -facing;
-								velX = 0;
+								facing = -facing; // +424=(+424==0); +372 已清 0 (L28339-28340)
 							case 0, 3:
-								velX = -700 * facing;
+								bufX = -700 * facing;
 						}
 					}
-				} else if( animTick == 61 ) {
-					frameOverride = -1;
-					combineHidden = false;
-					if( partnerTarget == null ) {
-						combineExit85(); // C: +304 缺失直接走退出链 (L28352)
-					} else {
+				} else {
+					// t61 发射块 (L28352-28410): +304 伙伴在 → 双方 +348=-1200/+360=30/+392=1;
+					// 仅领队再 SE/+248/+213=-1/+255=0/+254=1 + memset(+453/+461) + +312=sub_466127,
+					// 随后同 tick 落 LABEL_1007 追踪 — C 无独立 t61 帧: 领队 +204 被追踪帧覆写, 跟随者冻结蓄力帧
+					if( animTick == 61 && partnerTarget != null ) {
 						velZ = -1200;
 						gravity = 30;
 						airborne = true;
 						if( isCombineLeader ) {
-							// t61 仅领队 (L28367-28410): +254=1 已在入场 dmgMode; +248 按 TY 经 hitType 表
+							// +254=1 已在入场 dmgMode; +248 按 TY 经 hitType 表
 							var se = switch( type ) {
 								case 1: "Special20";
 								case 2: "Special08";
@@ -2308,70 +2566,80 @@ class Fighter {
 								default: "Special19";
 							};
 							kd.res.SoundBank.playSe(se);
+							noGuard = true; // +255=0 不可防御 (L28393)
+							if( battle != null ) battle.clearHitMarks(this); // memset +453/+461 (L28408-28409)
 							var tgt = battle != null ? battle.pickCombineTarget(this) : null; // +312=sub_466127
 							combineTarget = tgt;
 							if( tgt != null ) tgt.combineTargetMark = true;
 						}
 					}
-				} else {
-					if( !isCombineLeader && partnerTarget != null ) {
-						// 跟随者贴领队 x/y/z +176=1 隐身 (L28590-28594), 不独立追踪
-						combineHidden = true;
-						wx = partnerTarget.wx;
-						wy = partnerTarget.wy;
-						wz = partnerTarget.wz;
-						facing = partnerTarget.facing;
-						velX = partnerTarget.velX;
-						velY = partnerTarget.velY;
-						velZ = partnerTarget.velZ;
-						airborne = partnerTarget.airborne;
-					} else {
-						// 领队追踪段 (L28412-28587): 目标死(78/79/80,sub_41BE56 不查hp)/无敌(+177)→重选;
-						// 被击倒未死(44-47, hp≤0) 仍是合法锁定 — 与 sub_466127 池一致
-						if( combineTarget != null
-							&& (combineTarget.gone() || combineTarget.dead || combineTarget.invuln > 0) ) {
-							combineTarget.combineTargetMark = false;
-							var nt = battle != null ? battle.pickCombineTarget(this) : null;
-							combineTarget = nt;
-							if( nt != null ) nt.combineTargetMark = true;
-						}
-						if( combineTarget != null ) {
-							var edx = combineTarget.wx - wx;
-							var edy = combineTarget.wy - wy;
-							var adx = edx > 0 ? edx : -edx;
-							var ady = edy > 0 ? edy : -edy;
-							if( adx >= ady ) {
-								velX = edx != 0 ? (edx > 0 ? 150 : -150) : 0;
-								velY = adx > 0 ? Std.int(150 * edy / adx) : 0;
-								if( velY > 60 ) velY = 60 else if( velY < -60 ) velY = -60;
-							} else {
-								velY = edy != 0 ? (edy > 0 ? 60 : -60) : 0;
-								velX = ady > 0 ? Std.int(60 * edx / ady) : 0;
-								if( velX > 150 ) velX = 150 else if( velX < -150 ) velX = -150;
+					// LABEL_1007 门 (L28412-28415): +312 && +304 && t<300 && 伙伴 AID==85 — 任一破走退出链
+					// (查 subActionId: actionId 滞后一拍, 伙伴写 pending 退出即断链);
+					// 跟随者 +312 恒为伙伴链非 0 → 其门只需伙伴在 85
+					var partnerOk = partnerTarget != null
+						&& partnerTarget.subActionId == Aids.COMBINE_ATTACK
+						&& !partnerTarget.gone();
+					if( animTick < 300 && partnerOk && (!isCombineLeader || combineTarget != null) ) {
+						if( !isCombineLeader ) {
+							// 跟随者贴领队 +176=1 隐身 + 仅拷 +328/+332/+336 坐标 (L28590-28594),
+							// +424/+340..376 不写 (留自身蓄力段残值), 不独立追踪 — +204 不写
+							combineHidden = true;
+							wx = partnerTarget.wx;
+							wy = partnerTarget.wy;
+							wz = partnerTarget.wz;
+							airborne = partnerTarget.airborne;
+						} else {
+							// 领队追踪段 (L28417-28587): 目标死(78/79/80,sub_41BE56 不查hp)/无敌(+177)→重选;
+							// 被击倒未死(44-47, hp≤0) 仍是合法锁定 — 与 sub_466127 池一致
+							var v394 = Std.int((animTick - 1) / 4) % 6;
+							if( combineTarget != null
+								&& (combineTarget.gone() || combineTarget.dead || combineTarget.invuln > 0) ) {
+								combineTarget.combineTargetMark = false;
+								var nt = battle != null ? battle.pickCombineTarget(this) : null;
+								combineTarget = nt;
+								if( nt != null ) nt.combineTargetMark = true;
 							}
-							if( edx != 0 ) facing = edx > 0 ? 1 : -1;
-							// 首落地 (+436=1) 后启用 z 追踪 (L28579-28585): +348=permille·dz, <0→+392 复升空
-							if( stateArg0 > 0 ) {
-								var dz = combineTarget.wz - wz - 400;
-								velZ = Std.int(dz * 150 / 1000);
-								if( velZ < 0 ) airborne = true;
-							}
-							// 追踪段帧 (+212=1 SO 流派库, L28421-28487): TY1/2→t%3?19:18 TY3→?21:20 TY4→14/15/16 TY0→?15:14
-							var ph3 = animTick % 3;
+							// 朝向自旋 (L28421-28422): (t-1)%4==0 && v394∈{2,5} 翻 +424 — C 从不朝目标转
+							if( (animTick - 1) % 4 == 0 && (v394 == 2 || v394 == 5) ) facing = -facing;
+							// 追踪段帧 (L28425-28499): v394%3 每 4 tick 一帧 — TY1/2→19:18 TY3→21:20 TY4→14/15/16 TY0→15:14
+							var ph3 = v394 % 3;
 							frameOverride = switch( type ) {
 								case 1, 2: ph3 != 0 ? 19 : 18;
 								case 3: ph3 != 0 ? 21 : 20;
 								case 4: ph3 == 0 ? 14 : (ph3 == 1 ? 15 : 16);
 								default: ph3 != 0 ? 15 : 14;
 							};
+							if( combineTarget != null ) {
+								var edx = combineTarget.wx - wx;
+								var edy = combineTarget.wy - wy;
+								var adx = edx > 0 ? edx : -edx;
+								var ady = edy > 0 ? edy : -edy;
+								// 主轴钳 (L28514-28577): X-major 严格 |dx|>|dy| (v269<=v268 走 Y);
+								// 主轴 |delta|<限速 → 吸附全 delta, ≥限速 → ±限值 (X 150 / Y 60);
+								// 副轴 = permille·次delta/1000, permille = 1000·|主vel|/|主delta| (主delta==0 → 0);
+								// C 写 +372/+376 缓冲位 — 落地后地面摩擦不砍 (velX +340 会被 fricA 减半)
+								var perm = 0;
+								if( adx <= ady ) {
+									bufY = ady >= 60 ? (edy > 0 ? 60 : -60) : edy;
+									if( edy != 0 ) perm = Std.int(1000 * (bufY > 0 ? bufY : -bufY) / ady);
+									bufX = Std.int(perm * edx / 1000);
+								} else {
+									bufX = adx >= 150 ? (edx > 0 ? 150 : -150) : edx;
+									if( edx != 0 ) perm = Std.int(1000 * (bufX > 0 ? bufX : -bufX) / adx);
+									bufY = Std.int(perm * edy / 1000);
+								}
+								// z 追踪 (+436>0 首落后启用, L28579-28585): +348=permille·dz/1000, <0→+392 复升空
+								if( stateArg0 > 0 ) {
+									var dz = combineTarget.wz - wz - 400;
+									velZ = Std.int(perm * dz / 1000);
+									if( velZ < 0 ) airborne = true;
+								}
+							}
 						}
+					} else {
+						// 出口链 (L28597-28607): +348=0/+176=0/+177=0/+304=0 → +392?51:12
+						combineExit85();
 					}
-					// 出口链 (L28597-28607): +304 伙伴在 85 ∥ 领队有 +312 ∥ tick<300 — 任一破 → +392?51:12
-					// (查 subActionId: actionId 滞后一拍, 伙伴写 pending 退出即断链)
-					var partnerOk = partnerTarget != null
-						&& partnerTarget.subActionId == Aids.COMBINE_ATTACK
-						&& !partnerTarget.gone();
-					if( animTick >= 300 || !partnerOk || (isCombineLeader && combineTarget == null) ) combineExit85();
 				}
 			case Aids.COMBINE_FLY: // 84 同队举起投出追踪飞踢 (sub_426990 L28145-28302, 逐段核实)
 				// 入场初始化在 commitState (velZ=+400/g=0/+436=-1/+312 目标选); 帧 169..172 SeqTable
@@ -2379,27 +2647,29 @@ class Fighter {
 				if( combineTarget != null ) {
 					var tdx = combineTarget.wx - wx;
 					var tdy = combineTarget.wy - wy;
+					var tdz = combineTarget.wz - wz - 400; // v396: 瞄目标上方 4px
 					var adx = tdx > 0 ? tdx : -tdx;
 					var ady = tdy > 0 ? tdy : -tdy;
-					if( tdx != 0 ) facing = tdx > 0 ? 1 : -1;
-					// 主轴限速 (L28171-28256): X-dominant ±300 / Y-dominant ±60, 副轴千分比等比
-					if( adx >= ady ) {
-						velX = tdx != 0 ? (tdx > 0 ? 300 : -300) : 0;
-						velY = adx > 0 ? Std.int(300 * tdy / adx) : 0;
-						if( velY > 60 ) velY = 60 else if( velY < -60 ) velY = -60;
+					// 主轴钳 (L28183-28246): X-major 严格 |dx|>|dy| (v280<=v279 走 Y 主轴);
+					// 主轴 |delta|<限速 → 吸附全 delta, ≥限速 → ±限值 (X 300 / Y 60);
+					// 副轴 = permille·次delta/1000, permille = 1000·|主vel|/|主delta| (主delta==0 → 0);
+					// C 追踪段不写 +424 — 朝向仅入场时按同伴方向定 (L18099);
+					// C 写 +372/+376 缓冲位 — 落地后不吃地面摩擦 (velX +340 会被 fricA 减半)
+					var perm = 0;
+					if( adx <= ady ) {
+						bufY = ady >= 60 ? (tdy > 0 ? 60 : -60) : tdy;
+						if( tdy != 0 ) perm = Std.int(1000 * (bufY > 0 ? bufY : -bufY) / ady);
+						bufX = Std.int(perm * tdx / 1000);
 					} else {
-						velY = tdy != 0 ? (tdy > 0 ? 60 : -60) : 0;
-						velX = ady > 0 ? Std.int(60 * tdx / ady) : 0;
-						if( velX > 300 ) velX = 300 else if( velX < -300 ) velX = -300;
+						bufX = adx >= 300 ? (tdx > 0 ? 300 : -300) : tdx;
+						if( tdx != 0 ) perm = Std.int(1000 * (bufX > 0 ? bufX : -bufX) / adx);
+						bufY = Std.int(perm * tdy / 1000);
 					}
-					// z 追踪 tick≥6 (L28230-28256): +348=v398·dz/1000 (dz=目标z−自z−400 瞄上方4px),
-					// 结果 0 → +348=dz 吸附; +348<0 → +392=1 复升空
+					// z 追踪 tick≥6 (L28248-28255): +348=permille·dz/1000; ==0 → +348=dz 吸附; <0 → +392=1 复升空
 					if( animTick >= 6 ) {
-						var dz = combineTarget.wz - wz - 400;
-						var vz = adx > 0 ? Std.int(dz * 300 / adx) : dz;
-						if( vz == 0 ) vz = dz;
-						velZ = vz;
-						if( vz < 0 ) airborne = true;
+						velZ = Std.int(perm * tdz / 1000);
+						if( velZ == 0 ) velZ = tdz;
+						if( velZ < 0 ) airborne = true;
 					}
 				}
 				// 出口 (L28154-28167): tick≥300 ∥ +312==0 ∥ 目标 AID==80 → +392?51:12
@@ -2414,20 +2684,37 @@ class Fighter {
 			case Aids.HEADBUTT: // 164: C L30784 仅 t8 播 Karaburi (无 Special)
 				if( animTick == 8 ) kd.res.SoundBank.playSe("Karaburi");
 				strikeTickTail(); // 前4帧 A+B 跳取消 + t28 计时出口 (原 default 路径)
-			case Aids.DASH_GRAB: // 167 (L30977-31016): tick1 贴锚身侧 + Special09, tick2 起 +372=±100 定速
+			case Aids.SUKURYU2: // 188 すくりゅうII (case 0xBC L33174-33212):
+				//   每 tick +212=0; tick1: +436=0 + Sliding(dword_4B9A18) + +248=255 连打 +
+				//   +372×=2 +380=+372 +352×=1.5 +240=(防+敏/2)/2 memset; t%10==0 memset
+				//   (isMemsetTick); +204=t/4%4+245; |+372| ≤ 10×|+352| → +432=12
+				specialOverlay = false;
+				if( animTick == 1 ) {
+					stateArg0 = 0;
+					kd.res.SoundBank.playSe("Sliding");
+					velX *= 2;
+					decX = Std.int(decX * 1.5);
+				}
+				frameOverride = Std.int(animTick / 4) % 4 + 245;
+				if( (velX < 0 ? -velX : velX) <= 10 * (decX < 0 ? -decX : decX) )
+					setState(Aids.HIT1);
+			case Aids.DASH_GRAB: // 167 (L30962-31041): tick1 +308≠0 → +372/+376=锚身侧剩余位移, tick2 +372=±100·sign
 				if( animTick == 1 ) kd.res.SoundBank.playSe("Special09"); // C L31009
 				if( animTick == 1 && dashGrabAnchor != null ) {
 					var t = dashGrabAnchor;
-					wx = t.wx - facing * 5000; // 身侧 50px
-					wy = t.wy;
+					var tx = t.wx - facing * 50; // 锚 ±50 单位 = 0.5px 身侧 (L30979); 旧版 ×5000=50px 系单位误读
+					var ty = t.wy;
+					bufX = tx - wx; // +372=剩余位移 → physics 逐像素管线当 tick 抵达 (墙/高坎可拦, 同 C)
+					bufY = ty - wy;
+					velX = 0; velY = 0; // 位移全经 bufX/Y — 先行的摩擦/decX 衰减会把 +372 位移截半
 					if( battle != null && battle.map != null ) {
-						var g = battle.map.groundPx(Std.int(wx / 100), Std.int(wy / 100));
-						if( g != kd.stage.StageMap.WALL && g != kd.stage.StageMap.PIT ) wz = -g * 100;
+						var tz = -100 * battle.map.groundPx(Std.int(tx / 100), Std.int(ty / 100)); // sub_446497
+						if( tz > wz ) velZ = tz - wz;            // 落点地面更低: +348=落差, 本 tick 落地
+						else if( tz < wz ) { velZ = 0; wz = tz; } // 落点地面更高: 瞬吸上台 (+336=v338)
 					}
-					velX = 0; velY = 0;
-				} else if( animTick >= 2 ) {
-					velX = 100 * facing;
-					velY = 0;
+				} else if( animTick == 2 ) {
+					velX = 100 * facing; // +372=100·sign(+372): 锚恒在面前 → sign 与朝向一致; 仅此 tick 写,
+					velY = 0; velZ = 0;  // 其后 +340=0 由地面摩擦逐 tick 衰减 (~2px 止) — 旧版每 tick 重写=恒速滑行
 				}
 				{
 					var end = SeqTable.transitionTick(actionId, type, bossType);
@@ -2463,6 +2750,28 @@ class Fighter {
 		}
 	}
 
+	/**
+	 * +253 阵营命中模式入场重写组 (受害飞行体/反弹系 tick1 写点): 17/23/24/25 共尾块@15035
+	 *   61@14911 88@28657 89+135 共 case@28002 112@32007 114@32473 118@33504 122@33865
+	 *   136/137/138@28042-28129 140@28105 141@28129 169@31261 178@31598 → 1 可击同队;
+	 *   84@28270 → 2 绝不击同队; 96 的 +253=1 在 t60 块 (L31742) 非入场。
+	 *   setStateHard 直写路径同用 (旁路 onEnterState)。
+	 */
+	public static function teamHitOf(aid:Int):Int {
+		return switch( aid ) {
+			// +253=1 受害飞行体组 (C 写点: 17/23/24/25 共尾块 L15035; 89+135 共 case L28002;
+			// 136/137/138/140/141 L28042-28129; 88@28657 112@32007 114@32473 118/122@33504/33865;
+			// 169@31261 178@31598; 96 另在 tick60 内联写)
+			case Aids.SPIN_DOWN, Aids.ROLL4, Aids.ROLL5, Aids.ROLL6,
+				Aids.HIT_GUARD, Aids.MATE_FLY, Aids.COUNTER_VICTIM,
+				Aids.VICTIM_KUBIKARI_LAND, Aids.VICTIM_SPIN, Aids.VICTIM_OVERHEAD,
+				Aids.CONVULSE, Aids.CONVULSE2, Aids.CANNON_FLIGHT, Aids.CANNON_FLIGHT2,
+				Aids.BODY_PROJECTILE, Aids.HUMAN_TORPEDO, 136, 137, 138: 1;
+			case Aids.COMBINE_FLY: 2;
+			default: 0;
+		};
+	}
+
 	/** 状态入口 (sub_409273 提交语义: +470 装填/防御计数清零等 + 出招入场物理) */
 	function onEnterState() {
 		// 脚本强帧/释放标记不跨状态 (骑乘 197-199/53-57 只属于 57/59)
@@ -2472,12 +2781,14 @@ class Fighter {
 		attackDepth = 5;
 		dmgMode = 0; // tick1 默认 +254=0 (L13084)
 		noGuard = false; // tick1 默认 +255=1 可防御 (L13085)
+		teamHit = 0; // +253 提交清 0 (L13079); 弹体/爆气系各态入口再写 1/2
+		hitFx = -1; // +213 提交重置 -1 (L13080); 下表各态入口再写 5/24/26
 		forcedVictimAid = 0; // +264 每态重置 83=普通派发 (L13091); 复刻 0=无强制
 		hitGrade = 0; // +259 每态 tick1 清 (同一序言块 L13091)
 		// 超必杀入场 (提交器 L13096-13107): 新 AID>203 tick1 → SuperCombo SE + type19 收缩环特效 {0,-16}
 		if( actionId > 203 ) hitGrade = 1; // +259=1: 204/205/206 入场写点 L34351/34441/34496 (201 的在其 tick1 块 L34598)
 		if( actionId > 203 && battle != null ) {
-			battle.fx.push({ owner: this, type: 19, age: 0, x: 0, y: -16, param: 0 });
+			battle.pushFx({ owner: this, type: 19, age: -1, x: 0, y: -16, param: 0 });
 			kd.res.SoundBank.playSe("SuperCombo"); // dword_4B9AE0
 		}
 		switch( actionId ) {
@@ -2485,6 +2796,18 @@ class Fighter {
 			case Aids.COMBINE_FLY: dmgMode = 0; // 84 +248=1 走普通 4×atk/def
 			case Aids.CANNON_FLIGHT, Aids.CANNON_FLIGHT2, 88: dmgMode = 2; // 140/141/88 无视防
 			case Aids.SPIN_DOWN: noGuard = true; // 17 撞墙反弹 +255=0 (L15018-15030 区)
+			default:
+		}
+		teamHit = teamHitOf(actionId); // +253 入场重写组 (提交清 0 在 L2736)
+		switch( actionId ) {
+			// +213 命中演出覆盖 (tick1 写点): 61@14913=5 91@30389=5 97@31761=5 169@31262=5
+			//   → Hit02; 159@30267/160@30313/161@30367=24 → Hit04; 166@30931=26 → Hit05
+			case Aids.HIT_GUARD, Aids.AURA_PUNCH_CHARGE, Aids.BOSS_COMBO, Aids.BODY_PROJECTILE:
+				hitFx = 5;
+			case Aids.DASH_JUMP_PUNCH, Aids.DASH_PUNCH_ALT, Aids.JUMP_PUNCH:
+				hitFx = 24;
+			case Aids.RUN_SPIN:
+				hitFx = 26;
 			default:
 		}
 		switch( actionId ) {
@@ -2495,6 +2818,12 @@ class Fighter {
 			default:
 		}
 		switch( actionId ) {
+			case Aids.GRAB1, Aids.GRAB2:
+				// 50/51 入场 (sub_4097FE case 0x32/0x33, 13518-13523): +360=30 恢复重力 + +212=0。
+				// 85 合体内部落地事件把 gravity 清 0 (landDispatch), z 追踪 velZ<0 再升空不补 gravity;
+				// 出口入 51 若仍 g=0 则永远悬空卡落地缓冲帧 — 入口恢复是 C 的正规通路。
+				gravity = 30;
+				specialOverlay = false;
 			case Aids.HIT_GUARD:
 				// C L14906-14922: 反弹入口必须脱离抓持，否则 physics 会一直早退。
 				stateArg0 = 0;
@@ -2562,34 +2891,44 @@ class Fighter {
 		tryJump(dx, dy);
 		if( airborne ) return;
 
-		// C L11062-11081: +419==255 先斜率→131, 再特技 0x23→177
-		if( inp.dashDown && !holdWeapon && holdPartner == null && carriedBy == null && actionId != Aids.STOMP_STAND ) {
-			if( battle != null && battle.map != null && battle.map.isSlopeFacingDown(wx, wy, facing) ) {
-				inp.consumeDash();
-				velX = 300 * facing;
-				decX = -10 * facing;
-				velY = 0;
-				decY = 0;
-				kd.res.SoundBank.playSe("Sliding");
-				setState(Aids.AIR_DASH_KICK);
-				return;
-			}
-			if( hasSkill(0x23) ) {
-				inp.consumeDash();
-				attack(Aids.UPDOWN_KICK);
-				return;
-			}
+		// C v54 (L10724-10741) → 131 (L11062-11068): +419==255 && !+392 && +404 && !+304 && !+292
+		//   && !+480 && +428!=69 && 面朝下坡格 — v54 无 +288 检查
+		if( inp.dashDown && holding == null && carriedBy == null && !holdWeapon && actionId != Aids.STOMP_STAND
+			&& battle != null && battle.map != null && battle.map.isSlopeFacingDown(wx, wy, facing) ) {
+			inp.consumeDash();
+			velX = 300 * facing - (facing == 0 ? 300 : 0); // +372 = 300·f − 300·(f==0): f=0 亦 -300
+			decX = Std.int(velX / -30);                    // +352 = +372/-30 (派发只写 +372/+352, +344/+356 不动)
+			setState(Aids.AIR_DASH_KICK); // +444=0; Sliding SE 在其 tick1 (L27353)
+			return;
 		}
-		// C L11055: +420==255 (上双击) → 特技 0x22 → 94 やまだのじゅつ; 特技 0x27 → 96 起身爆气
-		if( inp.dashUp && !holdWeapon && holdPartner == null && carriedBy == null ) {
-			if( hasSkill(0x22) ) {
+		// C 177 (L11070-11081): (!+304‖+428∈{3,4,5}) && +419==255 && 0x23 && +404 && !+288 && !+480
+		if( inp.dashDown && (holding == null || actionId == Aids.IDLE || actionId == Aids.IDLE_WINK || actionId == Aids.IDLE_LOOK)
+			&& hasSkill(0x23) && holdPartner == null && !holdWeapon ) {
+			inp.consumeDash();
+			attack(Aids.UPDOWN_KICK);
+			return;
+		}
+
+		// C 方向链 (L11405 `!v55‖!+404` 内 else-if): 本 tick 有 A/B 按下时按键树先消费, 整链不进。
+		//   链序: 奔跑起动 10 (L11439) → 94 (L11464) → walk+合体/喘气/踩体 回落 (L11492+)
+		if( !inp.pressedA && !inp.pressedB ) {
+			// 奔跑起动: v61==sign(+417) && +416==255 && +396 && !+292 → 10
+			//   (+396≈地面 3/4/5/6 使能, L12786-12797; inp.dashed 已含 sign/闩判定)
+			if( dx != 0 && inp.dashed && carriedBy == null
+				&& (actionId == Aids.IDLE || actionId == Aids.IDLE_WINK || actionId == Aids.IDLE_LOOK || actionId == Aids.WALK) ) {
+				startRun(dx);
+				facing = dx;
+				return;
+			}
+			// C 94 (L11464-11475): (!+304‖+428∈{3,4,5}) && +420==255 && 0x22 && +404 && !+288 && !+480
+			if( inp.dashUp
+				&& (holding == null || actionId == Aids.IDLE || actionId == Aids.IDLE_WINK || actionId == Aids.IDLE_LOOK)
+				&& hasSkill(0x22) && holdPartner == null && !holdWeapon ) {
 				inp.consumeDash();
 				attack(Aids.YAMADA_FLASH);
 				return;
 			}
-		}
-
-		if( dx != 0 || dy != 0 ) {
+			if( dx != 0 || dy != 0 ) {
 			// 同队合体待机检测 (sub_465E7E L51316-51403 & L11510-11520):
 			// 水平走动面向同伴且双方无武器/未被举/未浮空 → 双方进入 82 合体待机 (F29)
 			if( dx != 0 && !holdWeapon && holding == null && heldBy == null && holdPartner == null && carriedBy == null && battle != null
@@ -2632,51 +2971,54 @@ class Fighter {
 					return;
 				}
 			}
-			// 奔跑触发: +416..422 双击状态机 (PlayerInput.dashed, C 10610-10760)
-			if( dx != 0 && inp.dashed ) {
-				startRun(dx);
-				facing = dx;
-				return;
-			}
 			// 行走: vx = W*dx ; vy = 7W*dy/10 (整除, sub_402C05 11500)
 			var w = walkV();
 			setState(Aids.WALK);
 			if( dx != 0 ) facing = dx;
 			velX = w * dx;
 			velY = Std.int(7 * w * dy / 10);
-		} else {
-			// 原版 10930-10934: 松开方向提交待机, 不清残余速度 —— 由地面摩擦自然滑停
-			if( actionId != Aids.IDLE ) setState(Aids.IDLE);
+			} else {
+				// 原版 10930-10934: 松开方向提交待机, 不清残余速度 —— 由地面摩擦自然滑停
+				if( actionId != Aids.IDLE ) setState(Aids.IDLE);
+			}
 		}
 
 		// 防御/攻击/抓投
 		if( canAttack ) {
-			if( !holdWeapon && holdPartner == null && carriedBy == null && holding == null ) {
-				if( inp.aDown && !inp.bDown && !inp.cDown && dx == 0 && dy == 0 ) {
-					chargeHoldTicks++;
-					if( chargeHoldTicks >= 5 ) {
-						if( hasSkill(21) || hasSkill(0x15) ) {
-							chargeHoldTicks = 0;
-							chargeLevel = 0;
-							chargeTimer = 0;
-							setState(Aids.CHARGE_PUNCH_CHARGE);
-							return;
-						} else if( hasSkill(20) || hasSkill(0x14) ) {
-							chargeHoldTicks = 0;
-							chargeLevel = 0;
-							chargeTimer = 0;
-							setState(Aids.AURA_PUNCH_CHARGE);
-							return;
-						}
-					}
-				} else {
-					chargeHoldTicks = 0;
-				}
-			} else {
-				chargeHoldTicks = 0;
-			}
+			if( tryChargePunch() ) return; // 0x14→91 / 0x15→92 蓄力门 (L11106-11132)
 			attackFromButtons(true);
 		}
+	}
+
+	/**
+	 * 0x14 オーラパンチ / 0x15 ためパンチ蓄力门 (sub_402C05 L11106-11132, 0x14 先查):
+	 *   91: has(0x14) && !+288 && +231≤-2 && +232≤-2 && +230==5 && +404 && (!+304 ‖ AID∈{4,5}) && !+480
+	 *   92: 同式 has(0x15), 链门 AID∈{3,4,5}。无方向要求; +230==5 = A按住饱和 ≥5t。
+	 * +404 攻击使能组 = {3,4,5,6}∪{10,11,188} (L12786-12797 / L12809-12818); +304 链 → holding/heldBy。
+	 */
+	function tryChargePunch():Bool {
+		if( holdPartner != null || holdWeapon ) return false;
+		if( aHoldTicks < 5 || bRelTicks < 2 || cRelTicks < 2 ) return false;
+		switch( actionId ) { // +404=1 状态组
+			case Aids.IDLE, Aids.IDLE_WINK, Aids.IDLE_LOOK, Aids.WALK, Aids.RUN, Aids.LAND, Aids.SUKURYU2:
+			default: return false;
+		}
+		var linked = holding != null || heldBy != null; // +304
+		if( (hasSkill(0x14) || hasSkill(20))
+			&& (!linked || actionId == Aids.IDLE_WINK || actionId == Aids.IDLE_LOOK) ) {
+			chargeLevel = 0;
+			chargeTimer = 0;
+			setState(Aids.AURA_PUNCH_CHARGE);
+			return true;
+		}
+		if( (hasSkill(0x15) || hasSkill(21))
+			&& (!linked || (actionId >= Aids.IDLE && actionId <= Aids.IDLE_LOOK)) ) {
+			chargeLevel = 0;
+			chargeTimer = 0;
+			setState(Aids.CHARGE_PUNCH_CHARGE);
+			return true;
+		}
+		return false;
 	}
 
 	/**
@@ -2743,6 +3085,18 @@ class Fighter {
 	 * 地面近身 → 134 抓投(+436=0, 11374-11378); 远身 124, 出口升级 特技2→145 / 0x2F→182 / 0x12→160 (11186-11204)。
 	 */
 	public function punchAttack() {
+		// 落地硬直取消 (Landing Cancel, sub_402C05 L11133-11157 拳侧, 在持械支 L11235 之前):
+		//   147: !+480 && !+288 && v59 && v12 && has(4)         — 持械阻断
+		//   156: !+288 && v59 && v12 && has(0xD) && !+480       — 持械阻断
+		//   158: !+288 && v59 && v12 && has(0xF) && (!+480 ‖ sub_494AA9(武器,2)) — class2 {1,2,7,11} 械可发
+		//   200: !+288 && v59 && v12 && has(0x48) → +436=0      — 无武器门
+		if( canSpecialCancel() && holdPartner == null ) {
+			var wCls2 = holdWeapon && heldWeapon != null && kd.core.WeaponEnt.isClass2(heldWeapon.wtype);
+			if( !holdWeapon && (hasSkill(0x04) || hasSkill(4)) ) { overlayFrame = 0; attack(Aids.SPIN_ATTACK); return; }
+			else if( !holdWeapon && (hasSkill(0x0D) || hasSkill(13)) ) { overlayFrame = 0; attack(Aids.TENSATSU_PUNCH); return; }
+			else if( (hasSkill(0x0F) || hasSkill(15)) && (!holdWeapon || wCls2) ) { overlayFrame = 0; attack(Aids.BOMB_PUNCH); return; }
+			else if( hasSkill(0x48) || hasSkill(72) ) { overlayFrame = 0; stateArg0 = 0; attack(Aids.TELEPORT); return; }
+		}
 		// 拳树武器支 (L11235) 凌驾奔跑/空中/背负/骑乘 (位于 11275/11292/11300 之前) —
 		// 持械时奔跑拳/空中拳全走 142 (126/128/130 写点不可达), 跑中自动吃 +237 冲刺加成
 		if( holdWeapon ) { armedPunch(); return; }
@@ -2764,15 +3118,7 @@ class Fighter {
 			}
 			return;
 		}
-		// 落地硬直取消 (Landing Cancel, sub_402C05:11108-11156):
-		// v12 = (AID 13 tick >= 2) || +608>0；空手未背人时按 A 取消硬直发动必杀
-		if( canSpecialCancel() && !holdWeapon && holdPartner == null ) {
-			if( hasSkill(0x04) || hasSkill(4) ) { overlayFrame = 0; attack(Aids.SPIN_ATTACK); return; }
-			else if( hasSkill(0x0D) || hasSkill(13) ) { overlayFrame = 0; attack(Aids.TENSATSU_PUNCH); return; }
-			else if( hasSkill(0x0F) || hasSkill(15) ) { overlayFrame = 0; attack(Aids.BOMB_PUNCH); return; }
-			else if( hasSkill(0x48) || hasSkill(72) ) { overlayFrame = 0; stateArg0 = 0; attack(Aids.TELEPORT); return; } // 拳侧 v12 支 L11144-11151: +436=0
-		}
-		if( actionId == Aids.RUN ) { // v62==10: 含空中腾空循环 (C 只查 AID)
+		if( actionId == Aids.RUN || actionId == Aids.SUKURYU2 ) { // v62==10 (188→10 映射, L11300)
 			var raid = Aids.RUN_PUNCH;
 			if( hasSkill(0x17) ) raid = Aids.RUN_RUSH;
 			else if( hasSkill(0x18) ) raid = Aids.RUN_SPIN;
@@ -2882,6 +3228,8 @@ class Fighter {
 			t.gravity = 30;
 			t.throwFrom = this;
 			t.throwDmg = compressThrow(Std.int((punchVal() + thwVal()) * 3 / 2) + 20);
+			// +453[+304]=-1 定向封锁 (113 t2, L32367): 空中受害体不再命中首刈攻方本人
+			if( battle != null ) battle.blockHitPair(t, this);
 		} else {
 			t.heldBy = this;
 			holding = t;
@@ -2896,10 +3244,14 @@ class Fighter {
 	 * 地面近身 → 134 抓投(+436=1, 11858-11862); 远身 123, 出口升级 特技 0x2E→181 / 1→144 (11870-11881)。
 	 */
 	public function kickAttack() {
-		// 踢树 default 支武器门 (L11639) 无 AID 判定 — 持械奔跑/空中踢全走 143 或 +237 特技变体 (125/127/129 不可达)
-		if( holdWeapon ) { armedKick(); return; }
-		// 持人/举人具有绝对优先级 (11783-11800: 手中有背负者按 B 优先投出 67/68, 凌驾奔跑与空中)
-		if( holdPartner != null ) { releaseThrow(true); return; }
+		// 落地硬直取消 (sub_402C05 L11389-11403, 在 B 分派 switch 之前):
+		//   146: !+288 && v55 && v12 && has(3) && !+480; 155: 同式 has(0xC);
+		//   200: !+288 && v55 && v12 && has(0x48) → +436=1 — 无 +480 门, 持械亦可
+		if( canSpecialCancel() && holdPartner == null ) {
+			if( !holdWeapon && (hasSkill(0x03) || hasSkill(3)) ) { overlayFrame = 0; attack(Aids.BAKURETSU_KICK); return; }
+			else if( !holdWeapon && (hasSkill(0x0C) || hasSkill(12)) ) { overlayFrame = 0; attack(Aids.BAKUMA_KICK); return; }
+			else if( hasSkill(0x48) || hasSkill(72) ) { overlayFrame = 0; stateArg0 = 1; attack(Aids.TELEPORT); return; }
+		}
 		// 82 合体待机按 B 取消跳开 (sub_402C05 L11625-11631)
 		if( actionId == Aids.COMBINE_WAIT ) {
 			// C L11625-11631: 双方 sub_421051 解散 (+312/+304=0 → pending 3);
@@ -2928,55 +3280,47 @@ class Fighter {
 			else attack(Aids.MOUNT_JUMP);
 			return;
 		}
-		// 落地硬直取消 (Landing Cancel, sub_402C05:11389-11403):
-		// v12 = (AID 13 tick >= 2) || +608>0；空手未背人时按 B 取消硬直发动必杀
-		if( canSpecialCancel() && !holdWeapon && holdPartner == null ) {
-			if( hasSkill(0x03) || hasSkill(3) ) { overlayFrame = 0; attack(Aids.BAKURETSU_KICK); return; }
-			else if( hasSkill(0x0C) || hasSkill(12) ) { overlayFrame = 0; attack(Aids.BAKUMA_KICK); return; }
-			else if( hasSkill(0x48) || hasSkill(72) ) { overlayFrame = 0; stateArg0 = 1; attack(Aids.TELEPORT); return; }
-		}
-		if( actionId == Aids.RUN ) {
-			if( hasSkill(0x16) || hasSkill(22) ) { attack(Aids.HEADBUTT); return; } // 0x16 ずつきスペシャル (冲刺中按B)
+		// default 支 (L11639+): +480 持械 → 投树 (无 AID 判定 — 持械奔跑/空中踢全走 143 或 +237 变体)
+		if( holdWeapon ) { armedKick(); return; }
+		// +288 持人/举人 → 投出 67/68 (L11783-11798)
+		if( holdPartner != null ) { releaseThrow(true); return; }
+		// 徒手踢树 (L11800-11867): (v62==10 ‖ 188映射) && !0x16 → 125; 否则进目标/特技链
+		if( (actionId == Aids.RUN || actionId == Aids.SUKURYU2) && !hasSkill(0x16) ) {
 			attack(Aids.RUN_KICK);
 			return;
 		}
-		if( airborne ) {
-			if( actionId == Aids.DASH ) {
-				var aid = Aids.AIR_KICK_DASH;
-				if( hasSkill(0x0E) || hasSkill(14) ) aid = Aids.AIR_VOLLEY;
-				attack(aid);
-			} else {
-				if( actionId == Aids.TAKEOFF && velZ > 0 && (hasSkill(8) || hasSkill(0x08)) ) {
-					attack(Aids.JUMP_GUILLOTINE);
-				} else if( (actionId == Aids.TAKEOFF || actionId == Aids.FALL || actionId == 50 || actionId == 51) && (hasSkill(0x0B) || hasSkill(11)) ) {
-					attack(Aids.RYUBI_KICK); // 原版 L11840: 仅限普通跳 (7) 或下落 (50/51) 触发
-				} else {
-					var aid = Aids.AIR_KICK;
-					if( hasSkill(0x0E) || hasSkill(14) ) aid = Aids.AIR_VOLLEY;
-					attack(aid);
-				}
+		// 134: sub_474032 弯腰近身 && !+392 (L11802 → L11858-11862, +436=1)
+		if( !airborne && battle != null && battle.findBendTarget(this) != null ) { grabStrike(1); return; }
+		// v68 (sub_446D6F, 仅 A 按窗 v59 内算出 L10830-10832) → 64: 复刻无踢侧 64 挂接, 略
+		// v37/v36 仅非 BOSS (!+188byte) 计算 (L11609-11614), 无攻方 +392 门 — 空中踢同样可触发
+		if( bossType == 0 && battle != null ) {
+			if( hasSkill(0x30) ) {
+				var anma = battle.findAnmaTarget(this); // v37 = sub_446A62(a3=1) → 102
+				if( anma != null ) { startFaceGrab(anma); return; } // +304=v37, +280=1
 			}
-			return;
+			if( battle.findPoundTarget(this) != null ) { // v36 = sub_446A62(a3=0) → 特技5?148:132
+				attack(hasSkill(5) ? Aids.MACH_FUMIFUMI : Aids.POUND_KICK);
+				return;
+			}
 		}
-		kickGround();
-	}
-
-	/** 地面踢: 持人 B→投出 67/68 (11783-11800); 近身(弯腰态) → 134(+436=1);
-	 *  特技 0x30 v37→102; 殴打(v36) → 特技5?148:132; 远身 123 + 特技升级 (11802-11881) */
-	function kickGround() {
-		if( holdPartner != null ) { releaseThrow(true); return; }
-		if( hasSkill(0x16) ) { attack(Aids.HEADBUTT); return; } // 0x16 地面站立按B亦优先头槌
-		if( battle != null && battle.findBendTarget(this) != null ) { grabStrike(1); return; }
-		if( battle != null && hasSkill(0x30) && bossType == 0 ) {
-			var anma = battle.findAnmaTarget(this);
-			if( anma != null ) { startFaceGrab(anma); return; } // v37 → 102 (L11810-11815)
+		if( hasSkill(0x16) ) { attack(Aids.HEADBUTT); return; } // 0x16 → 164 (L11823-11826)
+		var aid:Int;
+		if( actionId == Aids.DASH ) { // +428==8 → 0x0E?157:129 (L11827-11833)
+			aid = (hasSkill(0x0E) || hasSkill(14)) ? Aids.AIR_VOLLEY : Aids.AIR_KICK_DASH;
+		} else if( actionId == Aids.TAKEOFF && velZ > 0 && (hasSkill(8) || hasSkill(0x08)) ) {
+			aid = Aids.JUMP_GUILLOTINE; // +428==7 && +348>0 && has(8) → 151 (L11834-11837)
+		} else if( actionId == Aids.TAKEOFF || actionId == Aids.GRAB1 || actionId == Aids.GRAB2 ) {
+			// {7,50,51} → 0x0B?154 : 0x0E?157 : 127 (L11838-11852) — 原版无 FALL 支
+			aid = (hasSkill(0x0B) || hasSkill(11)) ? Aids.RYUBI_KICK
+				: (hasSkill(0x0E) || hasSkill(14)) ? Aids.AIR_VOLLEY : Aids.AIR_KICK;
+		} else {
+			aid = Aids.GROUND_KICK; // else → 123 (L11853-11856)
 		}
-		if( battle != null && battle.findPoundTarget(this) != null ) {
-			attack(hasSkill(5) ? Aids.MACH_FUMIFUMI : Aids.POUND_KICK); return; // v36 → 特技5(0x05 マッハふみふみ)?148:132 (KD.exe.c 11816-11822)
+		// LABEL_797 (L11870-11881): 结果 ∈{123,127} → 0x2E→181 / 1→144 (空中 127 同升级)
+		if( aid == Aids.GROUND_KICK || aid == Aids.AIR_KICK ) {
+			if( hasSkill(0x2E) ) aid = Aids.QUAD_COMBO;
+			else if( hasSkill(1) ) aid = Aids.PUNCH_RUSH;
 		}
-		var aid = Aids.GROUND_KICK;
-		if( hasSkill(0x2E) ) aid = Aids.QUAD_COMBO;
-		else if( hasSkill(1) ) aid = Aids.PUNCH_RUSH;
 		attack(aid);
 	}
 
@@ -3238,7 +3582,8 @@ class Fighter {
 			fricA = st.fricAAt(Std.int(wx / 100), Std.int(wy / 100));
 			fricB = st.fricBAt(Std.int(wx / 100), Std.int(wy / 100));
 		}
-		if( !airborne && decX == 0 && actionId != Aids.WALK && actionId != Aids.RUN
+		if( !airborne && decX == 0
+			&& actionId != Aids.WALK && actionId != Aids.RUN
 			&& actionId != Aids.CONVULSE && actionId != Aids.CONVULSE2 ) {
 			if( velX != 0 ) velX = Std.int(velX * fricA / 100);
 			if( velY != 0 ) velY = Std.int(velY * fricA / 100);
@@ -3281,22 +3626,29 @@ class Fighter {
 		var wxInt = Std.int(wx / 100); // +388 位移基线 (L17313-17316)
 
 		// --- 屏幕缘推回 (17003-17020): 门 = 近图缘 ∥ 人类(+164==0) ∥ 非生存模式; 本 tick X 位移
-		// 改写为落到屏幕 [8,311] 的修正量 — 手控角色跑不出屏幕; 被钳 tick +388 加回 velX (v93) 保持镜头驱动
+		// 改写为落到屏幕 [8,311] 的修正量 — 手控角色跑不出屏幕; 被钳 tick +388 加回 velX (v93) 保持镜头驱动。
+		// 判定用本 tick 试探落点 (L16993-17000: C 临时 +v102 算 v55/v54 后还原): 旧码按当前位判 →
+		// 镜头锁死缘会过冲 1 tick 再被拉回 (8→5→8 抖动); 推回触发 v52 分派 (L17021-17053)。
 		var screenClamp = false;
 		if( battle != null && battle.stage != null && battle.stage.stageW > 0 ) {
-			var wxPx = Std.int(wx / 100);
-			var nearWorld = wxPx < 8 || wxPx >= battle.stage.stageW - 8;
+			var postPx = Std.int((wx + mvx) / 100);
+			var nearWorld = postPx < 8 || postPx >= battle.stage.stageW - 8;
 			// C 门 = 近图缘 ∥ 人类 ∥ mode≠3(生存) — 复刻编号 2=生存 (C +116==3, CPU 屏外入场不钳)
 			if( battle.mode != 2 || brain == null || nearWorld ) {
-				var sx = wxPx - battle.cameraX;
+				var sx = postPx - battle.cameraX;
+				var edge = 0;
 				if( sx < 8 ) {
 					mvx = (battle.cameraX + 8) * 100 - Std.int(wx);
 					if( velX < 0 && decX > 0 ) velX = 0;
-					screenClamp = true;
+					edge = -1;
 				} else if( sx >= 312 ) {
 					mvx = (battle.cameraX + 311) * 100 - Std.int(wx);
 					if( velX > 0 && decX < 0 ) velX = 0;
+					edge = 1;
+				}
+				if( edge != 0 ) {
 					screenClamp = true;
+					mvx = edgeDispatch(edge, mvx, true);
 				}
 			}
 		}
@@ -3307,15 +3659,15 @@ class Fighter {
 		// --- Y 方向纵深闸门 (17090-17100) ---
 		if( mvy != 0 ) moveAxisY(st, mvy);
 
-		// --- 世界边界 (16997-17067) ---
+		// --- 世界边界 (16997-17067): 兜底钳 — 屏幕缘已落在 [cam+8,cam+311] ⊂ [8,W-9] 内, 同 tick 不双触发 ---
 		var minX = 800, maxX = (st != null ? st.stageW - 8 : 496) * 100;
 		if( wx < minX ) {
 			wx = minX;
-			edgeDispatch(-1);
+			edgeDispatch(-1, 0, false);
 		}
 		if( wx > maxX ) {
 			wx = maxX;
-			edgeDispatch(1);
+			edgeDispatch(1, 0, false);
 		}
 		if( st != null ) {
 			var maxWy = st.depthPx() * 100 - 1;
@@ -3368,32 +3720,44 @@ class Fighter {
 		}
 	}
 
-	/** 图缘分派 (17004-17076 v52 支): 147/187/104 速度反转; 178/179/120 → 34 (音仅 178/120);
-	 *  61 反弹小跳 (+436=1, vx=/2, vz=-300, g30)。 */
-	function edgeDispatch(sign:Int) {
-		if( battle != null && battle.stage != null && battle.stage.stageId == 1 ) {
+	/** 图缘/屏缘分派 (17004-17076 v52 支): 147(+436==0)/187/104(持人链) 速度反转且本 tick 位移反号
+	 *  (L17026-17030 翻 +372/v102/+352; 104 先翻 +424); 178/179/120(!linked) → 34 不掉武器
+	 *  (v52 支 L17032-17046 无 sub_41F6DE; 音仅 178/120); 61 反弹小跳 (+436=1, vx=/2, vz=-300, g30)。
+	 *  screen=false 才走 Stage01 地形1 绳索支 (v52 支无地形1 逻辑 — Stage01 绳索由 tileBlockHit 格阻挡管)。
+	 *  @return mv (反转态取负) 供调用方作本 tick 位移 */
+	function edgeDispatch(sign:Int, mv:Int, screen:Bool):Int {
+		if( !screen && battle != null && battle.stage != null && battle.stage.stageId == 1 ) {
 			switch( actionId ) {
 				case Aids.RUN, 125, 126, 135, 89, 187:
 					facing = -facing;
 					velX = -velX;
 					decX = -decX;
 					bounceStunTimer = 15;
-					return;
+					return mv;
 				default:
 			}
 		}
+		var linked = holding != null || heldBy != null; // C +304 (landDispatch 104/118 同约定)
 		switch( actionId ) {
-			case 147, 187:
+			case Aids.SPIN_ATTACK if( stateArg0 == 0 ): // 147 +436==0
 				velX = -velX;
-			case 104:
+				decX = -decX;
+				mv = -mv;
+			case Aids.RUN_ROLL_CRASH: // 187
+				velX = -velX;
+				decX = -decX;
+				mv = -mv;
+			case Aids.THROW_SPIN if( linked ): // 104 需持人链 (+304≠0)
 				facing = -facing;
 				velX = -velX;
-			case 178, 179, 120:
-				enterWallBounce(sign);
-				switch( actionId ) {
-					case 178, 120: kd.res.SoundBank.playSe("Down02");
-					default:
-				}
+				decX = -decX;
+				mv = -mv;
+			case Aids.HUMAN_TORPEDO, Aids.SELF_TORPEDO: // 178/179
+				enterWallBounce(sign, false);
+				if( actionId == Aids.HUMAN_TORPEDO ) kd.res.SoundBank.playSe("Down02");
+			case Aids.VICTIM_WINDMILL if( !linked ): // 120 未持人
+				enterWallBounce(sign, false);
+				kd.res.SoundBank.playSe("Down02");
 			case Aids.HIT_GUARD: // 61
 				stateArg0 = 1;
 				velX = Std.int(-velX / 2);
@@ -3401,12 +3765,13 @@ class Fighter {
 				gravity = 30;
 			default:
 		}
+		return mv;
 	}
 
 	/** 34 撞墙反弹入场 (docs L399): vx=±200 反向 / vz=-500 / g40 → 抛起后落地转 44/45 (撞飞倒地) */
-	function enterWallBounce(sign:Int):Void {
-		// 撞阻挡格 34 表入场前置掉武器 (sub_4126CE 17266-17280 → sub_41F6DE)
-		if( holdWeapon && battle != null ) battle.dropWeapon(this);
+	function enterWallBounce(sign:Int, dropWeapon:Bool = true):Void {
+		// 撞阻挡格 34 表入场前置掉武器 (sub_4126CE 17266-17280 → sub_41F6DE); v52 屏缘支无此写点
+		if( dropWeapon && holdWeapon && battle != null ) battle.dropWeapon(this);
 		stateArg0 = sign < 0 ? 1 : 0; // +436 = (vx<0)
 		setState(Aids.LAUNCH_L); // +432=34, 下一 tick 提交 (物理写 pending 与原版同拍)
 		facing = -sign;
@@ -3686,7 +4051,7 @@ class Fighter {
 			if( wcell != null && wcell.terrainType == 11 ) {
 				kd.res.SoundBank.playSe("SplashDown");
 				if( battle != null )
-					battle.fx.push({ owner: null, type: 20, age: 0, x: xPx, y: Std.int(st.anchorY() + yPx - g2), param: 0 });
+					battle.pushFx({ owner: null, type: 20, age: -1, x: xPx, y: Std.int(st.anchorY() + yPx - g2), param: 0 });
 			}
 			landDispatch();
 			return;
@@ -3955,6 +4320,11 @@ class Fighter {
 				if( type == 2 && bossType != 1 ) {
 					releaseSlam();
 					setState(Aids.HIT1);
+				} else if( type == 1 && stateArg0 == 0 ) {
+					// C L17606-17614: +428==57 && +195==1 落地 → SE + +436=1 (开启 20..31 F14 闪光窗);
+					// wz/vz/az/滞空已由通用落地钳制 (+336=−v100/+348=0/+360=0/+392=0)
+					stateArg0 = 1;
+					kd.res.SoundBank.playSe("Down01");
 				}
 			case Aids.THROW_HOLDON: // 58 TY2 落地 → 12 + 全额摔伤释放 (14786-14802 攻 +436 事件)
 				if( type == 2 ) {
@@ -3976,6 +4346,8 @@ class Fighter {
 			case Aids.POUND_KICK, Aids.POUND_PUNCH: // 132/133 落地 → 12 (default L17719-17731, 无专案)
 				setState(Aids.HIT1);
 			case Aids.HELD_GROUND:
+				// C L17615-17622: +304!=0 && +324==1 && +428==60 → +432=44 + +304=0 (wz 已由通用钳制贴到自身地面 −v100)
+				if( stateArg1 == 1 ) heldBy = null;
 				setState(Aids.HELD_FRONT);
 			default:
 				if( dead || hp <= 0 ) {
@@ -4013,8 +4385,8 @@ class Fighter {
 	}
 
 	/** 专属音效检测: 绝招与特定技能自管音效，防止被默认 Karaburi 覆盖。
-	 *  其中 146/147/149/150 在 C sub_426990 无任何 SE 播放点 — 属「C 侧静默」而非自管音，
-	 *  抑制默认 Karaburi 以保持原样 (命中反馈走 Hit 系)。 */
+	 *  146/147/150 tick1 各播 Sliding (L29537/29561/29637, 在 applyStrikeEntry 内), 149 tick1 无 SE —
+	 *  四者都须留表内抑制默认 Karaburi (旧版 Special01/04 系自创, 已移除)。 */
 	public static function hasCustomAttackSe(aid:Int):Bool {
 		return switch( aid ) {
 			case Aids.BAKURETSU_KICK, Aids.SPIN_ATTACK, Aids.BAKUMA_KICK,
@@ -4282,11 +4654,14 @@ class Fighter {
 	// +469 可被反掷库存 (每生命 1 次; revive/sub_41BF1D 装填 L20217, 112 t1 --, 失败出口归还)
 	public var counterStock:Int = 1;
 
-	/** 专用投受害态: 约束吸附仅定 x/y, 自身 z/轨迹仍需物理 (C 约束消费在 sub_4126CE 物理内, 2026-09) */
+	/** 专用投受害态: 约束吸附仅定 x/y, 自身 z/轨迹仍需物理 (C 约束消费在 sub_4126CE 物理内, 2026-09);
+	 *  60 限 TY1 (+324==1): 举顶→Z 解除自由落体→悬空冻结→再落地 (14711-14773), z 轨迹必须积分且受害每 tick +392=1;
+	 *  TY0/2/3 受害 airborne 保持 0 且 z 全程约束, 进物理会被 !airborne 地形钳制盖掉举升钉位 — 仍走纯 syncHeld */
 	public function needsHeldPhysics():Bool {
 		return actionId == Aids.VICTIM_SCREW || actionId == Aids.VICTIM_SPIKE || actionId == Aids.VICTIM_TRIPLE
 			|| actionId == Aids.VICTIM_SHOULDER || actionId == Aids.VICTIM_SPIN || actionId == Aids.VICTIM_HUG
-			|| actionId == Aids.VICTIM_WINDMILL || actionId == Aids.VICTIM_PIN;
+			|| actionId == Aids.VICTIM_WINDMILL || actionId == Aids.VICTIM_PIN
+			|| (actionId == Aids.HELD_GROUND && stateArg1 == 1);
 	}
 
 	public var heldBy:Null<Fighter> = null;
@@ -4387,18 +4762,13 @@ class Fighter {
 		} else drawOmit = 0;
 	}
 
-	/** りばーす(+518) 属性值按 HP 比例放大 (sub_423AC3 23665-23700) */
+	/** りばーす(+518) 属性值按 HP 比例放大 (sub_423AC3 L23665-23723):
+	 *  v6=+518; has(0x83) → 五档低血缩放一次; has(0x82) → 同式再缩一次 (两技叠加) */
 	public function reversValue():Int {
-		var scale = 100;
-		if( maxHp > 0 ) {
-			var pct = Std.int(hp * 100 / maxHp);
-			if( pct < 10 ) scale = 150;
-			else if( pct < 20 ) scale = 140;
-			else if( pct < 30 ) scale = 130;
-			else if( pct < 40 ) scale = 120;
-			else if( pct < 50 ) scale = 110;
-		}
-		return Std.int(rev * scale / 100);
+		var v = rev;
+		if( hasSkill(0x83) ) v = Std.int(lowHpMul() * v / 100);
+		if( hasSkill(0x82) ) v = Std.int(lowHpMul() * v / 100);
+		return v;
 	}
 
 	/** +470 倒地加时 (sub_41F1A3 21511-21534): +=n 按 (100−5×+472)% 缩放, +472 递增上限 20 */
@@ -4463,11 +4833,12 @@ class Fighter {
 				return;
 			}
 			combineAura = -1;
-			// 时窗外: 同队友落普通人体弹 169 (队伍豁免在命中管线, 非技能鱼雷 178)
-			v.setStateHard(Aids.BODY_PROJECTILE);
-			v.velX = 500 * fdir;
-			v.velZ = 400;
-			v.gravity = 30;
+			// 时窗外 (C sub_417173 L18102-18106): +432=50 普通下落态 — 不是人体弹;
+			// 初速与 84 发射共用 L18119-18122 支 +372=±250/+348=-340/+360=25
+			v.setStateHard(Aids.GRAB1);
+			v.velX = 250 * fdir;
+			v.velZ = -340;
+			v.gravity = 25;
 			partnerTarget = null;
 			attack(airborne ? (kick ? Aids.THROW_BODY_B_AIR : Aids.THROW_BODY_AIR) : (kick ? Aids.THROW_BODY_B : Aids.THROW_BODY_A));
 			return;
@@ -4710,8 +5081,12 @@ class Fighter {
 		if( comboTimer == 0 ) comboTimer = 180;
 		var ra = reactionStateOf(type);
 		if( ra >= Aids.S33 && ra <= Aids.S40 && dmg > maxHitDamage ) maxHitDamage = dmg; // +246 仅重击飞反应 33..40 (L12275-12281)
-		// 受方结算音 (12340-12358): 击飞类型 1 → Hit02, 其余 Hit01; 特殊技经伤害包指定 (se 覆盖)
-		kd.res.SoundBank.playSe(se != null ? se : (type == 1 ? "Hit02" : "Hit01"));
+		// 受方结算音 (12340-12358): 击飞类型 1 → Hit02, 其余 Hit01; 特殊技经伤害包指定
+		// (a3+17 = 攻方 +213 hitFx ≥0 → 系统 SE 表 dword_4B99FC[+213], L12346-12357)
+		var hitSe = se != null ? se
+			: (from != null && from.hitFx >= 0 ? kd.res.SoundBank.seName(from.hitFx)
+				: (type == 1 ? "Hit02" : "Hit01"));
+		if( hitSe != null ) kd.res.SoundBank.playSe(hitSe);
 		var lethal = hp <= 0;
 		if( lethal ) hp = 0; // sub_41261C (16536-16554): 只钳 0 不写状态
 		// +474 命中停顿 (12589-12629): 美铃受害 连打→7/其余→11; 美铃攻方→7; 常规 = 攻方 +256 默认 6。
@@ -5061,7 +5436,21 @@ class Fighter {
 		maxHitDamage = 0;
 		getupTimer = 0;
 		counterStock = 1; // +469 生命装填 (sub_41BF1D 全量重置同族)
-		setStateHard(Aids.IDLE);
+		if( brain != null ) brain.clearCombineInvite(); // 复活不续合体追踪 (sub_41D697 经 sub_41BF1D 全重置同族)
+		// 合体死中途残留归还 (85 领队/目标标记/本体隐不能带进 1 态):
+		isCombineLeader = false;
+		combineHidden = false;
+		if( combineTarget != null ) combineTarget.combineTargetMark = false;
+		combineTarget = null;
+		if( carriedBy != null ) { // 被举/被携带中死亡: 解除携带端引用 (sub_417E42 对称释放, ko() 未覆盖本侧)
+			if( carriedBy.holdPartner == this ) carriedBy.holdPartner = null;
+			carriedBy = null;
+		}
+		resetMotion(); // 死亡残留动量不带进待机 (sub_41BF1D 全量重置同族: 1 态期间原地闪, 不漂移)
+		hitStop = 0; // +474 冻结不续 — 否则 commitState 停 animTick, 1 态永不退出
+		invuln = 121; // +177=1 (L20767) — 值须盖过 1 态 120 tick 等待, 出口清 0
+		invulnBlink = false; // 闪烁由 1 态自带 +176=tick/2%2 提供 (非生成保护期通路)
+		setStateHard(Aids.SPAWN_WAIT); // +428=+432=1 (L20763-20765): 入场待机, 非可操作 + +176 闪烁至 tick≥120
 	}
 
 	/** HP word 增减 (sub_41EE57 21367-21384): 下限 0 上限 MaxHP (word 含库存字节) */
@@ -5083,6 +5472,12 @@ class Fighter {
 		var aid = actionId;
 		var tick = animTick;
 
+		// 1 入场/复活待机 (16302-16322): +212=0, 帧 tick/8%3>1?70:3 (与 0 态普通支同表)
+		if( aid == Aids.SPAWN_WAIT ) {
+			frameId = (Std.int(tick / 8) % 3 > 1) ? 70 : 3;
+			specialOverlay = false;
+			return frameId;
+		}
 		// 开战准备特化 (sub_408F50 16325-16375)
 		if( aid == Aids.READY ) {
 			if( holdWeapon ) {
@@ -5245,9 +5640,41 @@ class Fighter {
 		// 库选择 (sub_41C915 优先级 BO → SO → 通用): SO 按 tick 所在段 (混合 SO 状态段级切换);
 		// 脚本强帧期不切库 (骑乘帧属基础库; Aids.VICTORY 由 victorySO 驱动切入流派库打出重击动作)
 		specialOverlay = bossType == 0 && ((aid == Aids.VICTORY && victorySO) || ((frameOverride < 0 || (aid == Aids.RUN_KICK && type == 3)) && pk != null && pk.spec > 0));
-		// 85 追踪段 (+212=1, L28421-28487): 强帧取流派库 TY 帧 14..21 — frameOverride 存在也要切 SO
-		if( aid == Aids.COMBINE_ATTACK && animTick > 60 ) specialOverlay = bossType == 0;
+		// 85 追踪段领队 +212=1 无条件写 (L28423): 强帧取流派库 TY 帧 14..21 — frameOverride 存在也要切 SO;
+		// 跟随者 +212 不写 (保持蓄力段 0)
+		if( aid == Aids.COMBINE_ATTACK && animTick > 60 ) specialOverlay = isCombineLeader;
 		if( (aid == Aids.JUMP_GUILLOTINE || aid == Aids.JUMP_ELBOW) && stateArg0 != 0 ) specialOverlay = false;
+
+		// 57 TY1 落地后打拳闪光 (L13984): +436==1 && 20..31 && tick%6<=2 → 流派库 F14 —
+		// 须连 +212 一起写; 走 frameOverride 会把 SO 打回基础库 → F13/F14 异库交替闪烁
+		if( aid == Aids.GRAB_MOUNT && type == 1 && bossType == 0 && stateArg0 == 1 && tick >= 20 && tick <= 31 && tick % 6 <= 2 ) {
+			frameId = 14;
+			specialOverlay = true;
+		}
+		// 57 TY2 携行落地后 (L14055-56): +436!=0 → 流派库 F5 (起身摔出姿势, 取代 SeqDef F17)
+		if( aid == Aids.GRAB_MOUNT && type == 2 && bossType == 0 && stateArg0 != 0 && tick >= 8 ) {
+			frameId = 5;
+			specialOverlay = true;
+		}
+
+		// 162 オーラパンチ释放 (L30487-30555): spec 支要求 +248==1(满蓄 113t) && +195==1(TY1) —
+		// SeqDef 按 TY 恒选流派变体会让低蓄力也吃到 spec 4..8 短拳, 丢失基础库 166/167 气波大框
+		if( aid == Aids.AURA_PUNCH_RELEASE ) {
+			if( type == 1 && chargeLevel >= 3 ) {
+				frameId = tick < 4 ? 4 : tick < 8 ? 5 : tick < 10 ? 6 : tick < 21 ? 7 : 8;
+				specialOverlay = true;
+			} else {
+				frameId = tick < 4 ? 100 : tick < 8 ? 166 : tick < 24 ? 167 : 103;
+				specialOverlay = false;
+			}
+		}
+
+		// 154 BO2/3 (case 0x9A L29797-29812): +212=1 且 +204 直写流派库帧 (68..71/终姿4) —
+		// 该帧号是库内直址, 不经下方动作→帧重映射表 (154 无表项, 走表会回退 F1)
+		if( aid == Aids.RYUBI_KICK && (bossType == 2 || bossType == 3) ) {
+			specialOverlay = true; // +212=1
+			return frameId;
+		}
 
 		// Boss 重映射 (sub_41C915): bossType 1=美铃, 2=双截龙
 		if( bossType > 0 ) {
@@ -5276,16 +5703,19 @@ class Fighter {
 	 * 朝向 1 槽 = (-right, top, -left, bottom) 取负交换镜像 (加载器 60194-60231), top/bottom 不变。
 	 * facing>0 = 朝右 (镜像) → 用镜像槽; 矩形 i32 像素原值, 世界坐标 = 矩形 + (x, wz/100) (38333-38349)。
 	 */
-	/** +249 必中位 (sub_474E10 = *(this+249)): 96 爆气 t60 置位 → 命中判定绕过纵深/矩形, 全场生效至 t75 退态 */
+	/** +249 必中位 (sub_474E10 = *(this+249)): 96 爆气 t60 置位 → 命中判定绕过纵深/矩形, 全场生效至 t75 退态;
+	 *  162 tick1 +248==1(满蓄) → +249=1 (L30487) — 旁路在攻方矩形非零门之后 (L38302-38306), 无框帧不命中 */
 	public inline function fieldHit():Bool {
-		return actionId == Aids.STUN_BURST && animTick >= 60 && animTick < 75;
+		return (actionId == Aids.STUN_BURST && animTick >= 60 && animTick < 75)
+			|| (actionId == Aids.AURA_PUNCH_RELEASE && chargeLevel >= 3 && attackBox() != null);
 	}
 
 	public function attackBox():Null<{ l:Float, t:Float, r:Float, b:Float }> {
 		if( (actionId == Aids.JUMP_GUILLOTINE || actionId == Aids.JUMP_ELBOW) && stateArg0 != 0 ) return null;
-		if( actionId == Aids.COMBINE_ATTACK && animTick > 60 && airborne ) {
-			return { l: x - 16, t: -zPx() - 32, r: x + 16, b: -zPx() };
-		}
+		// 85 跟随者无攻击判定 (C L28588-28595: 追踪段只钉 +328..336 与 +176, 帧字段不写 —
+		// 冻结在蓄力段 173, +212 不切流派库, CG00 f173 攻击矩形全零)。领队走通用帧路径:
+		// 蓄力段帧 173/29 全零框天然无判定; 追踪段流派库帧数据 TY1-4=±16×-32 / TY0=±12×-32
+		if( actionId == Aids.COMBINE_ATTACK && !isCombineLeader ) return null;
 		if( actionId == Aids.COMBINE_FLY ) {
 			return { l: x - 16, t: -zPx() - 32, r: x + 16, b: -zPx() };
 		}
@@ -5440,6 +5870,8 @@ class Fighter {
 		subActionId = aid;
 		animTick = 0;
 		frameOverride = -1;
+		// +253 同提交语义 (直写旁路 onEnterState — 受害弹体系 136/137/138/169/178 全走此口)
+		teamHit = teamHitOf(aid);
 		actionSerial++;
 		resolveFrame();
 	}
@@ -5462,25 +5894,44 @@ class Fighter {
 				velZ = -220;
 				gravity = 20;
 				airborne = true;
-				// C sub_426990 片3: 146/147/149/150 无任何硬编码 SE — 旧版 Special01/04 系自创, 移除 (KDR 28363+ 核实)
+				stateArg0 = 0; // +436=0 (0x92 tick1 块 L29526-29537)
+				decX = 0;      // +352=0 (同块)
+				// C tick1 SE: 146/147/150 各播 dword_4B9A18=Sliding (L29537/29561/29637); 149 tick1 无 SE;
+				// 旧版 Special01/04 系自创, 移除 (KDR 28363+ 核实)
+				kd.res.SoundBank.playSe("Sliding");
 			case Aids.SPIN_ATTACK: // 147 スピンアタック (0x04): +340=±450, +348=-300, g=20
 				velX = 450 * facing;
 				velZ = -300;
 				gravity = 20;
 				airborne = true;
+				stateArg0 = 0; // +436=0 (0x93 tick1 块 L29548-29561)
+				decX = 0;      // +352=0 (同块)
+				kd.res.SoundBank.playSe("Sliding"); // dword_4B9A18 (L29561)
 			case Aids.BAKUMA_KICK: // 155 ばくまりゅうじんきゃく (0x0C): +340=±350, +348=-420, g=30
 				velX = 350 * facing;
 				velZ = -420;
 				gravity = 30;
 				airborne = true;
 				kd.res.SoundBank.playSe("Special02"); // C L29847: AID155 t1 → Special02 (旧版误绑 Special04)
-			case Aids.TENSATSU_PUNCH: // 156 てんさつりゅうじんけん (0x0D): +340=±50, +348=-280, g=30
-				velX = 50 * facing;
-				velZ = -280;
-				gravity = 30;
+			case Aids.TENSATSU_PUNCH: // 156 てんさつりゅうじんけん (0x0D, t1 L29900-29930):
+				// +380=0 上限槽未建模; +372/+376/+344/+352 清零; +257=1 无字段; +213=-1 入场默认;
+				// +248=5 走 hitType 表; memset +453/+461 走 isMemsetTick t1
+				bufX = 0; bufY = 0; velY = 0; decX = 0;
+				velX = 50 * facing - (facing == 0 ? 50 : 0); // +340 = 50×(+424−(+424==0)): f=0 亦 -50
+				velZ = -280;                   // +348
+				gravity = 30;                  // +360
 				airborne = true;
-				// C L29913: AID156 t1 → Special03 固定, 无 TY 分派 (TY→SE 仅 AID85 一处, 旧版误抄此分派)
+				projAtk = Std.int(punchVal() * 1.5 + punchVal() * jmpVal() / 200); // +240 (29916-29919)
+				specialOverlay = false;        // +212=0
+				// C L29913: AID156 t1 → Special03 固定 (dword_4B9A40=SE_TABLE[17]), 无 TY 分派
 				kd.res.SoundBank.playSe("Special03");
+				if( bossType == 2 || bossType == 3 ) { // +188 BO2/3 强化支 (29921-29929)
+					velZ = -500;               // +348=-500
+					velX *= 4;                 // +340×4 = ±200
+					decX = -Std.int(velX / 16);// +352 = −+340/16 = ∓12
+					specialOverlay = true;     // +212=1
+					addKi(5);                  // sub_4239D3(5) (29928); +452=10 走 cooldownOf(156)
+				}
 			case Aids.BOMB_PUNCH: // 158 ばくだんパンチ (0x0F): +340=±460, +348=-350, g=30
 				velX = 460 * facing;
 				velZ = -350;
@@ -5523,6 +5974,8 @@ class Fighter {
 				velX = 0; velY = 0; velZ = 0; gravity = 0;
 				airborne = false;
 				kd.res.SoundBank.playSe("Teleport");
+			case Aids.DASH_GRAB: // 167: 提交组 default +392=0 (L12976-12983) — 空中奔跑循环入场同压回地面
+				airborne = false;
 			case Aids.CHARGE_PUNCH_CHARGE: // 92 ためパンチ蓄力 (L30565: dword_4B9A54 = Special06)
 				velX = 0; velY = 0; decX = 0; decY = 0;
 				kd.res.SoundBank.playSe("Special06");
@@ -5541,7 +5994,7 @@ class Fighter {
 				gravity = 70;
 				airborne = true;
 				stateArg0 = 0;
-				// C 片3 无 SE (旧版 Special01 系自创)
+				kd.res.SoundBank.playSe("Sliding"); // C L29637 tick1 → dword_4B9A18 (旧版 Special01 系自创, 移除)
 			case Aids.TORNADO_ATTACK: // 149 トルネードアタック tick1 (sub_426990:29596-29621): vz = -400, g = 20
 				velZ = -400;
 				gravity = 20;
@@ -5593,7 +6046,10 @@ class Fighter {
 				gravity = 0;
 				airborne = true;
 				stateArg0 = -1;
-				combineCount++; // +325++ (L28286)
+				combineCount++; // +325++ (L28285)
+				noGuard = true; // +255=0 不可防御 (L28272)
+				// memset +453/+461 (L28281-28282): 选敌前清命中槽 — 入场前刚被打过的敌人仍可被 +312 选中
+				if( battle != null ) battle.clearHitMarks(this);
 				var tgt = battle != null ? battle.pickCombineTarget(this) : null; // +312=sub_466127 随机合格敌
 				combineTarget = tgt;
 				if( tgt != null ) tgt.combineTargetMark = true;
@@ -5602,6 +6058,7 @@ class Fighter {
 				decX = decY = 0;
 				airborne = false;
 				invuln = 300; // +177=1 蓄力+追踪全程无敌, 出口清 (L28597-28607)
+				invulnBlink = false; // 85 无敌不闪 (C 仅生成保护期/道具15 写 +176)
 				combineHidden = false;
 				stateArg0 = 0; // +436: 首落后 =1 才启用 z 追踪 (L28579-28585)
 				combineCount++;
@@ -5614,8 +6071,10 @@ class Fighter {
 	 * 抓握方位置同步 (sub_4126CE 16823-16849 三轴强制):
 	 * 57/58 链 (59/60) 走持久拖挂约束 (攻方在关键 tick 经 dragTo 写入, 偏移随攻方朝向翻转,
 	 * z 负 = 高于攻方 — 58 TY1/TY2 举头顶即 dz=-24); 52 链 (54/55) 为固定 ±16px 抱持。
+	 * x/y 钉位经 moveAxisX/moveAxisY 推进 — C 约束写的是「目标位−当前位」位移速度,
+	 * 走同一逐像素碰撞管线, 墙/高坎会拦 (直写坐标会把受害瞬移进墙里卡死)。
 	 */
-	public function syncHeld() {
+	public function syncHeld(st:kd.stage.StageMap) {
 		if( heldBy == null ) return;
 		if( actionId == Aids.VICTIM_SCREW || actionId == Aids.VICTIM_FACE_GRAB ) return; // 110/116 自管位移
 		var h = heldBy;
@@ -5626,9 +6085,10 @@ class Fighter {
 			// 54/55 固定抱持 (C 52/53 每 tick 重写约束 (1,-16,1,0,0,0), 不消费残留约束):
 			// 掠过 conMask 支 — 57/58 链遗留的旧约束不得劫持 54/55 定位 (错位根因之一), 直接清
 			conMask = 0; conX = conY = conZ = 0;
-			wx = h.wx + fdir * 1600;
+			var tx = h.wx + fdir * 1600;
+			if( tx != wx ) moveAxisX(st, tx - wx);
 			if( actionId == Aids.HELD_BACK2 ) facing = fdir; // 55 朝向每 tick 同步持人者 (15712); 54 朝向永不改
-			wy = h.wy;
+			if( wy != h.wy ) moveAxisY(st, h.wy - wy);
 			wz = h.wz; // 复刻近似: 52/53 约束无 z 对 (z 自由+重力), 地形起伏下钉持人者高更稳
 			velX = velY = velZ = 0;
 			bufX = bufY = 0;
@@ -5638,8 +6098,14 @@ class Fighter {
 		if( conMask != 0 ) {
 			// C 公式: +372 = 100×((攻+424==0)-(攻+424!=0))×off + 攻坐标 - 我坐标 (16824-16846)
 			var flip = h.facing < 0 ? 1 : -1; // +424: 0=左 → 正偏移系数
-			if( (conMask & 1) != 0 ) wx = h.wx + flip * conX * 100;
-			if( (conMask & 2) != 0 ) wy = h.wy + conY * 100;
+			if( (conMask & 1) != 0 ) {
+				var tx = h.wx + flip * conX * 100;
+				if( tx != wx ) moveAxisX(st, tx - wx);
+			}
+			if( (conMask & 2) != 0 ) {
+				var ty = h.wy + conY * 100;
+				if( ty != wy ) moveAxisY(st, ty - wy);
+			}
 			if( (conMask & 4) != 0 ) {
 				wz = h.wz + conZ * 100;
 				velZ = 0; gravity = 0; // z 吸附: 高度定死 (C z 约束写 +348 修正等价)
@@ -5649,16 +6115,19 @@ class Fighter {
 			decX = decY = 0;
 			return;
 		}
+		if( actionId == Aids.HELD_GROUND && stateArg2 != 0 ) return; // 60 已脱约束 (tick35 清约束后): 自由飞, 不再贴回攻方
+		var tx2:Int;
 		if( actionId == Aids.HELD_GROUND ) {
 			// 60 背后持: 攻方身后 16px, 朝向同攻方 (约束未写入时的抓取初始相对位)
-			wx = h.wx - fdir * 1600;
+			tx2 = h.wx - fdir * 1600;
 			facing = fdir;
 		} else {
 			// 59/54/55: 攻方身前 16px; 朝向: 59 面对面; 54 仅持人者体格1 转面对面 (sub_412502); 55 保持
-			wx = h.wx + fdir * 1600;
+			tx2 = h.wx + fdir * 1600;
 			if( actionId == Aids.HELD_AIR || (actionId == Aids.HELD_FRONT2 && h.bossType == 1) ) facing = -fdir;
 		}
-		wy = h.wy;
+		if( tx2 != wx ) moveAxisX(st, tx2 - wx);
+		if( wy != h.wy ) moveAxisY(st, h.wy - wy);
 		wz = h.wz;
 		airborne = false;
 		velX = velY = velZ = 0;

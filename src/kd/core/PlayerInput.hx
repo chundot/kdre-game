@@ -46,16 +46,32 @@ class PlayerInput {
 	var bTicks = 0;
 	var cTicks = 0;
 
+	/** 原版键计数新按窗 (C 0<+230..232<5, L10498-10504): 按住 1..4 tick 内为「新按」; CPU 直写位不走计数 */
+	public inline function aWindowed():Bool return aTicks >= 1 && aTicks <= 4;
+	public inline function bWindowed():Bool return bTicks >= 1 && bTicks <= 4;
+	public inline function cWindowed():Bool return cTicks >= 1 && cTicks <= 4;
+
+	/** 合体邀请消费 (C 10573-10580: +230/+231/+234=5 关窗 — 按住不再计新按);
+	 *  复刻侧写 7 同时越出 recentA 的 ≤6 窗与 8tick 缓冲, 保证后续无招/无 chord 从残留按住触发 */
+	public function closeWindowA() { aTicks = 7; pressedA = false; recentA = false; aBufferTicks = 0; }
+	public function closeWindowB() { bTicks = 7; pressedB = false; recentB = false; bBufferTicks = 0; }
+	public function closeWindowC() { cTicks = 7; pressedC = false; recentC = false; cBufferTicks = 0; }
+
 	var prevLeft = false;
 	var prevRight = false;
 	var prevUp = false;
 	var prevDown = false;
-	// 双击冲刺状态机 (C 10610-10760, +416..422): st 0=空/1=首按中/2=松开后待二击;
-	// hold=同向按住计时(+417, ≥10 视为长按重置), rel=松开计时(+418, >10 归零),
-	// st2 内同向再按 → 触发 (+416=255)
-	var dashStX = 0; var dashDirX = 0; var dashHoldX = 0; var dashRelX = 0;
+	// 双击冲刺闩机 (C L10638-10688, +416/+417/+418):
+	//   按住 (v61≠0): +418=0; sign(+417)==v61 → +417+=v61, 否则 {+416=0; +417=v61};
+	//     然后 |+417|≥10 → +416=0 / +416==2 → 255 (触发) / 否则 +416=1。
+	//   松开: +417=sign(+417); +418++; ≤10 → 仅 +416==1→2 (255 保持); >10 → +416=0。
+	//   ∴ 255 经松开窗 (≤10t) 保持, 下一按住 tick 落回 1, 触发+松开+第三按不再触发。
+	var dashStX = 0;   // +416 (0/1/2/255)
+	var dashHoldX = 0; // +417 同向累加计数 (带号)
+	var dashRelX = 0;  // +418 松开计时
 	public var dashed = false;
 	public var dashedDir = 0;
+	public var dashLatched = false; // +416==255 电平 (L10838/L11084 消费: 0x19→167 / 0x36→188)
 	public var dashDown = false; // +419 下双击
 	var dashStDn = 0; var dashHoldDn = 0; var dashRelDn = 0;
 	public var dashUp = false;   // +420 上双击 (L11055 消费: 0x22→94 / 0x27→96)
@@ -116,8 +132,8 @@ class PlayerInput {
 		recentA = (a && aTicks <= 6) || aBufferTicks > 0;
 		recentB = (b && bTicks <= 6) || bBufferTicks > 0;
 		recentC = (c && cTicks <= 6) || cBufferTicks > 0;
-		pressedSelect = sel && !selDown;
-		selDown = sel;
+		pressedSelect = sel && !selectDown;
+		selectDown = sel;
 
 		pressedLeft = l && !prevLeft;
 		pressedRight = r && !prevRight;
@@ -131,19 +147,23 @@ class PlayerInput {
 		left = l; right = r; up = u; down = d;
 		aDown = a; bDown = b; cDown = c; startDown = st;
 
-		// 双击冲刺 (C 10610-10760): 短按(<10t)→松开→st2 窗内(≤10t)同向再按 = 触发;
-		// 按住 ≥10t 长按重置 — 与旧「14t 内两按」不同: 长按后速按/慢速两按都不算
+		// 双击冲刺闩 (C L10638-10688, +416/+417/+418 — 见字段注释)
 		dashed = false;
-		if( pressedLeft || pressedRight ) {
-			var dk = pressedLeft ? 1 : 2;
-			if( dashStX == 2 && dashDirX == dk ) { dashed = true; dashedDir = dk; }
-			dashStX = 1; dashDirX = dk; dashHoldX = 0; dashRelX = 0;
-		} else if( dashStX == 1 ) {
-			if( l || r ) { if( ++dashHoldX >= 10 ) dashStX = 0; }
-			else { dashStX = 2; dashRelX = 0; }
-		} else if( dashStX == 2 && ++dashRelX > 10 ) {
-			dashStX = 0;
+		var dx61 = (r ? 1 : 0) - (l ? 1 : 0);
+		if( dx61 != 0 ) {
+			dashRelX = 0; // +418=0
+			var s417 = dashHoldX > 0 ? 1 : (dashHoldX < 0 ? -1 : 0);
+			if( s417 == dx61 ) dashHoldX += dx61; else { dashStX = 0; dashHoldX = dx61; }
+			var a417 = dashHoldX < 0 ? -dashHoldX : dashHoldX;
+			if( a417 >= 10 ) dashStX = 0;
+			else if( dashStX == 2 ) { dashStX = 255; dashed = true; dashedDir = dx61 > 0 ? 2 : 1; }
+			else dashStX = 1;
+		} else {
+			dashHoldX = dashHoldX > 0 ? 1 : (dashHoldX < 0 ? -1 : 0); // +417=sign(+417)
+			if( ++dashRelX <= 10 ) { if( dashStX == 1 ) dashStX = 2; }
+			else dashStX = 0;
 		}
+		dashLatched = dashStX == 255;
 
 		dashDown = false;
 		if( pressedDown ) {
@@ -222,18 +242,20 @@ class PlayerInput {
 		dashed = false;
 		dashDown = false;
 		dashUp = false;
+		dashLatched = false;
 		// 双击状态机必须一并清: READY/结算锁期间 reset 每 tick 跑,
 		// 不清则按住的键每 tick 产生伪边沿 → 解锁当 tick 误判第二击 = 冲刺
-		dashStX = 0; dashDirX = 0; dashHoldX = 0; dashRelX = 0;
+		dashStX = 0; dashHoldX = 0; dashRelX = 0;
 		dashStDn = 0; dashHoldDn = 0; dashRelDn = 0;
 		dashStUp = 0; dashHoldUp = 0; dashRelUp = 0;
 		prevLeft = false;
 		prevRight = false;
 		prevUp = false;
 		prevDown = false;
+		selectDown = false;
 	}
 
-	var selDown = false;
+	public var selectDown = false; // +235 Select 按住电平 (合体邀请门 v65, L10505)
 
 	inline function key(k:Int):Bool {
 		return hxd.Key.isDown(k);

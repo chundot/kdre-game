@@ -236,7 +236,7 @@ class BattleHud extends h2d.Object {
 				baseTilesNormal.push(null);
 			}
 
-			var fid = f.faceId;
+			var fid = f.hudFaceId(); // sub_420F74: 变身中显示 +528 原脸
 			if( isDD ) fid = 23 + (i & 1);
 			if( Assets.faceBmp != null && !isMisuzu ) {
 				var faceT = Bmp2Tile.get('face_hud_', Assets.faceBmp, Assets.faceBmp.palette, 0);

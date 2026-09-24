@@ -384,7 +384,7 @@ class WeaponFlowTest {
 		wHeld.active = true;
 		wHeld.wtype = 13;
 		wHeld.state = WeaponEnt.HELD;
-		wHeld.fuse = 29; // 奇数 → +71=2
+		wHeld.fuse = 30; // update 头全局递减 → 29 奇数 → +71=2 (L73429-73433)
 		wHeld.update();
 		var heldOn = wHeld.flashKind == 2;
 		wHeld.fuse = 0;

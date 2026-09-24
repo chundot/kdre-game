@@ -5,6 +5,7 @@ package kd.fighter;
  */
 class Aids {
 	public static inline var READY = 0;          // 开战准备待机 (sub_41BF1D 初始化, sub_408F50 16325-16375: F3 与 F70 呼吸交替, 120 tick 后转 4)
+	public static inline var SPAWN_WAIT = 1;     // 入场/复活待机 (sub_41D697 复活体 +428=1, sub_402C05 16302-16322: +176=tick/2%2 闪, +177=1 无敌, tick≥120 → +392?51:4 且清 +177/+176/+178=1)
 	public static inline var IDLE = 3;
 	public static inline var IDLE_WINK = 4;
 	public static inline var IDLE_LOOK = 5;
@@ -115,6 +116,7 @@ class Aids {
 	                                             // 真实实现在 sub_426990 哨兵块 34737-35217 (2026-09 再勘, 非软锁):
 	                                             // 逐 TY 拳帧梯 + 伤害窗 (tick1 拳×75%, 终结 20/20/23/23 拳×85%), 退出 36/33/36/36
 	public static inline var RUN_ROLL_CRASH = 187; // 冲刺翻滚撞墙 (特技 0x35)
+	public static inline var SUKURYU2 = 188;    // すくりゅうII 弹飞滚动 (特技 0x36, +416==255 闩触发; case 0xBC L33174)
 	public static inline var CONVULSE = 135;    // 痉挛 (被 62 摇耍强制进入; ±180 走动, tick>240→42; 27990-28043)
 	public static inline var CONVULSE2 = 89;    // 痉挛短 (被 63 摇耍强制进入; tick>120→42)
 

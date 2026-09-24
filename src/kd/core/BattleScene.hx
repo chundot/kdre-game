@@ -48,13 +48,18 @@ class BattleScene {
 	/** ?debugbox=1: 判定框调试覆盖 (攻击框红 / 受击框绿; 与 detectAttacks 同源) */
 	public var debugBox:Bool = false;
 	var debugGfx:h2d.Graphics = null;
-	var combineGfx:h2d.Graphics = null; // 合体技 QTE 时窗条 (sub_4211F5 特效槽)
+	var combineRoot:h2d.Object = null; // 合体技 QTE 时窗条 (sub_43EEE5 特效槽绘制)
 
 	/** 故事编成的出生队列 (地图载入后按 sub_452E9A 落位) */
 	var pendingSpawn:Array<{ f:Fighter, slot:Int }> = [];
 
 	public var seekTicks = 0;   // ?seek=N: 载入后同步推进的 tick 数 (调试)
-	public var mode:Int = 0;    // 0=对战 1=故事 2=生存 3=胜抜き 4=七面楚歌
+	// mode 转发内层 battle.mode — 单一数据源 (C +116 单字节): BattleState 写 battle.mode=game.mode
+	// 时实际落内层; 合体门 findCombinePartner/inviteCombine/startCombineLift 与 f.battle.mode
+	// 读的都是内层 — 外壳若自带字段会与内层脱钩 (生存 mode2 外壳=2 内层=0 → 合体门全失效)
+	public var mode(get, set):Int; // 0=对战 1=故事 2=生存 3=胜抜き 4=七面楚歌
+	function get_mode() return battle.mode;
+	function set_mode(v:Int) { battle.mode = v; return v; }
 	public var extraCpus = 0;   // 七面楚歌: 追加 CPU 数
 	public var rosterChars:Array<Int> = [];
 	public var rosterPals:Array<Int> = [];
@@ -118,9 +123,12 @@ class BattleScene {
 		var battleMulti = (mode == 0 || mode == 3 || mode == 4) && rosterChars.length > 1;
 		var survivalMulti = mode == 2;
 		// C 快速対戦 (mode 4) 与生存 (mode 2): 道具/同队伤害/合体技强制关 (L41661-41674/L41713)
-		if( mode == 2 || mode == 4 ) battle.weaponCountOverride = 0;
+		if( mode == 2 || mode == 4 ) {
+			battle.weaponCountOverride = 0;
+			battle.comboMoveOverride = false; // byte_4B99C8=0 本体强关 (非仅靠各门拦 mode)
+		}
 		battle.friendlyFire = replay != null ? kd.core.Config.friendlyFire : (storyMulti ? kd.core.StoryData.friendlyFire
-			: (mode == 3 ? rosterFriendlyFire : (mode != 4 && mode != 2 && battleMulti && kd.core.Config.friendlyFire)));
+			: (mode == 3 ? rosterFriendlyFire : (mode != 4 && battleMulti && kd.core.Config.friendlyFire)));
 
 		var f1:Fighter = null;
 		var f2:Fighter = null;
@@ -524,7 +532,8 @@ class BattleScene {
 		var def = Assets.chars[f.charId];
 		var m = survivalMultiplier();
 		// sub_41D61F (L20733): 最大 HP 按 +11400/200 缩放;
-		// sub_426250: 其余攻防属性按 +11400/100 同倍缩放 (钳 1..255, 故事模式不参与)
+		// 攻防 6 项 (+502/504/506/508/510/512) 按 +11400/100 同倍缩放 (钳 1..255, 故事模式不参与);
+		// +514 敏 sub_41CA5F/+516 跳 sub_41D067/+518 反 无生存倍率 (getter 内无 mode==3 支) — 不缩
 		f.maxHp = scaledStat(def.hp, m, 200);
 		if( restoreHp ) f.hp = f.maxHp;
 		f.punch = scaledStat(def.punch, m, 100);
@@ -532,9 +541,6 @@ class BattleScene {
 		f.thw = scaledStat(def.thw, m, 100);
 		f.weapon = scaledStat(def.weapon, m, 100);
 		f.wt = scaledStat(def.wt, m, 100);
-		f.agl = scaledStat(def.agl, m, 100);
-		f.jmp = scaledStat(def.jmp, m, 100);
-		f.rev = scaledStat(def.rev, m, 100);
 		f.defense = scaledStat(def.def, m, 100);
 	}
 
@@ -561,7 +567,7 @@ class BattleScene {
 		f.setChar(Assets.chars[charId], charId);
 		f.playerIdx = -1;
 		applySurvivalScale(f, true);
-		f.invuln = 120; f.invulnBlink = true; // 120 ticks 无敌与闪烁 (KD.exe.c L20764-20768)
+		// +177/+176 由 revive() 的 1 入场待机态接管 (L20763-20768): 120 tick 不可行动且闪烁, 出口同灭
 		spObject(f, f.sprite, 1); // 生存 CPU = 02p (C 38959-38962: +193=人类数); SkinColor 覆盖键仍随 Skin 列
 	}
 
@@ -776,22 +782,24 @@ class BattleScene {
 	static final FX8DX = [-10, -7, 0, 7, 10, 7, 0, -7];
 	static final FX8DY = [0, -7, -10, -7, 0, 7, 10, 7];
 
-	/** 特效格绘制 (格心锚点, 可翻转): v42=param 翻转语义 (L37703-37706) */
+	/** 特效格绘制 (sub_49AB05 = 左上锚 blit: 弹字 −12/爆气条 −20 均手写预居中,
+	 *  type1/17 的 age0 −4/−4 即 C 把格心对到偏移点; v42=param 翻转 L37703-37706) */
 	static function drawFxCell(parent:h2d.Object, cell:Int, cx:Float, cy:Float, flipX:Bool, flipY:Bool) {
 		var rc = effectCellRect(cell);
 		var b = new h2d.Bitmap(Assets.effect01.sub(rc.x, rc.y, rc.w, rc.h), parent);
 		b.scaleX = flipX ? -1 : 1;
 		b.scaleY = flipY ? -1 : 1;
-		b.x = flipX ? cx + rc.w / 2 : cx - rc.w / 2;
-		b.y = flipY ? cy + rc.h / 2 : cy - rc.h / 2;
+		b.x = flipX ? cx + rc.w : cx;
+		b.y = flipY ? cy + rc.h : cy;
 	}
 
-	/** 2×2 镜像块 (type19 后段: 格按 size 步进四象限镜像铺开) */
+	/** 2×2 镜像块 (type19 后段 L37599-37630: 四象限左上 = v16−size·(k%2==0)/v15−size·(k>=2? 1:0),
+	 *  翻右列/下行) — 块域 [cx−size, cx+size) */
 	static function drawFxMirror(parent:h2d.Object, cell:Int, cx:Float, cy:Float, size:Int) {
-		drawFxCell(parent, cell, cx - size / 2, cy - size / 2, false, false);
-		drawFxCell(parent, cell, cx + size / 2, cy - size / 2, true, false);
-		drawFxCell(parent, cell, cx - size / 2, cy + size / 2, false, true);
-		drawFxCell(parent, cell, cx + size / 2, cy + size / 2, true, true);
+		drawFxCell(parent, cell, cx - size, cy - size, false, false);
+		drawFxCell(parent, cell, cx, cy - size, true, false);
+		drawFxCell(parent, cell, cx - size, cy, false, true);
+		drawFxCell(parent, cell, cx, cy, true, true);
 	}
 
 	/**
@@ -945,12 +953,16 @@ class BattleScene {
 				if( f.sprite != null ) f.sprite.visible = false;
 				continue;
 			}
-			if( f.sprite != null ) f.sprite.visible = !f.combineHidden; // +176=1: 85 跟随者/蓄力 ph4-5 隐身
+			// +176=1 (85 跟随者/蓄力 ph4-5): C 只跳本体绘制、影子常显 (sub_40230C 10151) — 走 applyBlink 非整 sprite.visible
 			f.resolveFrame();
 			var sp = f.sprite;
+			// 80 消滅写过 sprite.visible=false — 复活/待机出消滅态须恢复根可见性 (applyBlink 只切子部件不触根)
+			if( sp != null && !sp.visible ) sp.visible = true;
 			var wantFlip = f.facing > 0; // 帧0原生朝左: 朝右时才镜像 (viewer 同源)
 			var frame = f.currentFrame();
 			var pats = f.currentPatterns();
+			// 95 变身换脸: C +190 渲染脸随变身改写 — 精灵逐帧同步 (boss 精灵 faceTile=null 自动无作用)
+			if( sp != null ) sp.faceId = f.faceId;
 			if( frame != null && (sp.frameId != f.frameId || sp.flipped != wantFlip || sp.patterns != pats || sp.drawOmit != f.drawOmit) ) {
 				sp.drawOmit = f.drawOmit;
 				sp.patterns = pats; // 切库必须连切片表一起换 (specTp/misuzuTp/ddTp)
@@ -961,7 +973,7 @@ class BattleScene {
 			// +177 无敌与 +176 闪烁是独立标志: 生成保护期才闪 (L20764-20768),
 			// 85 合体无敌/反击飞行/S39 全程无敌但无 +176 → 不闪
 			var invulnBlink = f.invuln > 0 && f.invulnBlink && Std.int(battle.tick / 2) % 2 == 1;
-			sp.applyBlink(deadBlink || invulnBlink);
+			sp.applyBlink(deadBlink || invulnBlink || f.combineHidden);
 			// 被持武器: 角色精灵内按当前帧姿势类/手部锚点插层绘制 (sub_40230C 10186-10197)
 			sp.syncHeldWeapon(f);
 			// Pixel Perfect: 锚点取整, 避免 8x8 切片落在半像素上产生细线缝隙
@@ -990,67 +1002,33 @@ class BattleScene {
 				}
 			}
 		}
-		// 合体技 QTE 时窗条 (sub_4211F5 特效槽绘制): 属主屏位 +(−20,+2) 处 40×8 条,
-		// 8×8 游标 = 条x + phase/10 − 4 (0..400 三角往返); 命中窗 phase∈[130,270] = 游标偏移 9..23
-		if( stage != null && stage.charRoot != null ) {
-			if( combineGfx == null ) combineGfx = new h2d.Graphics(stage.charRoot);
-			stage.charRoot.addChild(combineGfx); // 每帧置顶 = C 特效画在斗士之上
-			combineGfx.clear();
+		// 合体技 QTE 时窗条 (sub_43EEE5 L35842-35862): 属主屏位 +(−20,+2) 钳 [0,280]×[0,168] 处画
+		// System02 条格 dword_4B91E4=(104,8,40,8) + 游标格 +1=(136,16,8,8) 于 条x+phase/10−4
+		// (相位 0..400 三角往返; 命中窗 phase∈[130,270] 不可见 — C 原版无窗区填色)
+		if( stage != null && stage.charRoot != null && Assets.system02 != null ) {
+			if( combineRoot == null ) combineRoot = new h2d.Object(stage.charRoot);
+			stage.charRoot.addChild(combineRoot); // 每帧置顶 = C 特效画在斗士之上
+			combineRoot.removeChildren();
+			var scx = Math.floor(stage.scrollX);
 			for( f in battle.fighters ) {
 				if( f.combineAura < 0 || f.gone() ) continue;
-				var bx = Math.floor(f.wx / 100) - 20;
-				var by = Math.floor(footY(f)) + 2;
-				// 条框 40×8
-				combineGfx.lineStyle(1, 0xFFFFFF, 0.9);
-				combineGfx.beginFill(0x202030, 0.6);
-				combineGfx.drawRect(bx, by, 40, 8);
-				combineGfx.endFill();
-				// 命中窗着色区 (游标偏移 9..23 → 窗宽 15px, 复刻可读性辅助; C 原版无此填色)
-				combineGfx.beginFill(0x60C060, 0.35);
-				combineGfx.drawRect(bx + 9, by + 1, 15, 6);
-				combineGfx.endFill();
-				// 8×8 游标 (相位 → 偏移 −4..+36, 两端越出条外)
-				var mx = bx + Std.int(f.combineAura / 10) - 4;
-				var inWin = f.combineAura >= 130 && f.combineAura <= 270;
-				combineGfx.lineStyle(1, 0x000000, 0.8);
-				combineGfx.beginFill(inWin ? 0xFFE040 : 0xC0C0C0);
-				combineGfx.drawRect(mx, by, 8, 8);
-				combineGfx.endFill();
+				var sx = Math.floor(f.wx / 100) - scx - 20;      // 屏位 x (C slot+8)
+				if( sx < 0 ) sx = 0 else if( sx > 280 ) sx = 280;
+				var sy = Math.floor(footY(f)) + 2;               // 屏位 y (C slot+12, 无纵卷)
+				if( sy < 0 ) sy = 0 else if( sy > 168 ) sy = 168;
+				var bar = new h2d.Bitmap(Assets.system02.sub(104, 8, 40, 8), combineRoot);
+				bar.x = sx + scx; bar.y = sy;
+				var cur = new h2d.Bitmap(Assets.system02.sub(136, 16, 8, 8), combineRoot);
+				cur.x = sx + scx + Std.int(f.combineAura / 10) - 4; cur.y = sy;
 			}
 		}
 		// 拾取文字条 (特效池绘制 sub_441DB3 文字支 37709-37745): Effect01 28 格, 消息→文字格组合表;
 		// 属主跟随 (0,-24) 每 3tick 上浮 1px, 60tick (L37390-37400); C 绘序 = 角色 → 弹字 → 特效文字条
 		// (L41041-41049), 本块先挂 charRoot, 最终置顶在末尾角色/弹字重排之后统一补 addChild
-		var hasChargeFx = false;
-		for( f in battle.fighters ) {
-			if( f.actionId == Aids.CHARGE_PUNCH_CHARGE || f.actionId == Aids.AURA_PUNCH_CHARGE
-				|| f.actionId == Aids.CHARGE_PUNCH_RELEASE || f.actionId == Aids.AURA_PUNCH_RELEASE
-				|| (f.storedChargeLevel > 0 && battle.tick % 8 < 4) ) {
-				hasChargeFx = true;
-				break;
-			}
-		}
-
-		if( (battle.fx.length > 0 || hasChargeFx) && Assets.effect01 != null && stage != null && stage.charRoot != null ) {
+		if( battle.fx.length > 0 && Assets.effect01 != null && stage != null && stage.charRoot != null ) {
 			if( fxRoot == null ) fxRoot = new h2d.Object(stage.charRoot);
 			stage.charRoot.addChild(fxRoot); // 每帧重挂顶层 = C 特效画在斗士之上
 			fxRoot.removeChildren();
-
-			if( hasChargeFx ) {
-				for( f in battle.fighters ) {
-					if( f.actionId == Aids.CHARGE_PUNCH_CHARGE || f.actionId == Aids.AURA_PUNCH_CHARGE
-						|| f.actionId == Aids.CHARGE_PUNCH_RELEASE || f.actionId == Aids.AURA_PUNCH_RELEASE
-						|| (f.storedChargeLevel > 0 && battle.tick % 8 < 4) ) {
-						var cell = 8 + (Std.int(f.animTick / 3) % 2);
-						var rc = effectCellRect(cell);
-						var b = new h2d.Bitmap(Assets.effect01.sub(rc.x, rc.y, rc.w, rc.h), fxRoot);
-						var fxX = Math.floor(f.wx / 100) + (f.facing > 0 ? 4 : -20);
-						var fxY = Math.floor(footY(f)) - 22;
-						b.x = fxX;
-						b.y = fxY;
-					}
-				}
-			}
 
 			for( e in battle.fx ) {
 				// 基位 (sub_441DB3 L37505-37515): 有主=属主屏位+偏移每帧重投影; 无主=世界x(扣镜头由charRoot承担)/屏y
@@ -1065,21 +1043,23 @@ class BattleScene {
 					if( e.age % 2 == 0 ) continue;
 					if( e.age <= 55 ) drawFxCell(fxRoot, 3, bx, by, e.param != 0, false);
 					else {
-						var rx = (e.age - 50) * 70 / 150, ry = (e.age - 50) * 100 / 150;
-						if( e.age >= 65 ) { rx += (e.age - 65) * 0.4; ry += (e.age - 65) * 0.6; } // L37586 换式近似
+						// 八向爆散 (L37530-37585): 偏移 = 方向表×(age−50)/150; ≥65 换式 方向×(age−65)/400+方向/10;
+						// 翻转继承入场写值 (v42=param, v43=0 — 循环内不重写)
+						var k = e.age < 65 ? (e.age - 50) / 15.0 : (e.age - 65) / 40.0 + 1.0;
 						for( d in 0...8 )
-							drawFxCell(fxRoot, 3, bx + FX8DX[d] * rx / 10, by + FX8DY[d] * ry / 10, FX8DX[d] < 0, FX8DY[d] < 0);
+							drawFxCell(fxRoot, 3, bx + FX8DX[d] * k, by + FX8DY[d] * k, e.param != 0, false);
 					}
 				case 18: // 翻滚留痕: 格 4+age/8 ∈ 4..6, param 翻转 (L37355-37363/37703)
 					drawFxCell(fxRoot, 4 + Std.int(e.age / 8), bx, by, e.param != 0, false);
 				case 19: // 超必杀入场 (L37587-37676): <15 八向收缩环 → 格3 → 格7/8/9 镜像块
 					if( e.age < 15 ) {
-						var s = (32 - Std.int(e.age * e.age / 7)) / 10;
+						// 收缩环 (L37634-37674): 基位 −4/−4, 偏移 = (char)dir×v20/10 整数截断, 翻转 = dir>0
+						var v20 = 32 - Std.int(e.age * e.age / 7);
 						for( d in 0...8 ) {
 							var dx = FX8DX[d], dy = FX8DY[d];
 							var ax = dx < 0 ? -dx : dx;
 							var c = ax == 10 ? 10 : ax == 7 ? 12 : 11;
-							drawFxCell(fxRoot, c, bx + dx * s, by + dy * s, dx < 0, dy < 0);
+							drawFxCell(fxRoot, c, bx - 4 + Std.int(dx * v20 / 10), by - 4 + Std.int(dy * v20 / 10), dx > 0, dy > 0);
 						}
 					} else if( e.age < 19 ) drawFxCell(fxRoot, 3, bx - 4, by - 4, false, false);
 					else if( e.age < 23 ) drawFxMirror(fxRoot, 7, bx, by, 8);
@@ -1191,6 +1171,15 @@ class BattleScene {
 					var sortY:Float = f.wy;
 					if( f.steppedBy != null ) sortY -= 10000; // 被踩者在下层 (防遮挡, wy 单位为 100/px)
 					else if( f.mountTarget != null || f.actionId == Aids.STOMP_STAND || f.actionId == Aids.ACTION_STOMP_RAPID || f.actionId == Aids.STOMP_HIT || f.actionId == Aids.MOUNT_JUMP ) sortY += 10000; // 骑乘者在上层
+					// C +223 受害渲染层 = 攻层±1 (wy 平局决胜, 释放转 44/46 后残留 — 倒地受害仍画在攻方身后):
+					// 59 = 攻-1 (骑乘段 46..49 = 攻+1); 60 TY1 = 攻+1, TY0/3 = 攻-1, TY2 tick<20 = 攻+1 其后 = 攻-1
+					else {
+						if( f.heldBy != null && f.actionId == Aids.HELD_AIR )
+							f.layerOfs = (f.heldBy.bossType == 1 && f.animTick >= 46 && f.animTick <= 49) ? 1 : -1;
+						else if( f.heldBy != null && f.actionId == Aids.HELD_GROUND )
+							f.layerOfs = f.stateArg1 == 1 ? 1 : (f.stateArg1 == 2 ? (f.animTick < 20 ? 1 : -1) : -1);
+						sortY += f.layerOfs;
+					}
 					depthList.push({ y: sortY, obj: f.sprite });
 				}
 			}

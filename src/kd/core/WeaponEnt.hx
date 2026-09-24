@@ -40,7 +40,8 @@ class WeaponEnt {
 	public var wtype:Int = 0;                // +72 武器类型 0..13 (sub_425CB0)
 	public var roll:Int = 0;                 // +76 滚动相位 (type2/13 滚转链)
 	public var timer:Int = 0;                // +80
-	public var fuse:Int = 0;                 // +84 引信 (type11/13)
+	public var fuse:Int = -1;                // +84 引信 (type11/13; C 出生/重生/爆风中写 -1 未装, 投掷时才随机武装)
+	public var fuseSnap:Int = 0;             // +80 爆弾引信快照 (武装时复制 +84, 爆炸伤害用原值而非残量 L74401-74403)
 	public var x:Int = 0;                    // +96
 	public var y:Int = 0;                    // +100
 	public var z:Int = 0;                    // +104
@@ -84,9 +85,11 @@ class WeaponEnt {
 		battle = b;
 	}
 
-	// ---- 类型分类 (sub_494AA9 = sub_4771C5, L58846) ----
+	// ---- 类型分类 (sub_494AA9 = sub_4771C5, L58846-58868) ----
+	// class0={3,8,9,10,13} 重型 / class1={0,6} 棒 / class2={1,2,7,11} / class3=其余(∉{3,8,9,10,12,13})
 	public static inline function isHeavy(t:Int):Bool return t == 3 || t == 8 || t == 9 || t == 10 || t == 13;
 	public static inline function isStaff(t:Int):Bool return t == 0 || t == 6;
+	public static inline function isClass2(t:Int):Bool return t == 1 || t == 2 || t == 7 || t == 11; // 158 落地取消持械门 (L11152)
 	public static inline function isBomb(t:Int):Bool return t == 11 || t == 13;
 	public static inline function isBall(t:Int):Bool return t == 12;
 
@@ -230,7 +233,9 @@ class WeaponEnt {
 		blink = false;
 		roll = 0; // 重掷清滚动位 (球滚中再拾再掷不得延续贴地滑)
 		bounces = 0;
-		if( isBomb(wtype) ) fuse = 300 + Rnd.n(300); // 引信 300..599 tick (L71579-71581)
+		// 引信武装 (L71584-71587/72742-72745): 仅未装 (+84<0) 时随机 300..599 并快照进 +80;
+		// 已装爆弾再掷保留残量引信与原快照 — 空中接力越掷越临近爆炸
+		if( isBomb(wtype) && fuse < 0 ) { fuse = 300 + Rnd.n(300); fuseSnap = fuse; }
 		dir = f.facing > 0 ? 1 : 0;
 		var dirS = dir == 0 ? -1 : 1; // +164 是 0/1 朝向码, 速度须用带符号朝向
 		snapAid = f.actionId;
@@ -480,6 +485,9 @@ class WeaponEnt {
 	/** 逐 tick 物理/状态机 (sub_4914CC 状态搬运 + sub_4967E4 switch(+12) 73438; 战斗循环在角色命中扫描后调用) */
 	public function update() {
 		if( !active ) return;
+		// +84 引信全局递减 (L73429-73433): 爆弾系不分状态每 tick −1 (手持/飞行/躺地/击飞同);
+		// 归零 → C else 支写 +16=8 提交爆风态 (L74494-74501) — 复刻为即炸
+		if( isBomb(wtype) && fuse > 0 ) { fuse--; if( fuse <= 0 ) { explode(); return; } }
 		// C L74474-74476: parked slots only count as lost; the battle revives all slots together.
 		if( state == LIE && x == -32000 && y == -24000 ) return;
 		if( state != lastState ) {
@@ -556,10 +564,6 @@ class WeaponEnt {
 				// +22 不清 (type9/10 投掷落地的变体残量保留, 再拾时 L74523 清 0)
 				vx = vy = vz = ax = ay = az = 0;
 				frame = heldFrame(wtype, 7);
-				if( isBomb(wtype) && fuse > 0 ) {
-					fuse--;
-					if( fuse <= 0 ) explode();
-				}
 				if( isFactoryBall && lostTimer == 0 ) {
 					lostTimer = 60;
 					hitOk = false;
@@ -578,10 +582,7 @@ class WeaponEnt {
 					y = holder.wy;
 					z = holder.wz + hy2 * 100;
 				}
-				if( isBomb(wtype) && fuse > 0 && holder != null ) {
-					if( !holder.hasSkill(0x8A) ) fuse--;
-					if( fuse <= 0 ) explode();
-				}
+				// 引信走全局递减 (顶部 L490) — C 手持态无 0x8A 冻结支 (0x8A 仅作用于打击/落地 → +84=0 即炸)
 			case RISE: // 172 もずおとし state4 L74199-74225: 升空钉 z、追目标, 计时后下砸
 				if( z > -20000 ) z += vz; // vz 负值向上
 				if( z < -20000 ) z = -20000;
@@ -623,10 +624,7 @@ class WeaponEnt {
 					vz += az; z += vz;
 				}
 				updateTypeFrame();
-				if( thrown && isBomb(wtype) && fuse > 0 ) {
-					fuse--;
-					if( fuse <= 0 ) { explode(); return; }
-				}
+				// 引信走全局递减 (顶部 L490) — FLY 支不另扣
 				// 坑底 32px 下 → 出场瞬移 (L73131-73139); 落地 = 向下穿越地面平面
 				// (L73142-73144: +104 > 地面线 且 +172; 平射弹 vz=0/az=0 永不触发, 直接飞越坑口)
 				if( z >= 3200 ) { park(); return; }
@@ -725,6 +723,7 @@ class WeaponEnt {
 					hitOk = false; // +168 不置 (L74281-74302) → 天降不参与命中/接击
 					thrown = true; // +172=1: 落地走弹跳链, 与开局贴地躺地分流
 					roll = 0; // 天降须清滚动位 — 残留 roll=1 会被 FLY→groundRoll 重路由当场贴地瞬移
+					fuse = -1; // C L74284: 重生槽 +84=-1 未装 — 天降爆弾需投掷才武装
 					blink = false;
 				}
 			case BOOM:
@@ -733,7 +732,13 @@ class WeaponEnt {
 				variant = 0;
 				// 帧序列 (L74397 区): <8 → 153+(tick/2)%4; 8..9 → 155; 10..11 → 154
 				frame = timer < 8 ? 153 + Std.int(timer / 2) % 4 : (timer < 10 ? 155 : 154);
-				if( timer >= 12 ) active = false; // 12 tick 后消失 (L74383-74396)
+				if( timer >= 12 ) {
+					// 爆风终了 (L74383-74395): +20=0/+176=1/停场(−32000,−24000)/速度清/+16=0 —
+					// 槽保持 active 计入 lost, 全灭时整批重生 (updateWeapons); 旧 active=false 永失
+					park();
+					frame = 0;
+					blink = true;
+				}
 			default:
 		}
 		// 炸弹引信 / +71 (sub_4914CC L71290-71324; 绘制 sub_490D23 L71118 消费)
@@ -858,10 +863,7 @@ class WeaponEnt {
 	 * (但停止组不经持续滚动 — land() 弹3 直接躺地, 见 land)。
 	 */
 	function groundRoll() {
-		if( isBomb(wtype) && fuse > 0 ) {
-			fuse--;
-			if( fuse <= 0 ) { explode(); return; }
-		}
+		// 引信走全局递减 (update 顶部) — 贴地滚不另扣 (−20 是 land 触地支)
 		var originX = x;
 		x += vx; y += vy;
 		updateTypeFrame();
@@ -1001,9 +1003,16 @@ class WeaponEnt {
 			vz = 0;
 			az = 0; // 水平击飞
 		}
+		if( wtype == 10 ) variant = (variant + 1) % 4; // C L72377-72380: 躲避球被击旋转变体
 		if( wtype == 13 ) {
 			vx = Std.int(vx / 2); // C L72383: 大炸弹被打飞额外速度减半
-			if( fuse > 0 ) fuse = Std.int(Math.max(1, fuse - 60)); // 加速爆炸
+			if( fuse > 0 ) { fuse -= 60; if( fuse < 0 ) fuse = 0; } // 引信 −60 钳 0 (L72384-72389)
+		}
+		// 爆弾二段引信支 (L72462-72479, KNOCK 提交后): 击者持 0x8A → +84=0 即炸; 否则再 −60 钳 0
+		if( isBomb(wtype) ) {
+			if( by.hasSkill(0x8A) ) fuse = 0;
+			else if( fuse > 0 ) { fuse -= 60; if( fuse < 0 ) fuse = 0; }
+			if( fuse == 0 ) { explode(); return; }
 		}
 		knockFrame();
 		var se = switch( wtype ) {
@@ -1148,12 +1157,15 @@ class WeaponEnt {
 		var lcell = battle.map != null ? battle.map.cellOf(lx, ly) : null;
 		if( lcell != null && lcell.terrainType == 11 ) {
 			kd.res.SoundBank.playSe("SplashDown");
-			battle.fx.push({ owner: null, type: 20, age: 0, x: lx, y: Std.int(battle.map.anchorY() + ly - g), param: 0 });
+			battle.pushFx({ owner: null, type: 20, age: -1, x: lx, y: Std.int(battle.map.anchorY() + ly - g), param: 0 });
 		}
 		ax = ay = 0; // 触地清水平加速度 (L73195-73197)
+		// 引信触地 (L73182-73193): 最后触者 (+56=thrower) 持 0x8A → +84=0 即炸; 否则 −20 钳 0
 		if( isBomb(wtype) && fuse > 0 ) {
-			fuse -= 20; // 引信触地 −20 (每次, L73182-73193)
-			if( fuse <= 0 ) { explode(); return; }
+			if( thrower != null && thrower.hasSkill(0x8A) ) fuse = 0;
+			else fuse -= 20;
+			if( fuse < 0 ) fuse = 0;
+			if( fuse == 0 ) { explode(); return; }
 		}
 		switch( wtype ) {
 			case 0, 1, 4, 5, 6, 11:
@@ -1262,14 +1274,17 @@ class WeaponEnt {
 		phase = 0;
 		flashKind = 0;
 		variant = 0; // 爆炸动画帧 153..156, 重置引信变体防偏位至 157..160 躲避球
-		if( holder != null ) { // 手中引爆
+		if( holder != null ) { // 手中引爆 (C 提交支 L74498-74500: +12==1 && +56 → sub_41F6DE 脱手)
 			holder.heldWeapon = null;
 			holder.holdWeapon = false;
 			holder = null;
 		}
-		// +192 = (max(+80,300)−300)/10 + +190/8 (L74401-74403; C 回写 +80=300 钳制, 爆炸后无消费从略)
-		var base80 = fuse > 300 ? fuse : 300;
+		thrower = null; // C L74400: 爆风首 tick +56=0 — 爆风无归属
+		// +192 = (max(+80,300)−300)/10 + +190/8 (L74401-74403) — +80 是武装时快照 (fuseSnap), 非残量引信;
+		// 残量打到 0 的爆弾仍按原始引信计伤; 爆风中 +84 每 tick 重写 -1 (L74419) → 下次投掷重新武装
+		var base80 = fuseSnap > 300 ? fuseSnap : 300;
 		dmg = Std.int((base80 - 300) / 10 + power / 8);
+		fuse = -1;
 		kType = (wtype == 13 ? 24 : 16); // 爆炸: type11=16, type13=16+8=24 (C L74404-74406)
 		hitType = 3; // 爆炸: 抛物线击飞 (LAUNCH_ARC)
 		hitOk = true;
