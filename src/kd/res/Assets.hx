@@ -213,8 +213,8 @@ class Assets {
 			return;
 		}
 		// 有失败文件或整体超时 →报错收场 (404/解析失败时不再无限轮询白屏)
-		if( Kd.failures.length > 0 || haxe.Timer.stamp() - startStamp > 20 ) {
-			var files = Kd.failures.length > 0 ? Kd.failures.copy() : ["(20s 超时, 部分资源未就位)"];
+		if( Kd.failures.length > 0 || haxe.Timer.stamp() - startStamp > 60 ) {
+			var files = Kd.failures.length > 0 ? Kd.failures.copy() : ["(60s 超时, 部分资源未就位)"];
 			trace('[ASSETS] 加载失败: ${files.join(", ")}');
 			if( onLoadFail != null ) {
 				var cb = onLoadFail;
