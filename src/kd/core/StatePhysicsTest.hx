@@ -64,11 +64,12 @@ class StatePhysicsTest {
 		var moveListOk = testMoveListAlign();
 		var gateAllOk = testGateAllegiance156AuraBomb();
 		var dashGrabOk = testDashGrabTeleport();
+		var rollCrashOk = testRollCrashVelocity();
 		var auraPunchOk = testAuraPunchCharge();
 		var ok = seqOk && inputOk && damageOk && claimOk && guardOk && guardBreakOk && evadeOk && knockdownOk && crossingOk && wallOk && screenEdgeOk && shadowOk
 			&& teleportOk && throwOk && dashOk && guardCorpseOk && bodyProjOk && fireballHitOk && tripleOk && tripleLandOk && boxerThrowOk && boxerFrontOk && kungfuFrontOk
 			&& deathRouteOk && weaponRunOk && hitBendHoldOk && jumpSpecialsOk && highSpinKickOk && tornadoAttackOk && spinSteerOk
-			&& landingCancelOk && headbuttOk && torpedoPassiveOk && deadFallLandItemOk && slopeSlideCycleOk && saveAnteroomCpuOk && battleTeamsKnockoutOk && judoOk && dashJumpKickDownedOk && auditOk && skillDispatchOk && throw103Ok && cpuAiOk && combineOk && combineMotionOk && moveListOk && gateAllOk && dashGrabOk && auraPunchOk;
+			&& landingCancelOk && headbuttOk && torpedoPassiveOk && deadFallLandItemOk && slopeSlideCycleOk && saveAnteroomCpuOk && battleTeamsKnockoutOk && judoOk && dashJumpKickDownedOk && auditOk && skillDispatchOk && throw103Ok && cpuAiOk && combineOk && combineMotionOk && moveListOk && gateAllOk && dashGrabOk && rollCrashOk && auraPunchOk;
 
 		trace('[STATEPHYS] ==== ${ok ? "PASS ✓" : "FAIL ✗"} '
 			+ '(seq=$seqOk input=$inputOk dmg=$damageOk claim=$claimOk '
@@ -3064,6 +3065,52 @@ class StatePhysicsTest {
 		ok = ok && exited;
 		if( !ok ) trace('[STATEPHYS] FAIL dashGrab: land=$land(wx=${f.wx} exp=${vic.wx - 50},wy=${f.wy} exp=${vic.wy}) slide=$slide(dx=${f.wx - px}) exit=$exited(aid=${f.actionId},tick=${f.animTick})');
 		return report('167 冲刺抓: 瞬移贴锚 0.5px + 衰减突进不滑行', ok);
+	}
+
+	/** 187 冲刺翻滚撞墙 (さわぐち技 0x35 → 奔跑 A, case 0xBB L33135-33171): 提交组 +392=1 (L12885);
+	 *  tick1 +352=0、+348=-500-+436(入招奔跑tick, L11316)、|2·+372|<|+348| → +348=-|2·+372|、+360=30;
+	 *  无计时出口 (transitionTick=-1) — 空中落地走 C default (17814-17829) → 13, +372 保留滑入收招 */
+	static function testRollCrashVelocity():Bool {
+		var ok = true;
+		function mkf(b:Battle, runTick:Int, vx:Int):Fighter {
+			var f = new Fighter();
+			f.specials = [0x35];
+			f.actionId = Aids.RUN;
+			f.subActionId = Aids.RUN;
+			f.facing = 1;
+			f.input = new PlayerInput(0);
+			b.addFighter(f, 0);
+			f.battle = b;
+			f.animTick = runTick; // 奔跑态 +444 → 分派时捕获为 187 的 +436 (L11316)
+			f.velX = vx;
+			f.punchAttack();
+			f.commitState();
+			return f;
+		}
+		// (1) 常规支: vz0=-(500+30)=-530; |2·vx|=610 > 530 → 不钳
+		var b1 = new Battle();
+		var f = mkf(b1, 30, 305);
+		var disp = f.actionId == Aids.RUN_ROLL_CRASH;
+		var air = f.airborne;                                  // +392=1 (提交组 L12885)
+		var vz = f.velZ == -530;                               // +348 = -500 - +436
+		var g = f.gravity == 30 && f.decX == 0;                // +360=30 / +352=0 (滚速不衰减)
+		ok = ok && disp && air && vz && g;
+		// (2) 钳制支: |vz0|=800 > |2·vx|=400 → vz=-400 (慢速小跳)
+		var b2 = new Battle();
+		var f2 = mkf(b2, 300, 200);
+		var clamp = f2.velZ == -400;
+		ok = ok && clamp;
+		// (3) 滞空全程: wz 实际升起 (Y 轴速度), 落地 → 13 且 +372 保留
+		var rose = false;
+		for( i in 0...60 ) {
+			b1.tickBattle();
+			if( f.wz < 0 ) rose = true;
+			if( f.actionId != Aids.RUN_ROLL_CRASH ) break;
+		}
+		var land = f.actionId == Aids.HIT2 && f.velX > 0 && f.velX <= 305; // +372 保留 (落地后 13 态摩擦已开始衰减)
+		ok = ok && rose && land;
+		if( !ok ) trace('[STATEPHYS] FAIL rollCrash: disp=$disp air=$air vz=$vz(${f2.velZ}) g=$g clamp=$clamp rose=$rose land=$land(aid=${f.actionId})');
+		return report('187 冲刺翻滚: 腾空 vz=-500-跑tick(2·vx钳)/g30/落地13保速', ok);
 	}
 
 	/** 91/162 オーラパンチ (さおとめ 0x14): 档位阈 37/75/113 + 帧/库分支 + 满蓄必中 + 粒子朝向 (L30382-30560) */

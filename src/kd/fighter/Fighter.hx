@@ -2157,6 +2157,9 @@ class Fighter {
 					if( end > 0 && animTick >= end )
 						setState(SeqTable.transitionNext(actionId, airborne, bossType));
 				}
+			case Aids.RUN_ROLL_CRASH: // 187 (33169-33171): +444%4==0 → Karaburi(dword_4B9A08) 滚转 SE;
+				//   帧 +204=444/4%6+239 由 seq 循环驱动; 无计时出口 (transitionTick=-1) — 落地走 landDispatch → 13
+				if( animTick % 4 == 0 ) kd.res.SoundBank.playSe("Karaburi");
 			case Aids.VICTORY: // 81 胜利姿势 (sub_4097FE case 0x51 L15873-16240): 帧梯按体格/流派, 定格无出口;
 				// 音效: 美铃 tick4 Tsukitobasi, 其余 tick8 (TY4 tick12) Hit02; 输入使能由提交器 default 全清 (12976-12982);
 				// 体格映射: switch(+188) — 1=美铃梯, 2/3 各有专用梯 (15912-15978), 仅 default(0/≥4) 走 type 流派支
@@ -4458,6 +4461,14 @@ class Fighter {
 				}
 			case Aids.POUND_KICK, Aids.POUND_PUNCH: // 132/133 落地 → 12 (default L17719-17731, 无专案)
 				setState(Aids.HIT1);
+			case Aids.RUN_ROLL_CRASH: // 187 落地走 C default (17814-17829): +432=13,
+				//   清 +352/+356/+348/+360 — 保留 +372/+344 滚速滑入收招 (旧 default 支连 vx 一并清)
+				decX = 0;
+				decY = 0;
+				velZ = 0;
+				gravity = 0;
+				airborne = false;
+				setState(Aids.HIT2);
 			case Aids.HELD_GROUND:
 				// C L17615-17622: +304!=0 && +324==1 && +428==60 → +432=44 + +304=0 (wz 已由通用钳制贴到自身地面 −v100)
 				if( stateArg1 == 1 ) heldBy = null;
@@ -4514,6 +4525,7 @@ class Fighter {
 			     Aids.MACH_PUNCH, Aids.YAMADA_FLASH, Aids.YAMADA_STRIKE, Aids.MORPH,
 			     Aids.STUN_BURST, // 96 入场无 SE, t15=Special18 (31735)
 			     Aids.RUN_KICK,   // 125 tick1 SE 按流派: TY3=Karaburi(4B9A08) 余=Sliding(4B9A18) (27085/27145 区)
+			     Aids.RUN_ROLL_CRASH, // 187 tick1 无 SE — 滚转音每 +444%4==0 (33169) 由 tickState 播
 			     Aids.FACE_GRAB:
 				true;
 			default: false;
@@ -6149,6 +6161,17 @@ class Fighter {
 					// +400: 默认 0 — 仅 ++238≤1 && 技0x86(くうちゅうさっぽう) 回写 1 (27095-27098)
 					stateArg2 = (airJumpCt <= 1 && hasSkill(0x86)) ? 1 : 0;
 				}
+			case Aids.RUN_ROLL_CRASH: { // 187 冲刺翻滚撞墙 (0xBB L33135-33168): 提交组 +392=1 (L12885);
+				//   tick1 memset +453/+461、+352=0、+348=-500-+436(|2·+372|<|+348| 时钳 -|2·+372|)、+360=30
+				var vz = -500 - stateArg0;
+				var vx2 = velX < 0 ? -2 * velX : 2 * velX;
+				if( vx2 < -vz ) vz = -vx2;
+				velZ = vz;
+				gravity = 30;
+				decX = 0;
+				airborne = true;
+				if( battle != null ) battle.clearHitMarks(this);
+			}
 			case Aids.RYUBI_KICK: // 154 りゅうびらんぷうきゃく (0x0B): 空中低重力滞空旋风 (29759-29825)
 				velX = 0;
 				velY = 0;
