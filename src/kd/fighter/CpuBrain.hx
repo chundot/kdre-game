@@ -31,7 +31,7 @@ class CpuBrain {
 	public var fighter:Fighter;
 
 	// AI 块 (§7.2) 等价字段
-	public var mode:Int = 0;      // +8 意图: 0 空闲 / 2 接近 / 3 捡武器 / 4 捡道具 / 6 举起邀请 / 7 抱住邀请 / 8 发起者等待
+	public var mode:Int = 0;      // +8 意图: 0 空闲 / 2 接近 / 3 捡武器 / 4 捡道具 / 6 举起邀请 / 7 抱住邀请 / 8 发起者等待 (C sub_4210E3 同号)
 	var target:Null<Fighter>;     // +124 焦点目标 (非逐 tick 重选, 决策节拍刷新)
 	public var combineFocus:Null<Fighter> = null; // AI+128 合体邀请对象 (sub_46622B)
 	public var combineTimer:Int = 0;              // AI+132 邀请剩余 tick (C 写 600)
@@ -51,6 +51,7 @@ class CpuBrain {
 	var holdABLeft:Int = 0;       // +155/156: A+B 按住剩余 tick (3=短 8=长)
 	var dashCooldown:Int = 0;     // 冲刺攻击后摇 (原版由相位寄存器清零节流)
 	var dashLatchT:Int = 0;       // +84→+416==255 闩保持窗 (≤10t 松开期, C L10638-10688)
+	var jumpPursuit:Bool = false; // 跳跃追击意图 (复刻扩: 远距+跳跃技时空中续按 AB 出跳攻; C 无独立模式, 不入 mode — 6/7/8 是合体邀请专用)
 	var walkAnchor:Float = 0;     // 卡住检测锚点
 	var walkTicks:Int = 0;
 	var stuckTicks:Int = 0;       // 脱困动作剩余 tick (§7.4-6 卡住复位近似: 跳越障/纵向绕行)
@@ -81,14 +82,36 @@ class CpuBrain {
 	var pfPendAge = 0;               // 起跳未离地的超时 (输入被抢时丢弃)
 	var pfLastDst = -1;              // 上次成功回溯的目标格 (C sub_4219B1 不可达时保留旧转向点语义)
 
-	/** AID 10/11 时 +412=0, 摇杆不改朝向 (sub_409273 12809-12818)。AI 从不写 +424。 */
+	/** +412 摇杆换向使能白名单 (sub_409273 L12786-12908 + 态内写点):
+	 *  恒 1 = {3,4,5,6,7,8,12,13,51,56,162}; tick 门 = 50(t≥5), 91/92/163(t≥1);
+	 *  其余 AID 提交即 +412=0 — 投技/持人/倒地等态 AI 摇杆不得换向
+	 *  (AI 从不写 +424; faceToward 仅模拟 "v61→+424 镜像" 的允许窗口) */
 	inline function facingLocked():Bool {
 		var a = fighter.actionId;
-		return a == Aids.RUN || a == Aids.LAND;
+		return switch( a ) {
+			case Aids.IDLE, Aids.IDLE_WINK, Aids.IDLE_LOOK, Aids.WALK,
+			     Aids.TAKEOFF, Aids.DASH, Aids.HIT1, Aids.HIT2,
+			     Aids.GRAB2, Aids.HOLD_CARRY, Aids.AURA_PUNCH_RELEASE,
+			     Aids.AURA_PUNCH_CHARGE, Aids.CHARGE_PUNCH_CHARGE,
+			     Aids.CHARGE_PUNCH_RELEASE: false;
+			case Aids.GRAB1: fighter.animTick < 5;
+			default: true;
+		}
 	}
 
 	inline function faceToward(dir:Float) {
 		if( dir != 0 && !facingLocked() ) fighter.facing = dir > 0 ? 1 : -1;
+	}
+
+	/** C L19394-19429 走近抓投门: mode∈{0,4}(外链 mode≠2、否决 mode≠3) ∧ +396 行走态
+	 *  ∧ |Δx|<1600 ∧ |Δy|<500 ∧ Δz==0 ∧ rand()%99<50 (~50%/tick 固定, 无 counter/grabPref)。
+	 *  距离/纵深带由调用点门控 (死区支 4..10px / 中带支 4..16px 同为 C [400,1600) 窗)。 */
+	inline function canActiveGrab(t:Fighter):Bool {
+		var f = fighter;
+		return (mode == 0 || mode == 4)
+			&& f.actionId >= Aids.IDLE && f.actionId <= Aids.WALK
+			&& t.wz == f.wz
+			&& Rnd.n(99) < 50;
 	}
 
 	/** C 19400-19482: |Δy|>5px 且 |Δx|≤24px 不写 +141, 先走纵深, 避免 sign(Δx) 每 tick 翻转。 */
@@ -226,7 +249,7 @@ class CpuBrain {
 			|| fighter.actionId == Aids.HELD_BEHIND || fighter.actionId == Aids.HELD_SIDE2 ) {
 			if( holdABLeft > 0 ) holdABLeft--; // 冲刺按住计时照常递减 (不写键 — 倒地期只输出方向)
 			var t = target;
-			if( t == null || t.gone() ) { t = nearestEnemy(); if( t != null ) target = t; }
+			if( t == null || t.actionId == Aids.DEAD_GONE ) { t = pickTarget(); if( t != null ) target = t; }
 			if( t != null ) {
 				var wp2 = pathStep(t.x, t.y);
 				var exX = 0, exY = 0;
@@ -250,17 +273,19 @@ class CpuBrain {
 		if( holdABLeft > 0 ) {
 			holdABLeft--;
 			inp.aDown = inp.bDown = true;
-			if( !fighter.airborne || mode == 6 ) {
+			if( !fighter.airborne || jumpPursuit ) {
 				inp.pressedA = inp.pressedB = true;
 			}
 			setJoystickToward(inp, fighter.facing);
 		}
-		if( !picking ) standoffTick(inp);
+		// C L19033-19047: 对峙防御块每 tick 求值, 凌驾 mode3 捡武器意图 —
+		// 敌意念拳威胁时守卫, 不因 picking 跳过 (威胁下捡武器键另有 cDown 抑制)
+		standoffTick(inp);
 		// 目标状态反应 (§7.4-1: 各分支命中即 return, 跳过余下流程)
-		// 目标有效性 = !gone() (+177 语义, 非 hp): 站立死亡尸 (hp0 但 AID 3/4/+177=0) 原版
-		// AI 仍可索敌打倒送入 44→78/79 (39333 hp 门只用于追打倒地者; 命中扫描无 hp 门)
+		// 目标有效性 = C L18910: +128 存在且 +428!=80 — 78/79 尸身仍是合法目标
+		// (站立死亡尸 hp0/AID3-4 更可打; 39333 hp 门只用于追打倒地者; 命中扫描无 hp 门)
 		// 模式 3 粘住捡武器: 不因倒地/抓持反应改去进攻
-		if( !picking && target != null && !target.gone() && targetReaction(inp) ) return;
+		if( !picking && target != null && target.actionId != Aids.DEAD_GONE && targetReaction(inp) ) return;
 		// 卡住检测 (§7.4-6 近似): 摇杆持续 50 tick 位移 <3px = 被地形挡住 → 跳越障或纵向绕行
 		if( walkTicks > 0 ) {
 			walkTicks++;
@@ -418,16 +443,18 @@ class CpuBrain {
 
 	/** 决策 (§7.4-2/3/4): 刷新目标/模式/攻击意图 — 摇杆在 navigate 逐 tick 落地 */
 	function decide() {
-		target = nearestEnemy();
+		target = pickTarget();
 		var f = fighter;
 		targetItem = null;
 		// 已持械/持人: 不进捡取意图 (空手模式 3/4)
+		jumpPursuit = false;
 		if( f.holdWeapon || f.holding != null ) {
 			targetWeapon = null;
 			if( target == null ) { mode = 0; return; }
 			var adx = Math.abs(target.x - f.x);
 			var hasJumpSkill = f.hasSkill(6) || f.hasSkill(7) || f.hasSkill(8) || f.hasSkill(43);
-			mode = adx > 100 && hasJumpSkill && Rnd.chance(0.15) ? 6 : 2;
+			jumpPursuit = adx > 100 && hasJumpSkill && Rnd.chance(0.15);
+			mode = 2;
 			return;
 		}
 		// 模式 3: C L18977-18997 redecide 时 rand%100<+86 且非 Boss 才尝试捡;
@@ -449,7 +476,8 @@ class CpuBrain {
 		var dx = target.x - f.x;
 		var dist = Math.abs(dx);
 		var hasJumpSkill = f.hasSkill(6) || f.hasSkill(7) || f.hasSkill(8) || f.hasSkill(43);
-		mode = dist > 100 && hasJumpSkill && Rnd.chance(0.15) ? 6 : 2;
+		jumpPursuit = dist > 100 && hasJumpSkill && Rnd.chance(0.15);
+		mode = 2;
 	}
 
 	/** C L18977: 非 Boss、空手、rand%100<攻击性, 且 shouldPreferWeapon. 成功则锁定 150..449 tick. */
@@ -578,8 +606,9 @@ class CpuBrain {
 					// 同主分支: 转向点 X 距离才是可跑直道 — 近转向不冲 (防过冲弹跳)
 					var runRoomI = wpi != null ? Math.abs(wpi.cx - pfSrcCx) * 8 : idist;
 					if( !itemHigher && runRoomI > 40 && Rnd.chance(0.25) ) { inp.dashed = true; inp.dashLatched = true; dashLatchT = 10; }
-				} else if( !itemHigher ) {
-					// 到达道具处，输入拾取 (原版: 奔跑按C, 通常按A)
+				} else if( !itemHigher && !inp.cDown ) {
+					// 到达道具处，输入拾取 (原版: 奔跑按C, 通常按A);
+					// cDown 已被对峙防御写 → 不写 A, 否则 A+C 复合成抓投抢走防御
 					if( f.actionId == Aids.RUN ) { inp.pressedC = true; inp.cDown = true; }
 					else { inp.pressedA = true; inp.aDown = true; }
 				}
@@ -589,10 +618,11 @@ class CpuBrain {
 
 		var t = target;
 		if( t == null || t.gone() ) return;
-		// C L18945-18956: 接近模式 (*a1==2) 在自身无敌、或目标进入 {91,92,94,82}
+		// C L18945-18956: 接近模式 (*a1==2) 在自身无敌、或目标进入 {92,94,82}
 		// (蓄力/合体/やまだ蓄力系) 时 *a1=0 退出 — 不再向目标推杆, 原地对峙;
-		// 复刻 mode0/2 共用接近驱动 → 直接不发摇杆, 防御由 standoffTick 的 cDown 承担
-		if( f.invuln > 0 || t.actionId == Aids.AURA_PUNCH_CHARGE || t.actionId == Aids.CHARGE_PUNCH_CHARGE
+		// 敌 91 意念拳除外: C 冲断支 (19580-19614) 异队普通体格直线冲向目标抢打断
+		// — 91 走正常接近+攻击分派 (<37 可打断), 威胁窗仍由 standoffTick 举盾
+		if( f.invuln > 0 || t.actionId == Aids.CHARGE_PUNCH_CHARGE
 			|| t.actionId == Aids.YAMADA_FLASH || t.actionId == Aids.COMBINE_WAIT ) return;
 		var dx = t.x - f.x;
 		var dist = Math.abs(dx);
@@ -799,14 +829,11 @@ class CpuBrain {
 					}
 				}
 			}
-			if( mode != 3 && dist >= 4 ) {
-				var closeCounter = t.hasSkill(0x14) || t.hasSkill(0x15) || t.hasSkill(0x22);
-				if( (closeCounter && Rnd.chance(0.5)) || (!closeCounter && r2 * 100 < grabPref) ) {
-					inp.pressedA = true;
-					inp.aDown = true;
-					inp.cDown = true;
-					return;
-				}
+			if( dist >= 4 && canActiveGrab(t) ) {
+				inp.pressedA = true;
+				inp.aDown = true;
+				inp.cDown = true;
+				return;
 			}
 			if( r2 * 100 < aggression + 30 ) {
 				if( Rnd.chance(punchPref / 100.0) ) inp.pressedA = true;
@@ -814,17 +841,14 @@ class CpuBrain {
 			}
 			return;
 		}
-		// 走近抓投 A+C (19427-19429: mode≠3, 400≤|Δx|<1600, |Δy|<500;
-		// 目标有反击技时 50%/tick; 无反击技分支为复刻设计值 grabPref)
-		if( mode != 3 && dist >= 4 && dist < 16 ) {
-			var counter = t.hasSkill(0x14) || t.hasSkill(0x15) || t.hasSkill(0x22);
-			if( (counter && Rnd.chance(0.5)) || (!counter && r2 * 100 < grabPref) ) {
-				setJoystickToward(inp, toward);
-				inp.pressedA = true;
-				inp.aDown = true;
-				inp.cDown = true;
-				return;
-			}
+		// 走近抓投 A+C (19427-19429: mode∈{0,4}, 行走态, 400≤|Δx|<1600, |Δy|<500,
+		// Δz==0, rand%99<50 固定 ~50%/tick — C 无 counter/grabPref 分支)
+		if( dist >= 4 && dist < 16 && canActiveGrab(t) ) {
+			setJoystickToward(inp, toward);
+			inp.pressedA = true;
+			inp.aDown = true;
+			inp.cDown = true;
+			return;
 		}
 		if( r2 * 100 < aggression + 30 ) {
 			if( toward != 0 ) faceToward(toward);
@@ -902,9 +926,12 @@ class CpuBrain {
 			if( inApproach && !weaponHigher ) { inp.cDown = true; inp.pressedC = true; }
 			return;
 		}
-		if( inApproach && !weaponHigher ) {
+		// 拾取键臂只在拾取窗内按 (CPU aDown 电平 → tryPickup L3094): C +153 在道具处
+		// 单点写 — 接近段持续按住会喂满蓄力门 (aHoldTicks>=5 → 技0x14/0x15 误触发 91/92);
+		// cDown 已被对峙防御写 → 不写 A, 否则 A+C 复合成抓投抢走防御
+		if( !inp.cDown && !weaponHigher && inPickup ) {
 			inp.aDown = true;
-			if( inPickup ) inp.pressedA = true;
+			inp.pressedA = true;
 		}
 		if( steerXw ) {
 			faceToward(axW);
@@ -1352,6 +1379,7 @@ class CpuBrain {
 		combineFocus = leader;
 		combineKind = kind;
 		combineTimer = 600;
+		jumpPursuit = false;
 		mode = kind == 1 ? 6 : 7;
 	}
 
@@ -1360,6 +1388,7 @@ class CpuBrain {
 		combineFocus = partner;
 		combineKind = kind;
 		combineTimer = 600;
+		jumpPursuit = false;
 		mode = kind == 1 ? 8 : 7;
 	}
 
@@ -1405,10 +1434,23 @@ class CpuBrain {
 		var toward = dx > 0 ? 1 : (dx < 0 ? -1 : 0);
 
 		if( mode == 6 ) {
-			// 举起: 走近发起者, 近距挂 +292 头顶 (复用 sub_417780; C mode6 本是跳攻, 结对按邀请语义)
+			// 举起: 走近发起者, 近距挂 +292 头顶 (复用 sub_417780)
 			if( adx <= 1600 && Math.abs(dy) <= 500 && Math.abs(dz) <= 800 && !f.airborne && !t.airborne ) {
 				if( f.battle != null ) f.battle.startCombineLift(t, f);
 				return;
+			}
+			// C L19324-19359 mode6 专属: 落点预测 (self + vel×airTicks) 距邀请者 <4px/≤5px
+			// → +147=2 满跳接近 (跳上肩); 近距清杆防漂移
+			if( !f.airborne && !f.isDown() ) {
+				var airT = Std.int(-f.jumpVz() / 15) - 7;
+				var lx = f.wx + f.velX * airT;
+				var ly = f.wy + f.velY * airT;
+				if( Math.abs(lx - t.wx) < 400 && Math.abs(ly - t.wy) <= 500 && jumpLandsOk() ) {
+					if( adx < 400 ) { inp.left = inp.right = false; }
+					if( Math.abs(dy) < 500 ) { inp.up = inp.down = false; }
+					inp.pressedA = inp.pressedB = inp.aDown = inp.bDown = true;
+					return;
+				}
 			}
 			// 条件未齐 (高度差/纵深/空中) 时只横移不挤压: 贴近后 dx 变号会逐 tick 换向乱动
 			if( adx > 1600 && toward != 0 ) {
@@ -1422,11 +1464,19 @@ class CpuBrain {
 		}
 
 		if( mode == 8 ) {
+			// C L19245+: 发起者同样向接应者走位 (mode8 无 80px 距离门 — 恒进方向支);
+			// 上肩由对方 mode6 完成, 本侧只管走近 + 对齐纵深
 			if( t.carriedBy == f || f.holdPartner == t ) {
 				clearCombineInvite();
 				return;
 			}
-			if( toward != 0 && adx > 100 ) faceToward(toward);
+			if( toward != 0 ) {
+				faceToward(toward);
+				setJoystickToward(inp, toward);
+			}
+			if( Math.abs(dy) > 500 ) {
+				if( dy > 0 ) inp.down = true else inp.up = true;
+			}
 			return;
 		}
 
@@ -1447,17 +1497,22 @@ class CpuBrain {
 		}
 	}
 
-	function nearestEnemy():Null<Fighter> {
-		var best:Fighter = null;
-		var bd = 1e9;
-		for( f in fighter.battle.fighters ) {
-			if( f == fighter || f.gone() ) continue;
-			// +253 (L50507-50509): 目标 +253≠0 越队索敌 (弹体受害视作敌对); +253==2 且有队 → 永不索敌
-			if( f.team != 0 && f.teamHit == 2 ) continue;
-			if( f.team == fighter.team && f.teamHit == 0 && !fighter.battle.friendlyFire ) continue;
-			var d = Math.abs(f.x - fighter.x);
-			if( d < bd ) { bd = d; best = f; }
+	/** sub_41B465 (L19826-19871): 随机挑非己队组 → 组内随机成员 — C 无最近索敌;
+	 *  有效性 = 槽位存在且 +428!=80 (78/79 尸身仍可选 — AI 会走近抬尸);
+	 *  己队组无条件跳过 (与友好火力开关无关 — FF 只影响命中判定, 不影响索敌)。 */
+	function pickTarget():Null<Fighter> {
+		var f = fighter;
+		if( f.battle == null ) return null;
+		var groups = new Map<Int, Array<Fighter>>();
+		var keys = new Array<Int>();
+		for( t in f.battle.fighters ) {
+			if( t == f || t.team == f.team || t.actionId == Aids.DEAD_GONE ) continue;
+			var arr = groups.get(t.team);
+			if( arr == null ) { arr = []; groups.set(t.team, arr); keys.push(t.team); }
+			arr.push(t);
 		}
-		return best;
+		if( keys.length == 0 ) return null;
+		var m = groups.get(keys[Rnd.n(keys.length)]);
+		return m[Rnd.n(m.length)];
 	}
 }

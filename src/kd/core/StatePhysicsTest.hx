@@ -1119,8 +1119,11 @@ class StatePhysicsTest {
 		var bounced2 = f.tryLandBounce(0);
 		okElbow = okElbow && !bounced2;
 		f.landDispatch();
+		// 分派不清 +436 (C 17743-17749 只读不写): pending 窗口 (旧 AID + arg≠0) 渲染侧二次
+		// resolveFrame 仍须给反弹帧 6 — 清 0 会闪一帧攻击姿势 54 (落地肘击闪帧根因)
+		okElbow = okElbow && f.resolveFrame() == 6;
 		f.commitState();
-		okElbow = okElbow && f.actionId == Aids.HIT2 && f.stateArg0 == 0;
+		okElbow = okElbow && f.actionId == Aids.HIT2;
 
 		// 2. 测试特技 8: ジャンプギロチン (Jump Guillotine)
 		f.specials = [8];
@@ -1142,8 +1145,9 @@ class StatePhysicsTest {
 		var bG2 = f.tryLandBounce(0);
 		okGuillotine = okGuillotine && !bG2;
 		f.landDispatch();
+		okGuillotine = okGuillotine && f.resolveFrame() == 6; // pending 窗口同肘击: 渲染重解析不得闪攻击帧 67
 		f.commitState();
-		okGuillotine = okGuillotine && f.actionId == Aids.IDLE && f.stateArg0 == 0;
+		okGuillotine = okGuillotine && f.actionId == Aids.IDLE;
 
 		return report('跳跃下落特技 8(断头台)与 9(肘击)触发、帧机、首触反弹与二次落地', okElbow && okGuillotine);
 	}
@@ -1513,7 +1517,7 @@ class StatePhysicsTest {
 		atk.input.down = true;
 		atk.punchAttack();
 		atk.commitState();
-		var ok179 = atk.actionId == Aids.SELF_TORPEDO && atk.velX == 400;
+		var ok179 = atk.actionId == Aids.SELF_TORPEDO && atk.velX == 404; // 入场 ±400 + tick1 +340=4 驱动 (31620-31629)
 
 		return report('冲刺铁头槌(164)前4帧跳取消、空中手刀(159/161)与自身鱼雷(179)',
 			ok164Trigger && ok164Cancel && ok159 && ok161 && ok179);
@@ -1788,10 +1792,11 @@ class StatePhysicsTest {
 		clearNav(p1.f, p1.brain);
 		p1.brain.navigate(p1.f.input);
 		var steerOk = p1.f.facing == 1 && p1.f.input.right == true && p1.f.input.pressedA == false;
-		p1.f.wx = 8000; // 20px: 7 格窗内但 >8px 拾取扫描 — 必须边走边按 A 电平
+		p1.f.wx = 8000; // 20px: 7 格窗内但 >8px 拾取扫描 — 走但不按 A (C +153 在道具处单点写;
+		// 接近段持续 aDown 会喂满蓄力门 aHoldTicks>=5 → 技0x14/0x15 误触发 91/92)
 		clearNav(p1.f, p1.brain);
 		p1.brain.navigate(p1.f.input);
-		var stillWalkOk = p1.f.input.right == true && p1.f.input.aDown == true
+		var stillWalkOk = p1.f.input.right == true && p1.f.input.aDown == false
 			&& p1.f.input.pressedA == false;
 
 		// 20px 实 tick: 不得原地出拳/不得捡到 (扫描 8px)

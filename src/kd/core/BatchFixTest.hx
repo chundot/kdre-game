@@ -262,6 +262,180 @@ class BatchFixTest {
 			check("火球弹与投掷者碰撞不伤及投掷者自身", kunio.hp == initHp);
 		}
 
+		// 10b. 93→111→169 真实转换链: +304 须在 169 tick1 才被消费清零 (C L31277-31289 次序)
+		// 旧码在 111 转换 tick 先清 heldBy → 169 入场读不到投掷者 → +453 封锁与 +316 归属全丢,
+		// 弹体可回打投掷者 (用户实机报告: 国夫被自己火球击飞)
+		{
+			var b = new Battle();
+			b.map = map;
+			b.friendlyFire = false;
+			var kunio = new Fighter();
+			kunio.battle = b; kunio.team = 0; kunio.hp = 100;
+			kunio.setStateHard(Aids.THROW_SPIKE);
+			kunio.stateArg0 = 1; kunio.facing = 1; // 93 +436=1 释放相位 (31222-31228 门)
+			kunio.wx = 10000; kunio.wy = 10000; kunio.wz = 0;
+			var victim = new Fighter();
+			victim.battle = b; victim.team = 1; victim.hp = 100;
+			victim.setStateHard(Aids.VICTIM_SPIKE);
+			victim.heldBy = kunio;
+			victim.animTick = 20;
+			victim.wx = 10000; victim.wy = 10000; victim.wz = 0;
+			var third = new Fighter();
+			third.battle = b; third.team = 2; third.hp = 100;
+			third.setStateHard(Aids.IDLE); // 常态受击框需 resolveFrame
+			third.wx = 10000; third.wy = 10000; third.wz = 0;
+			b.fighters = [kunio, victim, third];
+
+			@:privateAccess victim.tickState(); // 111 检测 93+arg1 → 提交 169 (heldBy 不再先清)
+			victim.commitState();               // 链式提交: 169 tick1 同 tick 补跑
+			check("111→169 链式提交后弹体入 BODY_PROJECTILE", victim.actionId == Aids.BODY_PROJECTILE);
+			check("169 入场 +316=+304 捕获投掷者归属", victim.throwFrom == kunio);
+			check("169 入场 +304=0 解绑", victim.heldBy == null);
+			check("169 入场弹体初速 ±700 水平 + 700 下砸", victim.velX == 700 && victim.velZ == 700);
+
+			// 冻结三者于同点, 去掉飞行位移 — 纯测 +453 封锁对扫描的效力
+			victim.velX = 0; victim.velZ = 0; victim.wz = 0;
+			var kunioHp = kunio.hp;
+			var thirdHp = third.hp;
+			@:privateAccess b.detectAttacks();
+			check("弹体扫描跳过投掷者 (+453[攻槽]=-1)", kunio.hp == kunioHp);
+			check("弹体对同点第三方照常命中 (封锁仅定向)", third.hp < thirdHp);
+		}
+
+		// 10c. 人体鱼雷 (0x24 くまだ 举投B): 释放 +453[投掷者]=-1 封锁 + 落地贴地滑行不退出
+		// (sub_417173 L18068-18126 释放链 / 0xB2 tick L31593-31612 / 落地组 L17738-17750)
+		{
+			var b = new Battle();
+			b.map = map;
+			var kumada = new Fighter();
+			kumada.battle = b; kumada.team = 0; kumada.hp = 100; kumada.thw = 60;
+			kumada.specials = [0x24]; // にんげんぎょらい
+			kumada.facing = 1;
+			kumada.setStateHard(Aids.IDLE);
+			var vic = new Fighter();
+			vic.battle = b; vic.team = 1; vic.hp = 100; vic.defense = 40;
+			vic.setStateHard(Aids.HELD_SIDE); // 45 被举俯卧
+			vic.wx = 10000; vic.wy = 10000; vic.wz = 0;
+			var third = new Fighter();
+			third.battle = b; third.team = 1; third.hp = 100;
+			third.setStateHard(Aids.IDLE);
+			third.wx = 20000; third.wy = 10000; third.wz = 0;
+			b.fighters = [kumada, vic, third];
+			kumada.holdPartner = vic; vic.carriedBy = kumada; vic.heldBy = kumada;
+
+			@:privateAccess kumada.releaseThrow(true); // B 释放 → 0x24 → 178
+			check("0x24 举投B → 受害 178 人体鱼雷", vic.actionId == Aids.HUMAN_TORPEDO);
+			check("178 释放初速 ±150/-340/g30", vic.velX == 150 && vic.velZ == -340 && vic.gravity == 30);
+			check("178 +316=投掷者 + +424=投掷者朝向", vic.throwFrom == kumada && vic.facing == 1);
+			check("178 +242=投掷者投/2 (压缩)", vic.throwDmg == Fighter.compressThrow(30));
+			check("178 +240=(投掷者投+受害防)/2", vic.projAtk == Std.int((kumada.thw + vic.defVal()) / 2));
+			@:privateAccess check("178 +453[投掷者槽]=-1 封锁", !b.claimHit(vic, kumada));
+			@:privateAccess check("178 对第三方仍可命中", b.claimHit(vic, third));
+
+			// 落地 → 贴地保持态 (不进 44/45/13), velX 保留; 每 tick +4 驱动加速
+			vic.wz = 0; vic.airborne = true; vic.velZ = 100;
+			vic.landDispatch();
+			check("178 落地贴地保持 (不入倒地组)", vic.actionId == Aids.HUMAN_TORPEDO && !vic.airborne && vic.velX == 150);
+			var vBefore = vic.velX;
+			@:privateAccess vic.tickState();
+			check("178 着地 +340=±4 驱动微加速", vic.velX == vBefore + 4);
+			check("178 帧 F162/163 每 4t 交替", vic.frameOverride == 162 + (Std.int((vic.animTick - 1) / 4) % 2));
+			// 周期 memset 相位: t>8&&t%8==0 → {16,24,..} (非 (t-1)%8==0 的 1/9/17)
+			vic.animTick = 9;  check("178 t9 不触发周期 memset", !@:privateAccess b.isMemsetTick(vic));
+			vic.animTick = 16; check("178 t16 触发周期 memset", @:privateAccess b.isMemsetTick(vic));
+
+			// 对照: 无 0x24 → 138 支同样封锁投掷者 (C +304 留存扫描跳过等效)
+			var kuma2 = new Fighter();
+			kuma2.battle = b; kuma2.team = 0; kuma2.hp = 100; kuma2.thw = 60; kuma2.facing = 1;
+			kuma2.setStateHard(Aids.IDLE);
+			var vic2 = new Fighter();
+			vic2.battle = b; vic2.team = 1; vic2.hp = 100;
+			vic2.setStateHard(Aids.HELD_SIDE);
+			b.fighters.push(kuma2); b.fighters.push(vic2);
+			kuma2.holdPartner = vic2; vic2.carriedBy = kuma2; vic2.heldBy = kuma2;
+			@:privateAccess kuma2.releaseThrow(true);
+			check("无 0x24 举投B → 受害 138", vic2.actionId == 138);
+			check("138 释放初速 ±250/-340/g25", vic2.velX == 250 && vic2.velZ == -340 && vic2.gravity == 25);
+			@:privateAccess check("138 同样封锁投掷者", !b.claimHit(vic2, kuma2));
+		}
+
+		// 10d. 冲刺跳取消门 (sub_402C05 +400): {125,126,131,166} 全程 / 97·164 仅 t≤4 /
+		// TY3-125 需技0x86(++238≤1) / 179 着地可跳
+		{
+			var b2 = new Battle();
+			b2.map = map;
+			var mk = function(aid:Int, specials:Array<Int>, ty:Int):Fighter {
+				var f = new Fighter();
+				f.battle = b2;
+				f.specials = specials; f.type = ty; f.hp = 100;
+				f.input = new PlayerInput(0);
+				f.setState(aid); // 走提交链: onEnterState+applyStrikeEntry 入场逻辑须生效 (setStateHard 是旁路)
+				f.commitState();
+				return f;
+			};
+			var pressAB = function(f:Fighter) {
+				f.input.pressedA = true; f.input.bDown = true;
+				f.input.pressedB = false; f.input.aDown = false;
+			};
+			// TY3-125 无技: 跳取消被拒 (stateArg2=0)
+			var j1 = mk(Aids.RUN_KICK, [], 3);
+			check("TY3-125 入场 vz=-400/g30 低跳滑踢", j1.velZ == -400 && j1.gravity == 30 && j1.airborne);
+			check("TY3-125 入场 ++238=1", j1.airJumpCt == 1);
+			pressAB(j1);
+			@:privateAccess j1.tryDashJumpCancel();
+			check("TY3-125 无技0x86 跳取消被拒", j1.actionId == Aids.RUN_KICK);
+			// TY3-125 有技: 可跳
+			var j2 = mk(Aids.RUN_KICK, [0x86], 3);
+			pressAB(j2);
+			@:privateAccess j2.tryDashJumpCancel();
+			j2.commitState();
+			check("TY3-125 技0x86 可跳取消 → 8", j2.actionId == Aids.DASH);
+			// 非 TY3 的 125 全程可跳
+			var j3 = mk(Aids.RUN_KICK, [], 0);
+			j3.animTick = 20;
+			pressAB(j3);
+			@:privateAccess j3.tryDashJumpCancel();
+			j3.commitState();
+			check("TY0-125 全程可跳取消", j3.actionId == Aids.DASH);
+			// 131 冲刺跳踢可跳 (C 提交组 +400=1)
+			var j4 = mk(Aids.AIR_DASH_KICK, [], 0);
+			pressAB(j4);
+			@:privateAccess j4.tryDashJumpCancel();
+			j4.commitState();
+			check("131 空中冲刺踢可跳取消", j4.actionId == Aids.DASH);
+			// 97: t≤4 窗 / t>4 拒
+			var j5 = mk(Aids.BOSS_COMBO, [], 0);
+			j5.animTick = 5;
+			pressAB(j5);
+			@:privateAccess j5.tryDashJumpCancel();
+			check("97 t>4 跳取消被拒", j5.actionId == Aids.BOSS_COMBO);
+			j5.animTick = 3;
+			pressAB(j5);
+			@:privateAccess j5.tryDashJumpCancel();
+			j5.commitState();
+			check("97 t≤4 跳取消放行", j5.actionId == Aids.DASH);
+			// 二段跳: 技0x86 + 跳 tick≥8 + airJumpCt==1 → 再跳 → 计数 2 不再使能
+			// (跳门在 tick() 输入分派层 = C sub_402C05 跳支, 非 tickState 计时器)
+			var j6 = mk(Aids.TAKEOFF, [0x86], 0);
+			j6.airborne = true; j6.animTick = 10;
+			pressAB(j6);
+			j6.tick();
+			j6.commitState();
+			check("技0x86 二段跳 (7→8, +238→2)", j6.actionId == Aids.DASH && j6.airJumpCt == 2);
+			j6.animTick = 12;
+			pressAB(j6);
+			j6.tick();
+			j6.commitState();
+			check("三段跳被拒 (+238==2 不再回写 +400)", j6.airJumpCt == 2);
+			// 无技角色无二段跳 (A+B 落回空中拳树, +238 不自增)
+			var j7 = mk(Aids.TAKEOFF, [], 0);
+			j7.airborne = true; j7.animTick = 10;
+			pressAB(j7);
+			j7.tick();
+			j7.commitState();
+			check("无技0x86 无二段跳", j7.airJumpCt == 1 && j7.actionId != Aids.DASH);
+		}
+
 		// 11. 测试柴田快速踩踏(Action 100)与攻击循环
 		{
 			var b = new Battle();
@@ -1185,6 +1359,73 @@ class BatchFixTest {
 			check("意念拳91@40 纵深错位80px: 不举盾", !cGuards(30));
 			en.wy = 0; cpu.invuln = 30; resetCpu(); cpu.invuln = 30;
 			check("意念拳91@40 自身无敌: 不举盾", !cGuards(30));
+		}
+
+		// 37d. 对峙防御优先级/拾取蓄力事故/朝向锁/主动抓投门
+		//   (C L19033-19047 顶块每 tick 求值 + 拾取 aDown 仅道具处 + +412 白名单 + L19394-19429)
+		{
+			var b3 = new Battle();
+			b3.map = map;
+			var cpu2 = new Fighter();
+			cpu2.battle = b3; cpu2.playerIdx = -1; cpu2.actionId = Aids.GUARD;
+			cpu2.wx = 10000; cpu2.wy = 0; cpu2.wz = 0; cpu2.team = 0;
+			cpu2.input = new PlayerInput(0);
+			var en2 = new Fighter();
+			en2.battle = b3; en2.playerIdx = -1; en2.team = 1;
+			en2.wx = 20000; en2.wy = 0; en2.wz = 0;
+			en2.actionId = Aids.AURA_PUNCH_CHARGE; en2.animTick = 50; // 37..100 同纵深威胁
+			var wp2 = new WeaponEnt(b3);
+			wp2.active = true; wp2.state = WeaponEnt.LIE; wp2.wtype = 0;
+			wp2.x = 10700; wp2.y = 0; wp2.z = 0; // 7px 前躺地 — 拾取窗内且 shouldPreferWeapon → picking
+			b3.fighters = [cpu2, en2]; b3.weapons = [wp2];
+			var brainP = new kd.fighter.CpuBrain(cpu2, 2);
+			@:privateAccess brainP.target = en2;
+			@:privateAccess brainP.decideTimer = 9999; // 防 tick 内 decide() 把 mode3 改回 2
+			brainP.mode = 3; brainP.targetWeapon = wp2;
+			brainP.tick();
+			check("mode3捡武器中敌91@50: 对峙防御不被 picking 跳过", cpu2.input.cDown);
+			check("守卫当tick不写拾取A (防 A+C 复合成抓投)", !cpu2.input.aDown && !cpu2.input.pressedA);
+
+			// 拾取键臂窗口: 接近窗内拾取窗外不按 A (防 aHoldTicks>=5 误蓄力 91/92)
+			en2.actionId = Aids.IDLE; en2.animTick = 0;
+			cpu2.actionId = Aids.IDLE; cpu2.input.cDown = false; cpu2.input.aDown = false;
+			wp2.x = 14000; // 40px 前 — inApproach(≤56px) 内, inPickup(≤8px) 外
+			brainP.tick();
+			check("mode3接近窗非拾取窗: 不按住A (防蓄力门误触发)", !cpu2.input.aDown);
+			wp2.x = 10700; // 7px — 拾取窗内
+			brainP.tick();
+			check("mode3拾取窗内: 按A拾取", cpu2.input.aDown);
+
+			// +412 换向锁白名单
+			cpu2.actionId = Aids.GRAB_MOUNT;   // 57 投技中
+			check("投技57态: facingLocked (+412=0)", @:privateAccess brainP.facingLocked());
+			cpu2.actionId = Aids.THROW_HOLDON; // 58 背后投
+			check("投技58态: facingLocked", @:privateAccess brainP.facingLocked());
+			cpu2.actionId = Aids.HOLD_FRONT;   // 52 持人
+			check("持人52态: facingLocked", @:privateAccess brainP.facingLocked());
+			cpu2.actionId = Aids.IDLE;
+			check("待机态: 可换向", !@:privateAccess brainP.facingLocked());
+			cpu2.actionId = Aids.GRAB1; cpu2.animTick = 3;
+			check("50 tick<5: 锁朝向", @:privateAccess brainP.facingLocked());
+			cpu2.animTick = 6;
+			check("50 tick>=5: 解锁 (+412=1)", !@:privateAccess brainP.facingLocked());
+
+			// 主动抓投门 (C L19394-19429): Δz==0 + mode∈{0,4} + 行走态 + rand%99<50
+			cpu2.actionId = Aids.IDLE; brainP.mode = 0;
+			en2.wz = -300; // 3px 高差
+			check("主动抓投 Δz!=0: 否决", !@:privateAccess brainP.canActiveGrab(en2));
+			en2.wz = 0;
+			brainP.mode = 3;
+			check("主动抓投 mode3: 否决", !@:privateAccess brainP.canActiveGrab(en2));
+			brainP.mode = 2;
+			check("主动抓投 mode2(接近): 否决", !@:privateAccess brainP.canActiveGrab(en2));
+			brainP.mode = 0; cpu2.actionId = Aids.RUN;
+			check("主动抓投 非行走态: 否决", !@:privateAccess brainP.canActiveGrab(en2));
+			cpu2.actionId = Aids.IDLE;
+			var grabHits = 0;
+			for( i in 0...200 ) if( @:privateAccess brainP.canActiveGrab(en2) ) grabHits++;
+			check("主动抓投 合法窗口 ~50%/tick 存在成功", grabHits > 0);
+			check("主动抓投 ~50% 非每次成功 (非永续)", grabHits < 200);
 		}
 
 		// 37b. 寻路网格: 高墙挡路时 BFS 沿斜坡绕行 (C sub_424C9A 出口位 / sub_42142F BFS / sub_4219B1 首步)
@@ -3126,7 +3367,7 @@ class BatchFixTest {
 			cpu.wx = 8000; // 20px: 7 格窗内但 >8px 拾取扫描
 			cpu.input.pressedA = false; cpu.input.aDown = false; cpu.input.right = false;
 			brain.navigate(cpu.input);
-			check("模式 3 在 20px 边走边按 A 电平 (不冻步)", cpu.input.right && cpu.input.aDown && !cpu.input.pressedA);
+			check("模式 3 在 20px 走但不按 A (aDown 仅拾取窗内, 防蓄力门误触发)", cpu.input.right && !cpu.input.aDown && !cpu.input.pressedA);
 			cpu.brain = brain;
 			Battle.inputLock = false;
 			cpu.actionId = Aids.IDLE;
@@ -3309,6 +3550,43 @@ class BatchFixTest {
 			}
 			check("倒地 44 近 X 穿过 tick() 不翻面、不写左右", downFlip == 0 && downSteer == 0 && cpu.facing == 1);
 			kd.core.Config.comboMove = savedCombo;
+		}
+
+		// 70b. 索敌 sub_41B465: 随机非己队组→组内随机成员 (非最近索敌); 己队无条件跳过 (含 FF);
+		//      有效性 = +428!=80 — 78/79 尸身仍可选
+		{
+			var b = new Battle();
+			var cpu = new Fighter();
+			cpu.actionId = Aids.IDLE;
+			cpu.input = new PlayerInput(0);
+			b.addFighter(cpu, 0);
+			var mate = new Fighter();
+			mate.actionId = Aids.IDLE;
+			b.addFighter(mate, 0); // 同队 — 永不入选
+			var near = new Fighter();
+			near.actionId = Aids.IDLE;
+			near.wx = 1200; // 近敌
+			b.addFighter(near, 1);
+			var far = new Fighter();
+			far.actionId = Aids.IDLE;
+			far.wx = 20000; // 远敌 — C 下与 near 同概率
+			b.addFighter(far, 2);
+			var corpse = new Fighter();
+			corpse.actionId = Aids.DEAD_PRONE; // 78 尸身 — C 仍是合法目标
+			b.addFighter(corpse, 3);
+			var gone2 = new Fighter();
+			gone2.actionId = Aids.DEAD_GONE; // 80 消灭 — 排除
+			b.addFighter(gone2, 4);
+			var brain = new kd.fighter.CpuBrain(cpu, 2);
+			var cnt = new Map<Fighter, Int>();
+			for( i in 0...400 ) {
+				var t = @:privateAccess brain.pickTarget();
+				if( t != null ) cnt.set(t, (cnt.exists(t) ? cnt.get(t) : 0) + 1);
+			}
+			check("索敌不选己队同伴", !cnt.exists(mate));
+			check("索敌不选消灭态 80", !cnt.exists(gone2));
+			check("索敌随机分布 — 远敌与近敌都被选中 (非最近偏置)", cnt.exists(near) && cnt.exists(far));
+			check("索敌目标可为 78 尸身", cnt.exists(corpse));
 		}
 
 		// 71. ねだち 特技 0x30 あんますぺしゃる: 踢树对倒地 44/45 抓脸 102/116
@@ -4224,6 +4502,80 @@ class BatchFixTest {
 			@:privateAccess c96.releaseThrow(false);
 			v96b.commitState();
 			check("举起投出时窗内 → 受害 SA=84", v96b.actionId == Aids.COMBINE_FLY);
+		}
+
+		// 96c. 屏缘/墙挡自伤 (sub_4126CE L17032-17076/17257-17290): 178/120 扣+242 归属+316;
+		//      88 扣+242 无归属+Hit02+34; 179/10/135/89 无声无伤
+		{
+			// 178 撞图缘 → 自伤 throwDmg(归属 throwFrom) + SA=34
+			var src96c = new Fighter();
+			var f96c = new Fighter();
+			f96c.hp = 1000; f96c.actionId = Aids.HUMAN_TORPEDO; f96c.subActionId = Aids.HUMAN_TORPEDO;
+			f96c.airborne = true; f96c.wz = -5000;
+			f96c.throwDmg = 40; f96c.throwFrom = src96c;
+			f96c.wx = 900; f96c.wy = 100; f96c.velX = -500; // 本 tick 越左图缘 (minX=800)
+			f96c.physics(null, null);
+			check("178 撞图缘扣血 +242", f96c.hp == 960);
+			check("178 撞图缘 → SA=34", f96c.subActionId == Aids.LAUNCH_L);
+			check("178 撞图缘反弹 +200 (dir01=1)", f96c.velX == 200);
+
+			// 179 对照: 同弹体但无自伤无音 (C 分派表内 179 不在 178/120 子支)
+			var f96c2 = new Fighter();
+			f96c2.hp = 1000; f96c2.actionId = Aids.SELF_TORPEDO; f96c2.subActionId = Aids.SELF_TORPEDO;
+			f96c2.airborne = true; f96c2.wz = -5000;
+			f96c2.throwDmg = 40;
+			f96c2.wx = 900; f96c2.wy = 100; f96c2.velX = -500;
+			f96c2.physics(null, null);
+			check("179 撞图缘不扣血", f96c2.hp == 1000);
+			check("179 撞图缘 → SA=34", f96c2.subActionId == Aids.LAUNCH_L);
+
+			// 88 同伴弹撞图缘 → 自伤无归属 + SA=34
+			var f96c3 = new Fighter();
+			f96c3.hp = 1000; f96c3.actionId = Aids.MATE_FLY; f96c3.subActionId = Aids.MATE_FLY;
+			f96c3.airborne = true; f96c3.wz = -5000;
+			f96c3.throwDmg = 30;
+			f96c3.wx = 900; f96c3.wy = 100; f96c3.velX = -500;
+			f96c3.physics(null, null);
+			check("88 撞图缘扣血 +242", f96c3.hp == 970);
+			check("88 撞图缘 → SA=34", f96c3.subActionId == Aids.LAUNCH_L);
+
+			// 88 撞纵深格 (v87 支): 120×2 图 (x 向留足世界界 ≥800), wy 越格出纵深
+			var cells96c = [];
+			for( cy in 0...2 ) for( cx in 0...120 ) cells96c.push({
+				x: cx, y: cy, height: 0, terrainType: 0, drawOmit: 0, vx: 0, vy: 0, slope: 0,
+				flags: 0, frictionA: 50, frictionB: 100, damageFloorId: 0, hazardType: 0
+			});
+			var st96c = new StageMap({
+				version: 0, headerByte13: 0, widthInTiles: 120, heightInTiles: 2,
+				cells: cells96c, damageFloors: StageData.DEFAULT_V0_DAMAGE_FLOORS
+			}, 960);
+			var f96c4 = new Fighter();
+			f96c4.hp = 1000; f96c4.actionId = Aids.MATE_FLY; f96c4.subActionId = Aids.MATE_FLY;
+			f96c4.airborne = true; f96c4.wz = -5000;
+			f96c4.throwDmg = 30;
+			f96c4.wx = 40000; f96c4.wy = 1500; f96c4.velY = 200; // wy+mv 越纵深格 → WALL 阻挡
+			f96c4.physics(st96c, null);
+			check("88 越纵深界扣血 +242", f96c4.hp == 970);
+			check("88 越纵深界 → SA=34", f96c4.subActionId == Aids.LAUNCH_L);
+
+			// 88 撞 X 立面墙 (v106 支): 中央一列 255 墙
+			var cells96d = [];
+			for( cx in 0...8 ) cells96d.push({
+				x: cx, y: 0, height: cx == 5 ? 255 : 0, terrainType: 0, drawOmit: 0, vx: 0, vy: 0, slope: 0,
+				flags: 0, frictionA: 50, frictionB: 100, damageFloorId: 0, hazardType: 0
+			});
+			var st96d = new StageMap({
+				version: 0, headerByte13: 0, widthInTiles: 8, heightInTiles: 1,
+				cells: cells96d, damageFloors: StageData.DEFAULT_V0_DAMAGE_FLOORS
+			}, 64);
+			var f96c5 = new Fighter();
+			f96c5.hp = 1000; f96c5.actionId = Aids.MATE_FLY; f96c5.subActionId = Aids.MATE_FLY;
+			f96c5.airborne = true; f96c5.wz = -5000;
+			f96c5.throwDmg = 30;
+			f96c5.wx = 3800; f96c5.wy = 0; f96c5.velX = 500; // px38 格4 → 向右撞格 (5,0) 255 墙
+			f96c5.physics(st96d, null);
+			check("88 撞立面墙扣血 +242", f96c5.hp == 970);
+			check("88 撞立面墙 → SA=34", f96c5.subActionId == Aids.LAUNCH_L);
 		}
 
 		// 97. Action 85 追踪段跟随者/出口链 (sub_426990 L28412-28607)

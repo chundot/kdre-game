@@ -26,11 +26,12 @@ class WeaponFlowTest {
 		var defLandOk = testDefaultThrowLandsLie(mapData);
 		var bounceOk = testFighterVsTerrainBounce();
 		var catchWinOk = testCatchWindow();
+		var catchArmOk = testCatchWindowArm();
 		var shootOk = testShootSpecials();
 		var dropOk = testDropBouncesThenLies(mapData);
-		var ok = spawnOk && frameOk && chainOk && landOk && rollOk && knockOk && throwHeightOk && bombOk && meleeOk && tireBounceOk && heavyKnockOk && throwRecoveryOk && hitReactOk && clampOk && defLandOk && bounceOk && catchWinOk && shootOk && dropOk;
-		trace('[WEAPONFLOW] ==== ${ok ? "PASS ✓" : "FAIL ✗"} (spawn=$spawnOk frames=$frameOk chain=$chainOk land=$landOk roll=$rollOk knock=$knockOk throwHeight=$throwHeightOk bomb=$bombOk melee=$meleeOk tireBounce=$tireBounceOk heavyKnock=$heavyKnockOk throwRecovery=$throwRecoveryOk hitReact=$hitReactOk clamp=$clampOk defLand=$defLandOk bounce=$bounceOk catchWin=$catchWinOk shoot=$shootOk drop=$dropOk) ====');
-		return { ok: ok, spawn: spawnOk, frames: frameOk, chain: chainOk, land: landOk, roll: rollOk, knock: knockOk, throwHeight: throwHeightOk, bomb: bombOk, melee: meleeOk, tireBounce: tireBounceOk, heavyKnock: heavyKnockOk, throwRecovery: throwRecoveryOk, hitReact: hitReactOk, clamp: clampOk, defLand: defLandOk, bounce: bounceOk, catchWin: catchWinOk, shoot: shootOk, drop: dropOk };
+		var ok = spawnOk && frameOk && chainOk && landOk && rollOk && knockOk && throwHeightOk && bombOk && meleeOk && tireBounceOk && heavyKnockOk && throwRecoveryOk && hitReactOk && clampOk && defLandOk && bounceOk && catchWinOk && catchArmOk && shootOk && dropOk;
+		trace('[WEAPONFLOW] ==== ${ok ? "PASS ✓" : "FAIL ✗"} (spawn=$spawnOk frames=$frameOk chain=$chainOk land=$landOk roll=$rollOk knock=$knockOk throwHeight=$throwHeightOk bomb=$bombOk melee=$meleeOk tireBounce=$tireBounceOk heavyKnock=$heavyKnockOk throwRecovery=$throwRecoveryOk hitReact=$hitReactOk clamp=$clampOk defLand=$defLandOk bounce=$bounceOk catchWin=$catchWinOk catchArm=$catchArmOk shoot=$shootOk drop=$dropOk) ====');
+		return { ok: ok, spawn: spawnOk, frames: frameOk, chain: chainOk, land: landOk, roll: rollOk, knock: knockOk, throwHeight: throwHeightOk, bomb: bombOk, melee: meleeOk, tireBounce: tireBounceOk, heavyKnock: heavyKnockOk, throwRecovery: throwRecoveryOk, hitReact: hitReactOk, clamp: clampOk, defLand: defLandOk, bounce: bounceOk, catchWin: catchWinOk, catchArm: catchArmOk, shoot: shootOk, drop: dropOk };
 	}
 
 	/** 反弹/打飞链必须收敛 (2026-09 报障「地面滚动永不停止」根因: 滚中被撞→state3 滑行无摩擦; 撞墙跳→落地重滚):
@@ -839,6 +840,89 @@ class WeaponFlowTest {
 		return report('接击窗收编为持有且不击飞接者', ok);
 	}
 
+	/** +222 接击窗武装门 (sub_402C05 L10801-10811): 人类键计数新按窗 (按住 1..4 tick)
+	 *  && AID∈{3..8} && 空手未持 → +222=3 (特技 0x85→6); 武装与攻击/拾取分派独立。
+	 *  非新按 (按住超窗) / 非 3..8 态按键均不武装; CPU 虚拟键电平按住期间逐 tick 武装 (L10411-10412)。
+	 *  回归点: 旧版把武装挂在 attack() → 任意出招/续招/奔跑攻击都武装, 等效按住永续接击。 */
+	static function testCatchWindowArm():Bool {
+		inline function mkf():Fighter {
+			var b = new Battle();
+			var f = new Fighter();
+			f.input = new kd.core.PlayerInput(-1);
+			b.addFighter(f, 0);
+			f.type = 0; f.wt = 100; f.hp = f.maxHp = 200;
+			f.setStateHard(Aids.IDLE);
+			return f;
+		}
+		var ok = true;
+		// ① 待机新按 A → 当 tick 武装 3 (同 tick 拳照常启动 — 武装与出招独立)
+		{
+			var f = mkf();
+			f.input.applyRaw(false, false, false, false, true, false, false, false, false);
+			f.tick();
+			if( f.catchTimer != 3 ) { ok = false; trace('[WEAPONFLOW] arm① 新按武装: catchTimer=' + f.catchTimer); }
+		}
+		// ② 按住不永续: 持续按 30 tick — 仅按窗内武装; 出招中/回待机后仍按住 → 不再武装
+		{
+			var f = mkf();
+			var rearmed = false;
+			for( t in 0...30 ) {
+				f.input.applyRaw(false, false, false, false, true, false, false, false, false);
+				if( t > 0 ) f.catchTimer = 0; // 递减在 battle 层 — 归零只看本 tick 武装写点
+				f.tick();
+				f.commitState();
+				if( t > 0 && f.catchTimer != 0 ) rearmed = true;
+			}
+			if( rearmed ) { ok = false; trace('[WEAPONFLOW] arm② 按住再武装'); }
+		}
+		// ③ 奔跑 (10) 中按 A → AID∉{3..8} 不武装
+		{
+			var f = mkf();
+			f.setStateHard(Aids.RUN);
+			f.input.applyRaw(false, false, false, false, true, false, false, false, false);
+			f.tick();
+			f.commitState();
+			if( f.catchTimer != 0 ) { ok = false; trace('[WEAPONFLOW] arm③ 奔跑按键武装: ' + f.catchTimer); }
+		}
+		// ④ attack() 直调不武装 — 非输入路径出招 (旧版武装挂点)
+		{
+			var f = mkf();
+			f.attack(Aids.GROUND_PUNCH);
+			if( f.catchTimer != 0 ) { ok = false; trace('[WEAPONFLOW] arm④ attack() 武装: ' + f.catchTimer); }
+		}
+		// ⑤ 特技 0x85 ドッジテク → 武装 6
+		{
+			var f = mkf();
+			f.specials = [0x85];
+			f.input.applyRaw(false, false, false, false, true, false, false, false, false);
+			f.tick();
+			if( f.catchTimer != 6 ) { ok = false; trace('[WEAPONFLOW] arm⑤ 0x85: ' + f.catchTimer); }
+		}
+		// ⑥ 空中段 (AID 7) 按键仍武装 (∈{3..8})
+		{
+			var f = mkf();
+			f.setStateHard(Aids.TAKEOFF);
+			f.airborne = true;
+			f.input.applyRaw(false, false, false, false, true, false, false, false, false);
+			f.tick();
+			if( f.catchTimer != 3 ) { ok = false; trace('[WEAPONFLOW] arm⑥ 空中按键: ' + f.catchTimer); }
+		}
+		// ⑦ CPU 虚拟键电平: 按住期间逐 tick 武装 (L10411-10412 例外 — 电平恒视为新按)
+		{
+			var f = mkf();
+			f.brain = new _CatchArmStubBrain(f, 1);
+			var persistent = true;
+			for( t in 0...10 ) {
+				f.catchTimer = 0;
+				f.tick();
+				f.commitState();
+				if( f.catchTimer != 3 ) persistent = false;
+			}
+			if( !persistent ) { ok = false; trace('[WEAPONFLOW] arm⑦ CPU 电平武装中断'); }
+		}
+		return report('接击窗武装门 = 键计数新按窗×AID∈{3..8} (按住/出招不永续)', ok);
+	}
+
 	/** シュート 171..198: 真实 throwFrom + update 弹道/闪烁/球帧 (sub_4917E7 + sub_4967E4 +8)。 */
 	static function testShootSpecials():Bool {
 		var ok = true;
@@ -953,5 +1037,13 @@ class WeaponFlowTest {
 	static function report(name:String, ok:Bool):Bool {
 		trace('[WEAPONFLOW] ' + (ok ? 'PASS ✓' : 'FAIL ✗') + ' — ' + name);
 		return ok;
+	}
+}
+
+/** 测试用脑: 只写 A 键虚拟电平 (CPU 无新按窗 — L10411-10412 按住期间恒视为新按) */
+class _CatchArmStubBrain extends kd.fighter.CpuBrain {
+	override public function tick() {
+		var inp = fighter.input;
+		if( inp != null ) { inp.aDown = true; inp.bDown = false; inp.cDown = false; }
 	}
 }

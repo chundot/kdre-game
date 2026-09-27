@@ -883,8 +883,9 @@ class Battle {
 				if( tgt == atk || tgt.gone() ) continue;
 				if( atk.heldBy == tgt || atk.holding == tgt ) continue; // 118/120 +453[攻槽]=-1 (33500/33859)
 				if( atk.actionId == Aids.HIT_GUARD && tgt == atk.throwFrom ) continue; // C L14919: 61只豁免投掷者。
-				// 弹体受害系 +453[投掷者槽]=-1 定向封锁由各态入口 blockHitPair 承担 (113/118/122/169/112)
-				// — 仅豁免投掷者本人, 不豁免其队友; 88/178 C 不写 +453 无豁免 (28650/31592 块)
+				// 弹体受害系 +453[投掷者槽]=-1 定向封锁: 态入口 blockHitPair (113/118/122/169/112) 或
+				// 释放支写入 (136/137/138/178 — sub_417173/41745B); 仅豁免投掷者本人, 不豁免其队友。
+				// 178 tick 入口不另写 (31592 块), 88 全程无豁免 (28650); 封锁随周期 memset (t16/24..) armed 解除。
 				// 同队判定 (L40533-40547): 攻方 +253 → 0=常规(友伤开关控), 1=可击同队, 2=绝不击同队
 				if( tgt.team == atk.team ) {
 					if( atk.teamHit == 2 ) continue;
@@ -1208,8 +1209,10 @@ class Battle {
 			case Aids.DOUBLE_CHOP: Std.int(f.punchVal() * 17 / 10) + Std.int(f.punchVal() * f.jmpVal() / 100) + Std.int(f.punchVal() * f.wtVal() / 100);
 			case Aids.BRAIN_CHOP: Std.int(f.punchVal() * 3 / 2) + Std.int(f.punchVal() * f.jmpVal() / 100);
 			case Aids.HEADBUTT: Std.int(3 * (f.punchVal() + f.kickVal() + f.wtVal()) / 5) + Std.int(f.punchVal() * f.jmpVal() / 200);
-			case Aids.HUMAN_TORPEDO: f.throwFrom != null ? Std.int((f.throwFrom.level + f.defVal()) / 2) : Std.int((f.level + f.defVal()) / 2);
-			case Aids.SELF_TORPEDO: f.punchVal();
+			// 178: +240 释放时装 = (投掷者投(sub_4175B4)+受害防(sub_417924))/2 (18077-18081) → projAtk 已载;
+			// 179 自鱼雷 tick1 +240 = sub_417924(3,1) = 自身防 (31619-31620)
+			case Aids.HUMAN_TORPEDO: f.projAtk > 0 ? f.projAtk : f.punchVal();
+			case Aids.SELF_TORPEDO: f.defVal();
 			case 165: air ? Std.int(f.punchVal() * f.jmpVal() / 100) + Std.int(f.punchVal() * 7 / 5)
 				: Std.int(f.punchVal() * 7 / 5) + Std.int(f.punchVal() * f.aglVal() / 200);
 			case 166: Std.int(f.punchVal() * f.aglVal() / 200) + Std.int(f.punchVal() / 3);
@@ -1297,6 +1300,7 @@ class Battle {
 			case 118, 120: f.projAtk > 0 ? f.projAtk : f.throwDmg;
 			// 169 人体弹: 对第三方威力 = +240 (tick1=+242, 每 tick +1, 31263/31305; 落地自伤另用 +242)
 			case 169: f.projAtk > 0 ? f.projAtk : f.punchVal();
+
 			// 142 武器拳 (27438-27468): 基数 = type1?拳:+508 (+空中×跳/250), ×威力词/100+50, type1 ÷2
 			case 142: weaponStrikePower(f);
 			// 170/174/175 棒类技 tick1 (31312-31459): 基数恒 +508 (+冲刺+237→敏/250 +空中+392→跳/250),
@@ -1479,7 +1483,7 @@ class Battle {
 			case 166: t == 2 || t == 8 || t == 16 || t == 22;
 			case 126: atk.type == 1 && t == 10; // TY1 二段 memset L27268
 			case 177: (t - 1) % 6 == 0; // 0xB1 31574-31578
-			case 178, 179: (t - 1) % 8 == 0;
+			case 178, 179: t > 8 && t % 8 == 0; // 0xB2/0xB3 周期 memset: t>8 && %8==0 → {16,24,32..} (31609-31612/31640-31646)
 			case 181: atk.type == 2 ? (t == 4 || t == 11 || t == 18) : t % 4 == 0;
 			// 182 memset 实测 (34779/34864/34952/35039): TY0 {4,12,22}, TY1 {4,11,18}, TY2/3 {4,12,23}; 持械支 {4,10,17} (35127)
 			case 182: atk.holdWeapon ? (t == 4 || t == 10 || t == 17)
@@ -1520,7 +1524,7 @@ class Battle {
 	function hitType(atk:Fighter):Int {
 		if( atk.actionId == Aids.DASH && (atk.hasSkill(0x2B) || atk.hasSkill(43)) ) return 0;
 		return switch( atk.actionId ) {
-			case 123, 124, 127, 128, 132, 133, 139, 142, 157, 174, 175, 176, 178, 179, 198, 200, 88: 0;
+			case 123, 124, 127, 128, 132, 133, 139, 142, 157, 174, 175, 176, 198, 200, 88: 0;
 			case 162: atk.chargeLevel >= 3 ? 1 : atk.chargeLevel == 2 ? 3 : 2; // +248 蓄力档写入持续 (L30399-30415): 档1→2/档2→3/档3→1
 			case 131, 134, 140, 141, 146, 147, 149, 150, 151, Aids.COMBINE_FLY, 167, 169: 1;
 			case 163: atk.chargeLevel >= 5 ? 3 : 1;
@@ -1541,7 +1545,8 @@ class Battle {
 			case 201: 7;
 			case 204: atk.stateArg0 == 2 ? 3 : 2;
 			case 206: 0;
-			case 144, 145, 148, 160, 168, 170, 177, 188: -1;
+			// 178/179 鱼雷 tick1 +248=-1 (31598/31622): 滑行体连打, 周期 memset 每 8t 重发资格
+			case 144, 145, 148, 160, 168, 170, 177, 178, 179, 188: -1;
 			// 武器投掷变体前段共享落合 case (L27672-27702): +248=0 统一 (143/171/172/173/180/183-186/189-198);
 			// 弹伤害走武器对象 +195=5 另算
 			case 143, 171, 172, 173, 180, 183, 184, 185, 186, 189, 190, 191, 192, 193, 194, 195, 196, 197: 0;
