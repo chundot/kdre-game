@@ -65,11 +65,12 @@ class StatePhysicsTest {
 		var gateAllOk = testGateAllegiance156AuraBomb();
 		var dashGrabOk = testDashGrabTeleport();
 		var rollCrashOk = testRollCrashVelocity();
+		var yamadaWaveOk = testYamadaJutsuWave();
 		var auraPunchOk = testAuraPunchCharge();
 		var ok = seqOk && inputOk && damageOk && claimOk && guardOk && guardBreakOk && evadeOk && knockdownOk && crossingOk && wallOk && screenEdgeOk && shadowOk
 			&& teleportOk && throwOk && dashOk && guardCorpseOk && bodyProjOk && fireballHitOk && tripleOk && tripleLandOk && boxerThrowOk && boxerFrontOk && kungfuFrontOk
 			&& deathRouteOk && weaponRunOk && hitBendHoldOk && jumpSpecialsOk && highSpinKickOk && tornadoAttackOk && spinSteerOk
-			&& landingCancelOk && headbuttOk && torpedoPassiveOk && deadFallLandItemOk && slopeSlideCycleOk && saveAnteroomCpuOk && battleTeamsKnockoutOk && judoOk && dashJumpKickDownedOk && auditOk && skillDispatchOk && throw103Ok && cpuAiOk && combineOk && combineMotionOk && moveListOk && gateAllOk && dashGrabOk && rollCrashOk && auraPunchOk;
+			&& landingCancelOk && headbuttOk && torpedoPassiveOk && deadFallLandItemOk && slopeSlideCycleOk && saveAnteroomCpuOk && battleTeamsKnockoutOk && judoOk && dashJumpKickDownedOk && auditOk && skillDispatchOk && throw103Ok && cpuAiOk && combineOk && combineMotionOk && moveListOk && gateAllOk && dashGrabOk && rollCrashOk && yamadaWaveOk && auraPunchOk;
 
 		trace('[STATEPHYS] ==== ${ok ? "PASS ✓" : "FAIL ✗"} '
 			+ '(seq=$seqOk input=$inputOk dmg=$damageOk claim=$claimOk '
@@ -3111,6 +3112,117 @@ class StatePhysicsTest {
 		ok = ok && rose && land;
 		if( !ok ) trace('[STATEPHYS] FAIL rollCrash: disp=$disp air=$air vz=$vz(${f2.velZ}) g=$g clamp=$clamp rose=$rose land=$land(aid=${f.actionId})');
 		return report('187 冲刺翻滚: 腾空 vz=-500-跑tick(2·vx钳)/g30/落地13保速', ok);
+	}
+
+	/** 94/176 やまだのじゅつ (0x22): ↑↑闩→94 入场 mode0 收编场内躺地武器为 HOVER 悬浮,
+	 *  HOVER 原地升起+bob 不跟 owner; tick>60→176 入场 mode1 齐射随机敌人 (匀速直线);
+	 *  受害打断/owner 离态 → mode2 失速坠落 (sub_464C06 L50868 + sub_494D01 L72700 + case5 L74227-74264) */
+	static function testYamadaJutsuWave():Bool {
+		var ok = true;
+		function mkf(b:Battle):Fighter {
+			var f = new Fighter();
+			f.specials = [0x22];
+			f.actionId = f.subActionId = Aids.IDLE;
+			f.input = new PlayerInput(0);
+			f.hp = f.maxHp = 100;
+			f.wx = 5000; f.wy = 1000; f.wz = 0;
+			f.wt = 100;
+			b.addFighter(f, 0);
+			return f;
+		}
+		function mkw(b:Battle, x:Int, y:Int, st:Int):WeaponEnt {
+			var w = new WeaponEnt(b);
+			w.active = true; w.state = st; w.wtype = 0; w.power = 200;
+			w.x = x; w.y = y; w.z = 0;
+			return w;
+		}
+
+		// (1) 真实 ↑↑ 输入链: applyRaw 双击 → dashUp 闩 → 分派 94 (非直注闩位)
+		var b0 = new Battle();
+		var f0 = mkf(b0);
+		f0.input.applyRaw(false, false, true,  false, false, false, false, false, false); // ↑ 按下
+		f0.input.applyRaw(false, false, false, false, false, false, false, false, false); // 松开 → dashStUp=2
+		f0.input.applyRaw(false, false, true,  false, false, false, false, false, false); // 再按 → dashUp
+		var latch = f0.input.dashUp;
+		f0.handleGroundInput(true);
+		var disp = f0.subActionId == Aids.YAMADA_FLASH;
+		ok = ok && latch && disp;
+
+		// (2) mode0 收编 (L72780-72798): 场内 LIE→HOVER 属主化; 场外 parked/被持不收
+		var b = new Battle();
+		var f = mkf(b);
+		var e = new Fighter();
+		e.actionId = Aids.IDLE; e.wx = 15000; e.wy = 1000; e.wz = 0;
+		b.addFighter(e, 1);
+		var w  = mkw(b, 4000, 900, WeaponEnt.LIE);
+		var wp = mkw(b, -32000, -24000, WeaponEnt.LIE); // parked 场外负坐标
+		var wh = mkw(b, 15000, 1000, WeaponEnt.HELD); wh.holder = e;
+		b.weapons = [w, wp, wh];
+		f.subActionId = Aids.YAMADA_FLASH; f.commitState(); // 真实入场路径: onEnterState→applyStrikeEntry→mode0
+		var claim = w.state == WeaponEnt.HOVER && w.holder == f
+			&& wp.state == WeaponEnt.LIE && wh.state == WeaponEnt.HELD;
+		ok = ok && claim;
+
+		// (3) HOVER case5: 原地升起 (z 递减, x/y 不动), phase 推进, thrown=1; 40t 后仍悬浮 (bob)
+		var hx = w.x, hy = w.y, z0 = w.z;
+		w.update();
+		var rise = w.z < z0 && w.x == hx && w.y == hy && w.phase > 0 && w.thrown;
+		for( i in 0...40 ) w.update();
+		var hoverAlive = w.state == WeaponEnt.HOVER;
+		ok = ok && rise && hoverAlive;
+
+		// (4) mode2 受害打断 (L12326-12328): hurtFull 期间现行 AID==94 → 悬浮武器失速坠落
+		var b2 = new Battle();
+		var f2 = mkf(b2);
+		f2.actionId = f2.subActionId = Aids.YAMADA_FLASH;
+		var e2 = new Fighter(); e2.actionId = Aids.IDLE; e2.wx = 9000; e2.wy = 1000;
+		b2.addFighter(e2, 1);
+		var w2 = mkw(b2, 4000, 900, WeaponEnt.HOVER); w2.holder = f2;
+		b2.weapons = [w2];
+		f2.hurtFull(5, e2, 0);
+		var rel = w2.state == WeaponEnt.FLY && !w2.hitOk && w2.az == 30 && w2.roll == 255;
+		ok = ok && rel;
+
+		// (5) HOVER 自检 (L74262): owner 离 {94,176} → 次 tick 自释放
+		var w3 = mkw(b2, 5000, 900, WeaponEnt.HOVER);
+		var f3 = new Fighter(); f3.actionId = Aids.IDLE;
+		b2.addFighter(f3, 1);
+		w3.holder = f3;
+		b2.weapons.push(w3);
+		w3.update();
+		var selfRel = w3.state == WeaponEnt.FLY && !w3.hitOk;
+		ok = ok && selfRel;
+
+		// (6) mode1 齐射 (L31501): 94→176 链式提交 → 悬浮武器匀速直线射向随机敌人, 属主免疫
+		var b4 = new Battle();
+		var f4 = mkf(b4);
+		f4.actionId = f4.subActionId = Aids.YAMADA_FLASH;
+		var e4 = new Fighter(); e4.actionId = Aids.IDLE; e4.wx = 15000; e4.wy = 1000; e4.wz = 0;
+		b4.addFighter(e4, 1);
+		var w4 = mkw(b4, 4000, 900, WeaponEnt.HOVER); w4.holder = f4; w4.z = -3000;
+		b4.weapons = [w4];
+		@:privateAccess { f4.animTick = 61; f4.tickState(); } // tick>60 → setState(176)
+		var chain = f4.subActionId == Aids.YAMADA_STRIKE;
+		f4.commitState(); // 入场 → applyStrikeEntry → yamadaWave(1)
+		var fired = w4.state == WeaponEnt.FLY && w4.thrown && w4.hitOk && w4.thrower == f4
+			&& w4.vx >= 785 && w4.vx <= 2200        // Δx/(rand%10+5): 11000/[5,14]
+			&& w4.vz == Std.int((0 - (-3000) - 800) / Std.int(11000 / w4.vx)) // 瞄 targetZ-800, 同除数
+			&& w4.ax == 0 && w4.az == 0            // 匀速直线无重力
+			&& w4.dmg == 250 && w4.hitReg[0];      // wtVal100×power200/100+50=250; +181[owner]=1
+		ok = ok && chain && fired && f4.actionId == Aids.YAMADA_STRIKE;
+
+		// (7) mode1 无合格目标 → 退化 mode2 (L72760)
+		var b5 = new Battle();
+		var f5 = mkf(b5);
+		f5.actionId = f5.subActionId = Aids.YAMADA_FLASH;
+		var w5 = mkw(b5, 4000, 900, WeaponEnt.HOVER); w5.holder = f5;
+		b5.weapons = [w5];
+		b5.yamadaWave(f5, 1);
+		var noTgt = w5.state == WeaponEnt.FLY && !w5.hitOk;
+		ok = ok && noTgt;
+
+		if( !ok ) trace('[STATEPHYS] FAIL yamadaWave: latch=$latch disp=$disp claim=$claim rise=$rise hoverAlive=$hoverAlive rel=$rel selfRel=$selfRel chain=$chain fired=$fired(vx=${w4.vx} dmg=${w4.dmg}) noTgt=$noTgt');
+		return report('94/176 山田之术: ↑↑闩分派/mode0收编/HOVER升浮/mode1齐射/mode2坠落', ok);
 	}
 
 	/** 91/162 オーラパンチ (さおとめ 0x14): 档位阈 37/75/113 + 帧/库分支 + 满蓄必中 + 粒子朝向 (L30382-30560) */

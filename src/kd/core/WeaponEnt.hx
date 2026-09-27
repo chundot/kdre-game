@@ -701,7 +701,28 @@ class WeaponEnt {
 				} else if( x < 0 || x > battle.fieldWidth() * 100 || y < 0 || y > battle.fieldDepth() * 100 ) {
 					park();
 				}
-			case HOVER: // AID94 吸附悬浮 (sub_494D01 mode0), bob 动画
+			case HOVER: // AID94 吸附悬浮 (sub_4967E4 case5 L74227-74264): 不跟 owner x/y — 原地垂直升起+bob
+				var ow = holder;
+				if( ow == null || (ow.actionId != kd.fighter.Aids.YAMADA_FLASH && ow.actionId != kd.fighter.Aids.YAMADA_STRIKE) ) {
+					// owner 离态/离场 → mode2 自释放 (L74262): 原地失速坠落, +172 残留仍可空中被接
+					state = FLY;
+					lastState = FLY;
+					phase = 0;
+					roll = 255;    // +76=255
+					az = 30;       // +152=30 恢复重力
+					hitOk = false; // +168=0 无伤害
+					bounces = 0;
+				} else {
+					// +156 相位基准: 顶层 L510 已 phase++ — case 内见 phase=1 即 C +156==0 首 tick
+					if( phase == 1 ) roll = 25 + Rnd.n(10); // +76 = rand%10+25 升起时长
+					thrown = true; // +172=1 (悬浮全程保持投出体属性)
+					if( phase <= roll ) vz = -150;               // +156<+76: 升起 ~1.5px/t
+					else if( phase == roll + 1 ) vz = -70;       // +156==+76: 到顶单次减速
+					else az = (Std.int((phase - 1 - roll) / 30) % 2) != 0 ? -5 : 5; // +156>+76: 30t 周期 ±5 bob
+					vz += az;
+					z += vz;
+					frame = heldFrame(wtype, 7); // +20 = 躺地姿势表 (无专门悬浮帧)
+				}
 			case RESPAWN:
 				timer--;
 				blink = false;

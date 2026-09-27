@@ -5248,6 +5248,9 @@ class Fighter {
 		}
 		// 掉武器 (12324-12325): 持械且新态≠14 → sub_41F6DE (霸体路径已在上方 return, 不掉)
 		if( holdWeapon && ra != Aids.KNOCKBACK_L && battle != null ) battle.dropWeapon(this);
+		// 山田之术悬浮武器受击释放 (L12326-12328): 非格挡支受害且现行 +428==94 → mode2 全坠落
+		// (case5 自检次 tick 也会释放, 此点为同 tick 提前释放, 先于武器 tick 阶段)
+		if( actionId == Aids.YAMADA_FLASH && battle != null ) battle.yamadaWave(this, 2);
 		var wasDown = actionId >= Aids.HELD_FRONT && actionId <= Aids.HELD_SIDE2; // 倒地体必被压回 46/47
 		reactTo(ra, type, dir, false, from != null ? from.hitGrade : 0); // 包+30=攻方+259 (sub_475190); 致死伤同样分派反应 (12145-12238 无 hp 分支; 站立死亡为原版边缘态)
 		// 倒地追打加时 (12277-12292): 终态 46/47 且攻方 132/133 → +470+=18; 148 → +8 (sub_41F1A3)
@@ -6107,8 +6110,12 @@ class Fighter {
 				airborne = true;
 			case Aids.YAMADA_FLASH:
 				kd.res.SoundBank.playSe("Special14");
+				// tick1 sub_464C06(0) (L31494): 场内躺地武器全部吸为悬浮态 — 弹体是实体层驱动非角色动作
+				if( battle != null ) battle.yamadaWave(this, 0);
 			case Aids.YAMADA_STRIKE:
 				kd.res.SoundBank.playSe("Special15");
+				// tick1 sub_464C06(1) (L31501): 悬浮武器齐射随机敌人
+				if( battle != null ) battle.yamadaWave(this, 1);
 			case Aids.TELEPORT: // 200 テレポート (0x48)
 				velX = 0; velY = 0; velZ = 0; gravity = 0;
 				airborne = false;

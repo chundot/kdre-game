@@ -586,6 +586,82 @@ class Battle {
 		w.az = 30; // +152=30 (L72628)
 	}
 
+	/** やまだのじゅつ 悬浮弹射体驱动 (sub_464C06 L50868 遍历 +494D01 L72700):
+	 *  mode0 (AID94 入场 tick1, L31494): 占用槽中「场内躺地」(+12==0 && +96/100>=0, 场外 park 负坐标滤掉)
+	 *        → +56=f, +12=+16=5 HOVER, +156=0/+76=0/+128=0/+152=0, 非爆弾系 +80=0;
+	 *  mode1 (AID176 入场 tick1, L31501): f 的悬浮武器 → +12=+16=2 FLY,
+	 *        速度 = (目标坐标−弹体坐标−{0,0,800})/(rand%10+5) 即 5..14 tick 到位、瞄准点高目标 8px,
+	 *        +144/148/152=0 无重力匀速直线, +192 = 武投(+510 getter 含 0x82/0x8C)×+190/100+50
+	 *        (byte_4B999A≥4 再 ÷count>>2, 钳 0xFFFF), +194=0/+195=5, +172=1/+168=1, +76=0/+156=0/+180=0,
+	 *        爆弾系 +84<0 时装引信 rand%300+300 并快照 +80, memset +181 且登己槽免疫;
+	 *        无合格目标 → mode2;
+	 *  mode2 (受害打断 L12327 / HOVER 自检 L74262): 悬浮武器 → +16=+12=2, +76=255, +152=30, +168=0,
+	 *        原地失速坠落 (无伤害; +172 残留=1 坠落途中仍可被接)。 */
+	public function yamadaWave(f:Fighter, mode:Int) {
+		for( w in weapons ) {
+			if( !w.active ) continue; // unknown_libname_22 = +4 槽占用
+			if( mode == 0 ) {
+				if( w.state == WeaponEnt.LIE && w.x >= 0 && w.y >= 0 ) {
+					w.holder = f;
+					w.state = WeaponEnt.HOVER;
+					w.phase = 0; w.roll = 0;
+					w.vz = 0; w.az = 0;
+					if( !WeaponEnt.isBomb(w.wtype) ) w.timer = 0;
+				}
+			} else if( mode == 1 ) {
+				if( w.state == WeaponEnt.HOVER && w.holder == f ) {
+					var t = randomTarget(f);
+					if( t == null ) { releaseHoverWeapon(w); continue; }
+					var div = Rnd.n(10) + 5;
+					w.vx = Std.int((t.wx - w.x) / div);
+					w.vy = Std.int((t.wy - w.y) / div);
+					w.vz = Std.int((t.wz - w.z - 800) / div);
+					w.ax = 0; w.ay = 0; w.az = 0; // 匀速直线 (无追踪无重力)
+					w.state = WeaponEnt.FLY;
+					var d7 = Std.int(f.wtVal() * w.power / 100) + 50;
+					if( weapons.length >= 4 ) d7 = Std.int(d7 / (weapons.length >> 2));
+					w.dmg = d7 > 0xFFFF ? 0xFFFF : d7;
+					w.hitType = 0;
+					w.kType = 5;
+					w.phase = 0; w.bounces = 0;
+					w.thrown = true; w.hitOk = true; w.roll = 0;
+					if( WeaponEnt.isBomb(w.wtype) ) {
+						if( w.fuse < 0 ) { w.fuse = 300 + Rnd.n(300); w.fuseSnap = w.fuse; }
+					} else w.timer = 0;
+					for( i in 0...w.hitReg.length ) w.hitReg[i] = false;
+					var fi = fighters.indexOf(f);
+					if( fi >= 0 && fi < w.hitReg.length ) w.hitReg[fi] = true; // +181[owner 槽]=1
+					w.thrower = f;
+					w.flashKind = 0; w.shootFlash = false; // +71=0
+				}
+			} else if( w.state == WeaponEnt.HOVER && w.holder == f ) {
+				releaseHoverWeapon(w);
+			}
+		}
+	}
+
+	/** sub_464AC9 (L50827-50862): 随机合格目标 (非最近) — 排除自身/消滅链/+177 无敌;
+	 *  みかたどうし(friendlyFire) ON 时队友也可中, 否则仅异队。无候选 → null。 */
+	function randomTarget(f:Fighter):Null<Fighter> {
+		var cand:Array<Fighter> = [];
+		for( t in fighters ) {
+			if( t == f || t.gone() || t.invuln > 0 ) continue;
+			if( !friendlyFire && t.team == f.team ) continue;
+			cand.push(t);
+		}
+		return cand.length == 0 ? null : cand[Rnd.n(cand.length)];
+	}
+
+	/** mode2 释放 (sub_494D01 a3==2 支): 悬浮武器失速坠落成无害道具。 */
+	function releaseHoverWeapon(w:WeaponEnt) {
+		w.state = WeaponEnt.FLY;
+		w.phase = 0;
+		w.roll = 255;
+		w.az = 30;
+		w.hitOk = false;
+		w.bounces = 0;
+	}
+
 	/** 投出 (143/171..198 释放 tick → sub_4917E7 71392); WP12 定向投选面前最近敌人 */
 	public function throwWeapon(f:Fighter) {
 		var w = f.heldWeapon;
