@@ -2423,7 +2423,7 @@ class BatchFixTest {
 			pitCell.terrainType = oldTerrain;
 			pitCell.height = oldHeight;
 			check("Config.deathTerrain 为 false 时坠落深坑不判定死亡出局", f1.dead == false);
-			check("Config.deathTerrain 为 false 时重生重置空中状态", f1.wz == -17600);
+			check("Config.deathTerrain 为 false 时重生重置空中状态", f1.wz <= -17600); // 本格地面上方176px (C L24736-24750)
 
 			kd.core.Config.comboMove = true;
 			kd.core.Config.terrainDamage = true;
@@ -2493,6 +2493,13 @@ class BatchFixTest {
 				triggers: [{ tx: 10, ty: 5, targetSlot: 1 }],
 				targets: [{ slot: 1, dx: 200, dy: 30, dz: -64, dir: -1, flightAction: 1 }]
 			};
+			// C 触发门 (sub_4126CE:16769): 脚下格须 terrain==10 且脚底在格面或更低 — 临时武装测试格
+			var c105 = map.cellAt(10, 5);
+			var c115 = map.cellAt(11, 5);
+			var oldT105 = c105 != null ? c105.terrainType : -1;
+			var oldT115 = c115 != null ? c115.terrainType : -1;
+			if( c105 != null ) c105.terrainType = 10;
+			if( c115 != null ) c115.terrainType = 10;
 			var f = new Fighter();
 			f.battle = b;
 			f.actionId = Aids.IDLE;
@@ -2500,6 +2507,7 @@ class BatchFixTest {
 			f.invuln = 99; // 发射前残留无敌应被清 (原版触发 +177=0)
 			f.wx = 10 * 800 + 400; // 在格 (10, 5) 内
 			f.wy = 5 * 800 + 400;
+			f.wz = -map.groundPx(Std.int(f.wx / 100), Std.int(f.wy / 100)) * 100; // 踩格面
 			b.fighters = [f];
 			@:privateAccess b.tickStageEtcData();
 			check("大炮触发后角色应被移动到目标 X (dx * 100)", f.wx == 200 * 100);
@@ -2519,6 +2527,7 @@ class BatchFixTest {
 			fRight.airborne = false;
 			fRight.wx = 11 * 800 + 400; // 在右半格 (11, 5) 内
 			fRight.wy = 5 * 800 + 400;
+			fRight.wz = -map.groundPx(Std.int(fRight.wx / 100), Std.int(fRight.wy / 100)) * 100;
 			b.fighters = [fRight];
 			@:privateAccess b.tickStageEtcData();
 			check("大炮右半格 (tx == trig.tx + 1) 掉入即刻触发发射，无需往左走", fRight.airborne && fRight.actionId == Aids.CANNON_FLIGHT && fRight.wx == 200 * 100);
@@ -2532,6 +2541,11 @@ class BatchFixTest {
 				triggers: [{ tx: 10, ty: 5, targetSlot: 1 }],
 				targets: [{ slot: 1, dx: 200, dy: 30, dz: -24, dir: 1, flightAction: 2 }]
 			};
+			var c105b = map.cellAt(10, 5);
+			var c115b = map.cellAt(11, 5);
+			var oldT105b = c105b != null ? c105b.terrainType : -1;
+			var oldT115b = c115b != null ? c115b.terrainType : -1;
+			if( c105b != null ) c105b.terrainType = 10;
 			var f2 = new Fighter();
 			f2.battle = b2;
 			f2.actionId = Aids.IDLE;
@@ -2539,6 +2553,7 @@ class BatchFixTest {
 			f2.invuln = 99; // 发射前残留无敌应被清 (原版触发 +177=0)
 			f2.wx = 10 * 800 + 400;
 			f2.wy = 5 * 800 + 400;
+			f2.wz = -map.groundPx(Std.int(f2.wx / 100), Std.int(f2.wy / 100)) * 100;
 			b2.fighters = [f2];
 			@:privateAccess b2.tickStageEtcData();
 			check("flightAction=2 应转为 Action 141", f2.actionId == Aids.CANNON_FLIGHT2);
@@ -2552,6 +2567,8 @@ class BatchFixTest {
 			check("Action 141 应在 tick40 转为 Action 12 (HIT1)", f2.actionId == Aids.HIT1);
 			check("Action 141 退出应落地并清减速 (残速由地面摩擦滑停)", !f2.airborne && f2.decX == 0);
 			map.etcData = null;
+			if( c105b != null ) c105b.terrainType = oldT105b;
+			if( c115b != null ) c115b.terrainType = oldT115b;
 		}
 
 		// 56. 测试 Stage03 #PUT ANA extra[1] = -40 像素修正
@@ -3958,13 +3975,13 @@ class BatchFixTest {
 				kd.core.Config.deathTerrainMode = 1;
 				var f1 = pitFighter();
 				f1.physics(map, null);
-				check("そくしちけい なし(mode1) 安全重生不扣分", !f1.dead && f1.score == 0 && f1.wz == -17600);
+				check("そくしちけい なし(mode1) 安全重生不扣分", !f1.dead && f1.score == 0 && f1.wz <= -17600); // wz=本格地面上方176px (L24736-24750)
 
 				kd.core.Config.deathTerrainMode = 2;
 				var f2 = pitFighter();
 				f2.physics(map, null);
 				check("そくしちけい げんてん(mode2) 重生且 score/Δ 各−5",
-					!f2.dead && f2.score == -5 && f2.scoreDelta == -5 && f2.wz == -17600);
+					!f2.dead && f2.score == -5 && f2.scoreDelta == -5 && f2.wz <= -17600);
 
 				pitCell.terrainType = oldT; pitCell.height = oldH;
 			}
@@ -5534,6 +5551,23 @@ class BatchFixTest {
 		}
 
 		Battle.inputLock = false;
+
+		// 112. 手柄绑定求值 evalJoyBound (sub_476223..274 轴方向阈值外四分之一 / 按钮号 0基)
+		{
+			var axes = [-0.8, 0.7]; // X 偏左超阈, Y 偏下超阈
+			var btns = [true, false, true];
+			check("joyBound -3 = X负/左 成立", PlayerInput.evalJoyBound(-3, axes, btns));
+			check("joyBound -4 = X正/右 不成立", !PlayerInput.evalJoyBound(-4, axes, btns));
+			check("joyBound -1 = Y负/上 不成立", !PlayerInput.evalJoyBound(-1, axes, btns));
+			check("joyBound -2 = Y正/下 成立", PlayerInput.evalJoyBound(-2, axes, btns));
+			var mid = [-0.5, 0.5]; // 阈值恰为中点 ±0.5 → 严格大于, 均不触发 (死区外四分之一)
+			check("joyBound 阈值边界 X=-0.5 不触发", !PlayerInput.evalJoyBound(-3, mid, btns));
+			check("joyBound 阈值边界 Y=+0.5 不触发", !PlayerInput.evalJoyBound(-2, mid, btns));
+			check("joyBound 按钮号 0 → btns[0] 按下", PlayerInput.evalJoyBound(0, axes, btns));
+			check("joyBound 按钮号 1 → 未按下", !PlayerInput.evalJoyBound(1, axes, btns));
+			check("joyBound 越界按钮号 → false", !PlayerInput.evalJoyBound(9, axes, btns));
+			check("joyBound 轴缺失 → 中位不触发", !PlayerInput.evalJoyBound(-3, [], btns));
+		}
 
 		var ok = failed == 0;
 		trace('[BatchFixTest] 结果: 通过 $passed 项, 失败 $failed 项 -> ' + (ok ? "PASS ✓" : "FAIL ✗"));

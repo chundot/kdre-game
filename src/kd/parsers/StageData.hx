@@ -141,6 +141,10 @@ class StageData {
 			}
 		}
 
+		// MapData+15: 全图格 frictionA 纯 max (sub_481F98 L63966-63972; 加载期一次性, opcode2 格改写不重算)
+		var maxFricA = 0;
+		for( c in cells ) if( c.frictionA > maxFricA ) maxFricA = c.frictionA;
+
 		var damageFloors : Array<DamageFloorEntry> = [];
 		if( ver >= 2 && offset + 2 <= b.length ) {
 			var lineCount : Int = b.getUInt16(offset);
@@ -174,7 +178,7 @@ class StageData {
 		return {
 			version: ver, headerByte13: headerByte13,
 			widthInTiles: widthInTiles, heightInTiles: heightInTiles,
-			cells: cells,
+			cells: cells, maxFricA: maxFricA,
 			damageFloors: damageFloors.length > 0 ? damageFloors : DEFAULT_V0_DAMAGE_FLOORS
 		};
 	}

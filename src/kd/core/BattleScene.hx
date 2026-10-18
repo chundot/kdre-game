@@ -749,7 +749,7 @@ class BattleScene {
 	public static var globalFrame:Int = 0;
 
 	/** 拾取消息号 → Effect01 文字格行表 (sub_41E5C9 v11 映射 L21059-21189; 格 15..27 = 32×8 文字条, 2026-09 逐像素破译) */
-	static final PICKUP_FX_ROWS:Array<Array<Array<Int>>> = [
+	public static final PICKUP_FX_ROWS:Array<Array<Array<Int>>> = [
 		[], // 0 无 (复活 21)
 		[], // 1 命中闪光 (非拾取)
 		[[20, 15]],           // 2 DEF Up!!
@@ -770,7 +770,7 @@ class BattleScene {
 	];
 
 	/** Effect01 格号 → 源矩形 (资源注册 L61295-61336: 8×8×8 横排换行 / 16×16×2 / 8×8×3 / 8×8×2 / 32×8×13 竖排) */
-	static function effectCellRect(c:Int):{ x:Int, y:Int, w:Int, h:Int } {
+	public static function effectCellRect(c:Int):{ x:Int, y:Int, w:Int, h:Int } {
 		if( c <= 7 ) return { x: (c % 4) * 8, y: Std.int(c / 4) * 8, w: 8, h: 8 };
 		if( c <= 9 ) return { x: (c - 8) * 16, y: 16, w: 16, h: 16 };
 		if( c <= 12 ) return { x: (c - 10) * 8, y: 32, w: 8, h: 8 };
@@ -779,12 +779,12 @@ class BattleScene {
 	}
 
 	/** 八向表 (sub_441DB3 type17/19 共用: x∈{−10,−7,0,7,10,7,0,−7}/y∈{0,−7,−10,−7,0,7,10,7}) */
-	static final FX8DX = [-10, -7, 0, 7, 10, 7, 0, -7];
-	static final FX8DY = [0, -7, -10, -7, 0, 7, 10, 7];
+	public static final FX8DX = [-10, -7, 0, 7, 10, 7, 0, -7];
+	public static final FX8DY = [0, -7, -10, -7, 0, 7, 10, 7];
 
 	/** 特效格绘制 (sub_49AB05 = 左上锚 blit: 弹字 −12/爆气条 −20 均手写预居中,
 	 *  type1/17 的 age0 −4/−4 即 C 把格心对到偏移点; v42=param 翻转 L37703-37706) */
-	static function drawFxCell(parent:h2d.Object, cell:Int, cx:Float, cy:Float, flipX:Bool, flipY:Bool) {
+	public static function drawFxCell(parent:h2d.Object, cell:Int, cx:Float, cy:Float, flipX:Bool, flipY:Bool) {
 		var rc = effectCellRect(cell);
 		var b = new h2d.Bitmap(Assets.effect01.sub(rc.x, rc.y, rc.w, rc.h), parent);
 		b.scaleX = flipX ? -1 : 1;
@@ -795,7 +795,7 @@ class BattleScene {
 
 	/** 2×2 镜像块 (type19 后段 L37599-37630: 四象限左上 = v16−size·(k%2==0)/v15−size·(k>=2? 1:0),
 	 *  翻右列/下行) — 块域 [cx−size, cx+size) */
-	static function drawFxMirror(parent:h2d.Object, cell:Int, cx:Float, cy:Float, size:Int) {
+	public static function drawFxMirror(parent:h2d.Object, cell:Int, cx:Float, cy:Float, size:Int) {
 		drawFxCell(parent, cell, cx - size, cy - size, false, false);
 		drawFxCell(parent, cell, cx, cy - size, true, false);
 		drawFxCell(parent, cell, cx - size, cy, false, true);

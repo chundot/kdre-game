@@ -7,7 +7,8 @@ import kd.res.Assets;
  * 场上武器绘制 (WeaponCG 帧 → WeaponTP 图案 → Weapon.bmp 8×8 切片合成)。
  * 对应 sub_490D23 (71031) 场上绘制 + sub_4788FA 被持插入。
  * 部件翻转/镜像语义与 FighterSprite.setFrame 同源 (sub_478C4C 59617-59620)。
- * 手部锚点精确值待细节核对 — 被持武器的定位暂由 BattleScene 按持有者近似。
+ * 手部锚点已按 C 移植: 持有者当前 CharGraphic 帧 +11/+12(手x按朝向)/+13(手y)/+15(插层),
+ * FighterSprite.syncHeldWeapon 逐帧重算 (sub_4967E4 case1 L73442-73455 同式)。
  */
 class WeaponSprite extends h2d.Object {
 	var partPool:Array<h2d.Bitmap> = [];

@@ -1,5 +1,8 @@
 package kd.core;
 
+/** 归一化手柄状态 (axes ±1, btns 按下布尔) — gamepadAt 输出, evalJoyBound 消费 */
+typedef JoyPadState = { axes:Array<Float>, btns:Array<Bool> };
+
 /**
  * 玩家输入 — 对应 KD.exe sub_476009 / sub_476DC7 的输入对象。
  * 13 键位掩码 + 边沿检测 (byte_4B93B4 按下帧表) + 双击冲刺检测。
@@ -93,20 +96,76 @@ class PlayerInput {
 
 	public function sample() {
 		tick++;
-		var l = key(leftKey()), r = key(rightKey());
-		var u = key(upKey()), d = key(downKey());
-		var a = key(aKey()), b = key(bKey()), c = key(cKey());
-		var st = key(startKey());
-		// 槽 7/8 = 专用合键 Trigger4 "A+B" / Trigger5 "A+C" (C 10485-10494 复制步):
-		// 按下时同 tick 点亮对应按钮计时器 (+233>0 → +230=+231; +234>0 → +230=+232),
-		// T4 → 拳+踢同沿 = 跳 (10955 v59&&v55), +400 不可用时落拳树; T5 → 拳+防 = 抓投/防御
-		var t4 = key(Config.keyBindings[idx][7]);
-		var t5 = key(Config.keyBindings[idx][8]);
-		a = a || t4 || t5;
-		b = b || t4;
-		c = c || t5;
-		var sel = hxd.Key.isDown(Config.keyBindings[idx][9]);
+		var l:Bool, r:Bool, u:Bool, d:Bool, a:Bool, b:Bool, c:Bool, st:Bool, sel:Bool;
+		var dev = Config.initDevices[idx];
+		var jb = dev >= 0 ? Config.joyBindings[idx] : null;
+		joyPad = jb != null ? gamepadAt(dev) : null;
+		if( joyPad != null ) {
+			// 摇杆设备 (C +0=1 → joyGetPosEx; InitDevice 值 = 摇杆号):
+			// 11 路绑定逐项求值, 方向可为轴码 (-1..-4) 或按钮号
+			l = joyBound(jb[2]); r = joyBound(jb[3]);
+			u = joyBound(jb[0]); d = joyBound(jb[1]);
+			a = joyBound(jb[4]); b = joyBound(jb[5]); c = joyBound(jb[6]);
+			st = joyBound(jb[10]); sel = joyBound(jb[9]);
+			var t4 = joyBound(jb[7]);
+			var t5 = joyBound(jb[8]);
+			a = a || t4 || t5;
+			b = b || t4;
+			c = c || t5;
+		} else {
+			l = key(leftKey()); r = key(rightKey());
+			u = key(upKey()); d = key(downKey());
+			a = key(aKey()); b = key(bKey()); c = key(cKey());
+			st = key(startKey());
+			// 槽 7/8 = 专用合键 Trigger4 "A+B" / Trigger5 "A+C" (C 10485-10494 复制步):
+			// 按下时同 tick 点亮对应按钮计时器 (+233>0 → +230=+231; +234>0 → +230=+232),
+			// T4 → 拳+踢同沿 = 跳 (10955 v59&&v55), +400 不可用时落拳树; T5 → 拳+防 = 抓投/防御
+			var t4 = key(Config.keyBindings[idx][7]);
+			var t5 = key(Config.keyBindings[idx][8]);
+			a = a || t4 || t5;
+			b = b || t4;
+			c = c || t5;
+			sel = hxd.Key.isDown(Config.keyBindings[idx][9]);
+		}
 		applyRaw(l, r, u, d, a, b, c, st, sel);
+	}
+
+	// ---- 手柄轮询 (C sub_476009 摇杆支 → joyGetPosEx; 浏览器走 Gamepad API) ----
+	// 绑定值: >=0 = 按钮号 (JOYINFOEX.dwButtons 0基 bit 序, Web Gamepad buttons[] 同序);
+	// -1..-4 = 轴方向 (-1=Y负上 / -2=Y正下 / -3=X负左 / -4=X正右, sub_476223..274),
+	// 阈值 = joyGetDevCapsA 量程 25%/75% 处 (中央 50% 死区, Web axes±1 域 → ±0.5)。
+	// InitDevice ≥0 = 0基摇杆号 (探测失败/拔出 → 落回键盘支; C 为初始化期回退+运行时冻结,
+	// 复刻取每 tick 实时存在判断, 语义等价且避免冻结在末次采样)。
+	var joyPad:JoyPadState = null;
+
+	/** 取 dev 号手柄当前状态 (归一化 axes/buttons; 不存在/未连接 → null) */
+	public static function gamepadAt(dev:Int):JoyPadState {
+		#if js
+		var pads = js.Browser.navigator.getGamepads();
+		if( pads == null ) return null;
+		var pad:Dynamic = pads[dev];
+		if( pad == null || pad.connected == false ) return null;
+		var btns:Dynamic = pad.buttons;
+		return {
+			axes: pad.axes != null ? pad.axes : [],
+			btns: btns == null ? [] : [for( i in 0...btns.length ) btns[i].pressed == true || btns[i].value > 0.5]
+		};
+		#else
+		return null;
+		#end
+	}
+
+	inline function joyBound(v:Int):Bool {
+		return evalJoyBound(v, joyPad.axes, joyPad.btns);
+	}
+
+	/** 纯绑定求值 (可注入合成手柄状态做 headless 测试) */
+	public static function evalJoyBound(v:Int, axes:Array<Float>, buttons:Array<Bool>):Bool {
+		if( v >= 0 ) return v < buttons.length && buttons[v];
+		var ax = (v == -1 || v == -2) ? 1 : 0;   // -1/-2 = Y 轴, -3/-4 = X 轴
+		var neg = (v == -1 || v == -3);          // 负向 = 上/左
+		var val = ax < axes.length ? axes[ax] : 0.0;
+		return neg ? val < -0.5 : val > 0.5;
 	}
 
 	/**

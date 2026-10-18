@@ -71,9 +71,10 @@ class DemoPlayer extends h2d.Object {
 	var patSourceBmp:BMPImage = null;         // LoadBmp 原图 (cmd32 改写调色板后重建 tile 用)
 	var bgPalSlot:Int = -1;                   // LoadBmp 调色板注册到的槽号
 	var bgPalVerUsed:Int = -1;                // 已渲染所用槽版本
-	// cmd27 特效槽 (sub_442863): {x,y,type} 极简近似渲染
-	var fxs:Array<{ x:Float, y:Float, type:Int, tick:Int }> = [];
-	var fxGfx:h2d.Graphics;
+	// cmd27 特效槽 (sub_4561A5 分配 → sub_4419F6 tick / sub_441DB3 渲染): 32×36B 槽池同构
+	var fxs:Array<{ x:Float, y:Float, type:Int, age:Int, param:Int }> = [];
+	var fxRoot:h2d.Object;
+	var fxTick = 0;
 	var shadowG:h2d.Graphics;                 // cmd28 影子层 (精灵之下)
 	var dialogOn = false;                     // 字幕内容标志 (cmd14/19); 可见性 = dialogOn && winEnable
 	var backBmps:Array<h2d.Bitmap> = [];
@@ -545,7 +546,7 @@ class DemoPlayer extends h2d.Object {
 			actors.push(a);
 		}
 		// cmd27 特效层 (精灵之上/幕布之下)
-		fxGfx = new h2d.Graphics(this);
+		fxRoot = new h2d.Object(this);
 		// cmd20 黑幕 (64 级 alpha, 精灵之上/字幕之下; sub_457408)
 		fadeB = new h2d.Bitmap(h2d.Tile.fromColor(0x000000, 320, 240), this);
 		fadeB.visible = false;
@@ -684,6 +685,7 @@ class DemoPlayer extends h2d.Object {
 
 	public function tick() {
 		if( !started ) return;
+		fxTick++; // 特效闪烁源 (C dword_4B93B0 全局帧奇偶)
 
 		for( a in actors ) {
 			stepMovement(a);
@@ -731,17 +733,38 @@ class DemoPlayer extends h2d.Object {
 			var vol = (bgmFadeMode == 1 ? 100 - pct : pct) / 100;
 			SoundBank.bgmChannel.volume = SoundBank.bgmVolume * (vol < 0 ? 0 : (vol > 1 ? 1 : vol));
 		}
-		// cmd27 特效槽生命周期 (sub_442863 极简近似): 扩散环 ~12 tick 消隐
+		// cmd27 特效槽生命周期 (sub_4419F6 L37306-37453): 逐 tick 推进, 死亡出池
 		if( fxs.length > 0 ) {
 			for( i in 0...fxs.length ) {
 				var f = fxs[fxs.length - 1 - i];
-				if( ++f.tick > 12 ) fxs.remove(f);
+				if( stepFx(f) ) fxs.remove(f);
 			}
 		}
 		renderAll();
 		// 原版先推进和绘制，再处理结束请求；关帘期间其余演员/字幕继续更新。
 		if( allowSkip && kd.core.UiInput.confirm() ) finishRequested = true;
 		if( finishRequested && !finished ) finish();
+	}
+
+	/** 特效槽单步 (sub_4419F6 L37306-37453): ++age; 进入 age0 那拍做登记初始化
+	 *  (type1 x/y −4/−4 = 格心对偏移点; type17 param≠0 先镜像 x 再 −4/−4)。
+	 *  文字条 2..16 存储侧上浮 y−1 @ age%3==0 (spawn 预跑拍即 −1, 全程 −20px)。
+	 *  返回 true = 死亡出池; type17 存活=属主仍 AID96, cmd27 无主 → 入场即死。 */
+	function stepFx(f:{ x:Float, y:Float, type:Int, age:Int, param:Int }):Bool {
+		f.age++;
+		if( f.age == 0 ) {
+			if( f.type == 1 ) { f.x -= 4; f.y -= 4; }
+			else if( f.type == 17 ) { if( f.param != 0 ) f.x = -f.x; f.x -= 4; f.y -= 4; }
+		}
+		if( f.type >= 2 && f.type <= 16 && f.age % 3 == 0 ) f.y -= 1;
+		return switch( f.type ) {
+			case 1: f.age >= 6;                              // L37327
+			case 17: true;                                   // 无主 → 即死 (L37334-37354 存活性判据)
+			case 18: f.age >= 24;                            // L37355-37363
+			case 19: f.age >= 31;                            // L37364-37380
+			case 20: f.age >= 20;                            // L37381-37385
+			default: f.age >= 60;                            // 文字条 2..16 (L37390-37400); ≥21 C 无死期, 兜底 60
+		};
 	}
 
 	/** 运动积分 (sub_48CD23): 100 = 1px; 加速度作用于速度后积分位置; z≤0 着地触发事件槽2。 */
@@ -953,11 +976,13 @@ class DemoPlayer extends h2d.Object {
 				for( s in actors ) if( s != a && s.def.group == C(1) ) {
 					s.x = a.x; s.y = a.y; s.z = a.z;
 				}
-			case 27: // 特效槽 (sub_442863): 27, type, abs, ox, oy — abs=0 偏移叠加到调用者坐标
-				var fx = { x: C(3) + (C(2) == 0 ? a.dx + a.x / 100 : 0.0),
-					y: C(4) + (C(2) == 0 ? a.dy + a.y / 100 - a.z / 100 : 0.0),
-					type: C(1), tick: 0 };
-				fxs.push(fx);
+			case 27: // 特效槽 (sub_48A94C case 0x1B L68759-68775 → sub_4561A5):
+				// 27, type, abs, ox, oy — abs!=0 绝对屏位; ==0 → ox+调用者x/100, oy+调用者y/100
+				// (仅 +104/+108, 无锚点 dx/dy、无 z); age=-1 入场立即预跑一拍 (sub_441980)
+				var fx = { x: C(3) + (C(2) == 0 ? a.x / 100 : 0.0),
+					y: C(4) + (C(2) == 0 ? a.y / 100 : 0.0),
+					type: C(1), age: -1, param: 0 };
+				if( !stepFx(fx) ) fxs.push(fx); // 预跑即死 (type17 无主) 不入池
 			case 28: // 影子开关 (+92, case 0x1C): 28, flag — 非0 → 脚下绘制椭圆影
 				a.shadow = C(1);
 			case 29: // +86 调色板槽号: 29, id (case 0x1D) — 换槽后重建贴图
@@ -1213,9 +1238,8 @@ class DemoPlayer extends h2d.Object {
 			bgPalVerUsed = palVer[bgPalSlot];
 			rebuildPatSource();
 		}
-		// cmd28 影子层与 cmd27 特效层每帧重绘
+		// cmd28 影子层每帧重绘 (cmd27 特效层在末尾走 fxRoot)
 		shadowG.clear();
-		fxGfx.clear();
 		for( a in actors ) {
 			if( !a.active ) { hideVisual(a); continue; }
 			var bodyHidden = a.frame < 0 || a.hidden;
@@ -1299,10 +1323,64 @@ class DemoPlayer extends h2d.Object {
 				a.bit.visible = !a.hidden;
 			}
 		}
-		// cmd27 特效 (sub_441DB3 全渲染近似): 扩散白环 ~12 tick
-		for( f in fxs ) {
-			fxGfx.lineStyle(1, 0xffffff, 1 - f.tick / 12);
-			fxGfx.drawCircle(f.x - Std.int(camX), f.y - Std.int(camY), 4 + f.tick * 2);
+		// cmd27 特效 (sub_441DB3 per-type 分派; Effect01 格表/绘制函数与 BattleScene 共用):
+		// 无主槽 → x−camX / y 直用 (L37505-37515; 不减 camY)
+		if( fxRoot != null ) {
+			fxRoot.removeChildren();
+			if( kd.res.Assets.effect01 != null ) {
+				for( f in fxs ) {
+					var bx = f.x - camX, by = f.y;
+					switch( f.type ) {
+					case 1: // 命中闪光: 格 (age-1)/2 ∈ 0..2, param 翻转 (L37315-37329/37703)
+						var c = Std.int((f.age - 1) / 2); if( c < 0 ) c = 0; if( c > 2 ) c = 2;
+						kd.core.BattleScene.drawFxCell(fxRoot, c, bx, by, f.param != 0, false);
+					case 18: // 翻滚留痕: 格 4+age/8 ∈ 4..6 (L37355-37363/37703)
+						kd.core.BattleScene.drawFxCell(fxRoot, 4 + Std.int(f.age / 8), bx, by, f.param != 0, false);
+					case 19: // 超必杀入场 (L37587-37676): <15 八向收束环 → 格3 → 格7/8/9 镜像块
+						if( f.age < 15 ) {
+							var v20 = 32 - Std.int(f.age * f.age / 7);
+							for( d in 0...8 ) {
+								var dx = kd.core.BattleScene.FX8DX[d], dy = kd.core.BattleScene.FX8DY[d];
+								var ax = dx < 0 ? -dx : dx;
+								var c = ax == 10 ? 10 : ax == 7 ? 12 : 11;
+								kd.core.BattleScene.drawFxCell(fxRoot, c, bx - 4 + Std.int(dx * v20 / 10), by - 4 + Std.int(dy * v20 / 10), dx > 0, dy > 0);
+							}
+						} else if( f.age < 19 ) kd.core.BattleScene.drawFxCell(fxRoot, 3, bx - 4, by - 4, false, false);
+						else if( f.age < 23 ) kd.core.BattleScene.drawFxMirror(fxRoot, 7, bx, by, 8);
+						else if( f.age < 27 ) kd.core.BattleScene.drawFxMirror(fxRoot, 8, bx, by, 16);
+						else kd.core.BattleScene.drawFxMirror(fxRoot, 9, bx, by, 16);
+					case 20: // 水花碎片 (L37677-37702): 双流相位 5n+age, 左右镜像抛物线, 格13/14
+						if( f.age <= 12 || fxTick % 2 == 0 ) {
+							for( n in 0...2 ) {
+								var v7 = 5 * n + f.age;
+								if( v7 > 20 ) continue;
+								var cell = v7 <= 10 ? 13 : 14;
+								var dx = Std.int(v7 / (3 - n)) + 2;
+								var dy = Std.int((5 * v7 - 100) * v7 / 100) - 4 - 4 * n;
+								kd.core.BattleScene.drawFxCell(fxRoot, cell, bx - dx - 4, by + dy, false, false);
+								kd.core.BattleScene.drawFxCell(fxRoot, cell, bx + dx - 4, by + dy, true, false);
+							}
+						}
+					default: // 文字条 2..16 (PICKUP_FX_ROWS; 上浮已走存储侧 stepFx, 渲染直用 f.y)
+						var rows = f.type >= 0 && f.type < kd.core.BattleScene.PICKUP_FX_ROWS.length
+							? kd.core.BattleScene.PICKUP_FX_ROWS[f.type] : null;
+						if( rows == null || rows.length == 0 ) continue;
+						for( r in 0...rows.length ) {
+							var cells = rows[r];
+							var curX = bx - (cells.length == 1 ? 16 : (cells.length >= 3 ? 36 : 24));
+							var rowY = by - 8 * r; // type4 第二行上移 8 (byte_4B0671 {3,0} 支)
+							for( ci in 0...cells.length ) {
+								var c = cells[ci];
+								var rc = kd.core.BattleScene.effectCellRect(c);
+								var bit = new h2d.Bitmap(kd.res.Assets.effect01.sub(rc.x, rc.y, rc.w, rc.h), fxRoot);
+								bit.x = curX;
+								bit.y = rowY;
+								curX += (c == 24 ? 32 : 24);
+							}
+						}
+					}
+				}
+			}
 		}
 	}
 

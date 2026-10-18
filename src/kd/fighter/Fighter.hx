@@ -4119,15 +4119,14 @@ class Fighter {
 						score -= 5;
 						scoreDelta -= 5; // +588 同减 → ShowPoint 指示与 Cursour 音联动 (L24732)
 					}
-					var safe = battle != null ? battle.randomGroundCell() : { x: 16000, y: 10000 };
-					wx = safe.x;
-					wy = safe.y;
-					wz = -17600;
-					velX = 0; velY = 0; velZ = 0;
-					gravity = 30;
-					airborne = true;
+					// C sub_4259A4 L24736-24750: x 限屏带 scroll+8+rand%303 / y 全纵深,
+					// 拒绝采样至可走 (地面<1020 且非坑/非伤害线); wz = 本格地面上方 176px;
+					// 不改 +428 动作、不清速度 (旧实现强制 FALL + 清零系近似)
+					var rp = battle != null ? battle.pitRespawnCell() : { x: 160, y: 100, ground: 0 };
+					wx = rp.x * 100;
+					wy = rp.y * 100;
+					wz = -rp.ground * 100 - 17600;
 					koDone = false;
-					setState(Aids.FALL);
 					if( fell != null ) fell(this);
 				} else {
 					// 对战模式 (sub_4259A4 L24758-24765): 直切 Action 80 (消滅态 DEAD_GONE) 即死出局

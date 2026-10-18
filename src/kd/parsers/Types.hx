@@ -123,7 +123,10 @@ typedef StageMapData = {
 	widthInTiles:Int,
 	heightInTiles:Int,
 	cells:Array<StageMapCell>,
-	damageFloors:Array<DamageFloorEntry>
+	damageFloors:Array<DamageFloorEntry>,
+	/** MapData+15: 全图格 frictionA 纯 max (sub_481F98 L63966-63972; AI 追击步长/保距半径用)。
+	 *  parseMap 恒填; 测试手写数据可省 (消费侧按 50 普通地兜底)。 */
+	?maxFricA:Null<Int>
 }
 
 typedef StageObjPattern = {

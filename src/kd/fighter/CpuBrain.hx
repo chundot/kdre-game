@@ -229,6 +229,15 @@ class CpuBrain {
 			return;
 		}
 
+		// 举着同队队友 (+288): 5%/tick × 自身气场时窗 → 按 A 投出 (队友 → 84 追踪飞踢;
+		// C sub_4181B5 L18832-18850: +288→+304 同队 → rand%100<5 → sub_420FA1 时窗开 → +143=A;
+		// 窗外不按 — 普通输入分派里 A 举投时窗校验由 sub_417173 L18095 再做一次)
+		if( fighter.holdPartner != null && fighter.holdPartner.team == fighter.team
+			&& kd.core.Config.comboMove && Rnd.chance(0.05) && fighter.combineWindowOpen() ) {
+			inp.pressedA = true;
+			return;
+		}
+
 		// Select 邀请应答 (sub_46622B → AI mode 6/7/8, 计时 600)
 		if( combineTimer > 0 ) {
 			combineTimer--;
@@ -430,6 +439,8 @@ class CpuBrain {
 				}
 				return true;
 			}
+			// 队友被敌方持/骑 → 5%/tick 走近出拳 (复刻补充行为; 旧注「sub_420FA1 路径」系误读 —
+			// 该函数实为合体 QTE 时窗谓词 sub_43F0C8∈[130,270], 真路径已在上文 +288 支实现)
 			if( f.heldBy != null && f.heldBy.team != fighter.team && Rnd.chance(0.05) ) {
 				var rdx = f.heldBy.x - fighter.x;
 				if( rdx != 0 ) faceToward(rdx);
@@ -604,8 +615,10 @@ class CpuBrain {
 				if( idist > 10 ) {
 					setJoystickToward(inp, axI);
 					// 同主分支: 转向点 X 距离才是可跑直道 — 近转向不冲 (防过冲弹跳)
+					// maxFricA 缩放: 冰图全图滑 → 预估步长放大 (C sub_4181B5 L19447/19633),
+					// 复刻无 +84 raycast, 刹车房间门走同向缩放 (f=90 → 需 72px)
 					var runRoomI = wpi != null ? Math.abs(wpi.cx - pfSrcCx) * 8 : idist;
-					if( !itemHigher && runRoomI > 40 && Rnd.chance(0.25) ) { inp.dashed = true; inp.dashLatched = true; dashLatchT = 10; }
+					if( !itemHigher && runRoomI > 40 * mapFricA() / 50 && Rnd.chance(0.25) ) { inp.dashed = true; inp.dashLatched = true; dashLatchT = 10; }
 				} else if( !itemHigher && !inp.cDown ) {
 					// 到达道具处，输入拾取 (原版: 奔跑按C, 通常按A);
 					// cDown 已被对峙防御写 → 不写 A, 否则 A+C 复合成抓投抢走防御
@@ -781,7 +794,7 @@ class CpuBrain {
 				// 奔跑房间按转向点 X 距离算 (有路径时目标远≠直道远) — 转向列在
 				// 刹车距离内还冲 → 急停滑过转向点 → 两侧来回弹跳 (场景7 根修)
 				var runRoom = wp != null ? Math.abs(wp.cx - pfSrcCx) * 8 : dist;
-				if( runRoom > 40 && Rnd.chance(0.25) ) {
+				if( runRoom > 40 * mapFricA() / 50 && Rnd.chance(0.25) ) {
 					inp.dashed = true; // 奔跑接近
 					inp.dashLatched = true; dashLatchT = 10; // +84 脉冲 → +416=255 松开窗保持
 				} else if( dist <= 36 && Rnd.chance(0.15) ) {
@@ -962,6 +975,15 @@ class CpuBrain {
 		if( mode == 3 && targetWeapon != null ) return targetWeapon.z;
 		if( mode == 4 && targetItem != null ) return targetItem.z;
 		return target != null ? target.wz : fighter.wz;
+	}
+
+	/** MapData+15 全图摩擦极值 (C sub_47421B → sub_4181B5 追击步长/保距公式, L19447/19633/19699)。
+	 *  加载期一次性 max(格 frictionA); 无地图/未填 → 50 普通地。 */
+	function mapFricA():Int {
+		var b = fighter.battle;
+		var m = b != null ? b.map : null;
+		var mf = m != null && m.data != null ? m.data.maxFricA : null;
+		return mf != null && mf > 0 ? mf : 50;
 	}
 
 	/** 寻路网格构建 (C sub_424C9A +56 出口位 / sub_425617 +60 跳链)。

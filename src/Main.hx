@@ -373,6 +373,7 @@ class Main extends hxd.App {
 				game.tick(dt);
 			}
 			kd.core.InputEdge.endTick();
+			kd.core.UiInput.endTick(); // 手柄沿/连发基线刷新
 		}
 		updateFps(realDt, outputFrame);
 	}

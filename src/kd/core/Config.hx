@@ -8,7 +8,7 @@ package kd.core;
  *   damageDisplay→ BattleScene.spawnHitFx 伤害数字
  *   fpsDisplay   → Main FPS 角标
  *   sameChar     → CharSelectState 同角色光标限制
- *   weaponCount / weaponRates → 武器投放系统 (未实装, 先持久化)
+ *   weaponCount / weaponPoints → 武器投放系统 (WeaponEnt.rollType 140 点权重抽取已实装)
  *   attackButtonGuard → Fighter.GUARD 保持条件
  *   randomMartialType → CharSelectState 随机选人时连流派一起随机
  */

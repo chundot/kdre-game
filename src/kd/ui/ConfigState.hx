@@ -123,6 +123,7 @@ class ConfigState extends h2d.Object {
 	var keyCaptureSlot:Int = -1;   // -1=未捕获; 0..10 = Config.keyBindings 槽
 	var keyDeviceSelect = false;
 	var keyCaptureStates:Array<Int> = []; // 2=入场持键待释放，0=空闲，1=已按下待提交。
+	var joyCaptureStates:Array<Int> = []; // 摇杆侧同款 (扫码 -4..15 → 20 槽)
 	var keyReleaseRun = 2;
 	/** 行 → 键位槽 (DEVICE 行不可改) */
 	static final KEY_ROW_SLOTS = [-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
@@ -344,6 +345,30 @@ class ConfigState extends h2d.Object {
 		refreshKeyMenu();
 	}
 
+	/** 摇杆绑定值显示名 (-1..-4=轴方向, >=0=按钮号) */
+	static function joyName(v:Int):String {
+		return switch( v ) {
+			case -1: "Y-"; case -2: "Y+"; case -3: "X-"; case -4: "X+";
+			default: v >= 0 ? "B" + v : "?" + v;
+		}
+	}
+
+	/** 已连接手柄的最高设备号 +1 (InitDevice 值域 -1..pads-1) */
+	static function padCount():Int {
+		#if js
+		var pads = js.Browser.navigator.getGamepads();
+		if( pads == null ) return 0;
+		var n = 0;
+		for( i in 0...pads.length ) {
+			var p:Dynamic = pads[i];
+			if( p != null && p.connected == true ) n = i + 1;
+		}
+		return n;
+		#else
+		return 0;
+		#end
+	}
+
 	static function keyName(vk:Int):String {
 		return switch( vk ) {
 			case 37: "←"; case 38: "↑"; case 39: "→"; case 40: "↓";
@@ -373,10 +398,13 @@ class ConfigState extends h2d.Object {
 			if( keyScroll < kd.core.Config.keyBindings.length - 4 ) KFont.drawText(keyValsRoot, 298, 16, "->");
 			for( p in keyScroll...Std.int(Math.min(keyScroll + 4, kd.core.Config.keyBindings.length)) ) {
 				var center = 98 + 52 * (p - keyScroll);
+				var dev = kd.core.Config.initDevices[p];
+				var isJoy = dev >= 0 && kd.core.Config.joyBindings[p] != null;
 				KFont.drawHalf(keyValsRoot, center - 8, 16, (p + 1) + "P");
-				KFont.drawHalf(keyValsRoot, center - 8, KEY_ROW_YS[0], "KB");
+				KFont.drawHalf(keyValsRoot, center - 8, KEY_ROW_YS[0], isJoy ? "JS" + (dev + 1) : "KB");
+				var binds = isJoy ? kd.core.Config.joyBindings[p] : kd.core.Config.keyBindings[p];
 				for( s in 0...11 ) {
-					var name = keyName(kd.core.Config.keyBindings[p][s]);
+					var name = isJoy ? joyName(binds[s]) : keyName(binds[s]);
 					KFont.drawHalf(keyValsRoot, center - 4 * name.length, KEY_ROW_YS[s + 1], name);
 				}
 			}
@@ -553,42 +581,81 @@ class ConfigState extends h2d.Object {
 
 	function keyInput(player:Int, slot:Int, repeat:Bool = false):Bool {
 		var keys = kd.core.Config.keyBindings[player];
-		if( keys == null || keys.length <= slot ) return false;
-		return repeat ? kd.core.InputEdge.repeated(keys[slot]) : kd.core.InputEdge.pressed(keys[slot]);
+		if( keys != null && keys.length > slot
+			&& (repeat ? kd.core.InputEdge.repeated(keys[slot]) : kd.core.InputEdge.pressed(keys[slot])) )
+			return true;
+		// 摇杆设备玩家走 joyBindings (C: 配置界面按所选玩家的设备槽读输入)
+		return repeat ? kd.core.UiInput.joyRepeat(player, slot) : kd.core.UiInput.joyPressed(player, slot);
 	}
 
 	function tickKeyMenu() {
 		if( keyCaptureSlot >= 0 ) {
-			// C L42694-42723: 入场按住键先松开；随后按住→松开才提交，按VK升序。
-			var releasedVK = 0;
-			for( vk in 1...256 ) {
-				if( hxd.Key.isDown(vk) ) {
-					if( keyCaptureStates[vk] == 0 ) keyCaptureStates[vk] = 1;
-				} else {
-					var released = keyCaptureStates[vk] == 1;
-					keyCaptureStates[vk] = 0;
-					if( released ) {
-						releasedVK = vk;
-						break;
+			if( kd.core.Config.initDevices[keyPlayerSel] >= 0 ) {
+				// 摇杆捕获 (sub_44ED4D L42729-42756): 扫码 -4..15 (轴方向 + 按钮位),
+				// 同键盘「入场按住先松开 → 按下→松开提交」状态机, 写 joyBindings
+				var pad = kd.core.PlayerInput.gamepadAt(kd.core.Config.initDevices[keyPlayerSel]);
+				var releasedCode = 16;
+				for( code in -4...16 ) {
+					var down = pad != null && kd.core.PlayerInput.evalJoyBound(code, pad.axes, pad.btns);
+					var ci = code + 4;
+					if( down ) {
+						if( joyCaptureStates[ci] == 0 ) joyCaptureStates[ci] = 1;
+					} else {
+						var released = joyCaptureStates[ci] == 1;
+						joyCaptureStates[ci] = 0;
+						if( released ) { releasedCode = code; break; }
 					}
 				}
-			}
-			keyReleaseRun = releasedVK > 0 ? (keyReleaseRun + 1) & 255 : 0;
-			if( keyReleaseRun == 1 ) {
-				kd.core.Config.keyBindings[keyPlayerSel][keyCaptureSlot] = releasedVK;
-				kd.core.Config.save();
-				kd.res.SoundBank.playSe("Click");
-				if( ++keyCaptureSlot >= 11 ) keyCaptureSlot = -1;
-				refreshKeyMenu(); updateDesc();
+				keyReleaseRun = releasedCode != 16 ? (keyReleaseRun + 1) & 255 : 0;
+				if( keyReleaseRun == 1 ) {
+					kd.core.Config.joyBindings[keyPlayerSel][keyCaptureSlot] = releasedCode;
+					kd.core.Config.save();
+					kd.res.SoundBank.playSe("Click");
+					if( ++keyCaptureSlot >= 11 ) keyCaptureSlot = -1;
+					refreshKeyMenu(); updateDesc();
+				}
+			} else {
+				// C L42694-42723: 入场按住键先松开；随后按住→松开才提交，按VK升序。
+				var releasedVK = 0;
+				for( vk in 1...256 ) {
+					if( hxd.Key.isDown(vk) ) {
+						if( keyCaptureStates[vk] == 0 ) keyCaptureStates[vk] = 1;
+					} else {
+						var released = keyCaptureStates[vk] == 1;
+						keyCaptureStates[vk] = 0;
+						if( released ) {
+							releasedVK = vk;
+							break;
+						}
+					}
+				}
+				keyReleaseRun = releasedVK > 0 ? (keyReleaseRun + 1) & 255 : 0;
+				if( keyReleaseRun == 1 ) {
+					kd.core.Config.keyBindings[keyPlayerSel][keyCaptureSlot] = releasedVK;
+					kd.core.Config.save();
+					kd.res.SoundBank.playSe("Click");
+					if( ++keyCaptureSlot >= 11 ) keyCaptureSlot = -1;
+					refreshKeyMenu(); updateDesc();
+				}
 			}
 		} else if( keyDeviceSelect ) {
-			// 当前输入后端仅KB；仍保留原版设备确认步骤，由所选玩家操作。
+			// 设备行: 左右在 KB(-1) ↔ JS1..JSn (0基 Gamepad 序号) 间循环, 由所选玩家操作
 			var delta = (keyInput(keyPlayerSel, 3, true) ? 1 : 0) - (keyInput(keyPlayerSel, 2, true) ? 1 : 0);
-			if( delta != 0 ) kd.res.SoundBank.playSe("Cursour");
-			else if( keyInput(keyPlayerSel, 4) ) {
+			if( delta != 0 ) {
+				var maxDev = padCount() - 1;
+				var dev = kd.core.Config.initDevices[keyPlayerSel] + delta;
+				if( dev > maxDev ) dev = -1; else if( dev < -1 ) dev = maxDev;
+				if( dev != kd.core.Config.initDevices[keyPlayerSel] ) {
+					kd.core.Config.initDevices[keyPlayerSel] = dev;
+					kd.core.Config.save();
+				}
+				kd.res.SoundBank.playSe("Cursour");
+				refreshKeyMenu();
+			} else if( keyInput(keyPlayerSel, 4) ) {
 				keyDeviceSelect = false;
 				keyCaptureSlot = 0;
 				keyCaptureStates = [for( vk in 0...256 ) 2];
+				joyCaptureStates = [for( i in 0...20 ) 2];
 				keyReleaseRun = 2;
 				kd.res.SoundBank.playSe("Click");
 				refreshKeyMenu(); updateDesc();

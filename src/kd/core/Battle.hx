@@ -470,6 +470,24 @@ class Battle {
 	public function fieldWidth():Int return stage != null ? stage.stageW : 496;
 	public function fieldDepth():Int return map != null ? map.depthPx() : 176;
 
+	/** 落穴重生落点 (sub_4259A4 L24736-24750 → sub_4773CC 可走判): x = 屏带
+	 *  cameraX+8+rand%303 (px), y = rand%(行数*8) 全纵深; 地面 <1020 且非坑/非伤害线。
+	 *  与通用 randomGroundCell (sub_4654DA, x 全图宽) 区分: 落穴重生限视野带内。 */
+	public function pitRespawnCell():{ x:Int, y:Int, ground:Int } {
+		var rows = map != null && map.data != null ? map.data.heightInTiles : 8;
+		var x0 = cameraX + 8;
+		for( tries in 0...64 ) {
+			var xp = x0 + Rnd.n(303);
+			var yp = Rnd.n(rows * 8);
+			var c = map != null ? map.cellAt(Std.int(xp / 8), Std.int(yp / 8)) : null;
+			var g = map != null ? map.groundPx(xp, yp) : 0;
+			if( g == kd.stage.StageMap.PIT || g == kd.stage.StageMap.WALL ) continue;
+			if( c != null && c.damageFloorId > 0 ) continue;
+			return { x: xp, y: yp, ground: g };
+		}
+		return { x: cameraX + 160, y: rows * 4, ground: 0 };
+	}
+
 	/** 随机合法格 (sub_4654DA 51032: 非坑/墙; 返回 ×100 坐标) */
 	public function randomGroundCell():{ x:Int, y:Int } {
 		var wpx = fieldWidth(), dpx = fieldDepth();
@@ -1481,7 +1499,8 @@ class Battle {
 	 * (11908-11912) = 永久封锁; **槽残留跨动作有效** (50/3/4 等非攻击态不清槽), 仅当攻方进入
 	 * 带 tick1 memset 的动作 (全部近战招/135/受击撞人系) 时整批清槽 — 旧「任意 setState 换 serial
 	 * 即解封」模型不等价 (跳攻命中倒地者的第二次判定因此漏进)。连打系无冷却概念, 靠 case 周期
-	 * memset 破封锁: 144 每 4 tick (28697); 145 默认/变体2/3 每 4 tick; 166 tick 2/8/16/22 (30936-30942)。
+	 * memset 破封锁: 144 每 4 tick (28697); 145 按 TY/持械分派 (TY1 {4,11,18}/TY4 {4,10,16}/持械
+	 * (t-4)%6/余 %4, L29091-29438); 166 tick 2/8/16/22 (30936-30942)。
 	 * 真冷却 = tick1 写 +452 数值, 每 tick 递减到 0 恢复可命中: 147=12 (29560), 204=5 (34350), 205=8 (34447);
 	 *   154/155/156/202 仅 BO2/3 = 8/5/10/8 (否则 255 封锁); 201 恒 255 (34599) 单次。
 	 * 57/58 不走命中扫描 (tick1 脚本直扣 + 受害侧变体续伤), 12 仅为复刻多段近似。
@@ -1546,7 +1565,8 @@ class Battle {
 		return switch( aid ) {
 			case Aids.DASH: (atk.hasSkill(0x2B) || atk.hasSkill(43)) && t % 6 == 0;
 			case 144: t % 4 == 0;
-			case 145: atk.type == 1 ? (t == 4 || t == 11 || t == 18) : t % 4 == 0; // TY1 29090-29094
+			case 145: atk.holdWeapon ? (t - 4) % 6 == 0  // 持械支 L29434-29438: {4,10,16,22,28}
+				: switch( atk.type ) { case 1: t == 4 || t == 11 || t == 18; case 4: t == 4 || t == 10 || t == 16; default: t % 4 == 0; }; // TY1 29091 TY4 29297 余 %4
 			case 148: t % 8 == 0; // 0x94 29586-29590
 			case 188: t % 10 == 0; // 0xBC L33190-33194
 			case 157: (t - 1) % 3 == 0; // 0x9D 30070-30074
@@ -1578,7 +1598,7 @@ class Battle {
 			case 155: bo23 ? 5 : 0;
 			case 156: bo23 ? 10 : 0;
 			case 202: bo23 ? 8 : 0;
-			case 57, 58: 12; // C 为 tick1 脚本直扣无冷却; 复刻多段近似 (13809-14149)
+			case 57, 58: 0; // C 无 +452 冷却: tick1 预写受害+242, 受害侧 59/60 脚本按 TY 定时交付 (13810/14445)
 			default: 0;
 		};
 	}
@@ -2268,53 +2288,59 @@ class Battle {
 		weapons.push(w);
 	}
 
-	/** 关卡机关大炮与弹射陷阱 (sub_41D580:20689 #ETCDATA) */
+	/** 关卡机关大炮与弹射陷阱 (sub_4126CE:16769 检测 → sub_41D3D7:20661 执行 → sub_488EAC:67317 查表)。
+	 *  踩上 terrain-10 格 (wz 已到该格面或更低, 落地那拍亦可触发) 先释放持人 (+304 链 L20667-20688),
+	 *  再按 {trigX,trigX+1}×trigY 命中触发项查 16B 目标记录; 显式槽越界 → 不传送;
+	 *  exitSel: 0→rand%2+1, 1→SA140, 2→SA141, ≥3→仅传送不改动作。 */
 	function tickStageEtcData() {
 		if( map == null || map.etcData == null || map.etcData.triggers == null || map.etcData.triggers.length == 0 ) return;
 		for( f in fighters ) {
-			if( f.gone() || f.airborne || f.actionId == Aids.DEAD_GONE || f.actionId == Aids.READY || f.actionId == Aids.VICTORY ) continue;
+			if( f.gone() || f.actionId == Aids.DEAD_GONE || f.actionId == Aids.READY || f.actionId == Aids.VICTORY ) continue;
 			var tx = Std.int(Math.floor(f.wx / 800.0));
 			var ty = Std.int(Math.floor(f.wy / 800.0));
+			// C v105==10 门: 脚下格须为 terrain-10, 且脚底在格面或更低 (-v100<=+336)
+			var cell = map.cellAt(tx, ty);
+			if( cell == null || cell.terrainType != 10 ) continue;
+			var gpx = map.groundPx(Std.int(f.wx / 100), Std.int(f.wy / 100));
+			if( gpx == kd.stage.StageMap.PIT || gpx == kd.stage.StageMap.WALL || f.wz < -gpx * 100 ) continue;
+			f.dropHeld(); // 踩 terrain-10 即解除抱持 (sub_41D3D7 查表前 +304 释放链, 无表亦生效)
 			for( trig in map.etcData.triggers ) {
 				var v5 = trig.tx - tx;
 				if( (v5 == 0 || v5 == -1) && ty == trig.ty ) {
 					var targets = map.etcData.targets;
 					if( targets == null || targets.length == 0 ) break;
 					var slot = trig.targetSlot;
-					if( slot == 0 ) {
-						slot = Rnd.n(targets.length) + 1;
-					}
-					var tgt = null;
-					if( slot > 0 && slot <= targets.length ) {
-						tgt = targets[slot - 1];
-					} else {
-						tgt = targets[0];
-					}
-					if( tgt != null ) {
-						f.wx = tgt.dx * 100;
-						f.wy = tgt.dy * 100;
-						f.wz = tgt.dz * 100;
-						f.facing = (tgt.dir == 1) ? 1 : -1;
+					if( slot == 0 ) slot = Rnd.n(targets.length) + 1;
+					else if( slot > targets.length ) break; // C sub_488EAC: 显式槽越界 → 返 0 不传送
+					var tgt = targets[slot - 1];
+					// sub_41D3D7 L20698-20720: +328/+332/+336=100*目标xyz; +424=(b12==1);
+					// +176=0/+177=0 (不闪不无敌), +178=1; +340..+384 全清零
+					f.wx = tgt.dx * 100;
+					f.wy = tgt.dy * 100;
+					f.wz = tgt.dz * 100;
+					f.facing = (tgt.dir == 1) ? 1 : -1;
+					f.resetMotion();
+					f.invuln = 0;
+					var sel = tgt.flightAction; // exitSel (目标记录 +13)
+					if( sel == 0 ) sel = Rnd.n(2) + 1;
+					if( sel == 1 || sel == 140 ) {
 						f.airborne = true;
-						// 原版 sub_41D580:20708-20720: +176=0/+177=0 (不闪不无敌), +178=1;
-						// 全部速度/加速度字段清零
-						f.resetMotion();
-						f.invuln = 0;
-						var action = (tgt.flightAction == 2 || tgt.flightAction == 141) ? Aids.CANNON_FLIGHT2 : Aids.CANNON_FLIGHT;
-						f.setStateHard(action);
-						if( action == Aids.CANNON_FLIGHT ) {
-							// 140 人体炮弹 (sub_426990 case 0x8C, 28096-28102): 抛物线
-							f.velX = f.facing * 450;
-							f.velZ = -350;
-							f.gravity = 30;
-						} else {
-							// 141 机关滑行 (case 0x8D, 28121-28126): 水平直线, +352=-v/90 线性减速,
-							// 无重力无竖直位移, 落地判定整段跳过 (LABEL_654, 17321) — 与 140 抛物线轨迹完全不同
-							f.velX = f.facing * 600;
-							f.decX = -Std.int(f.velX / 90);
-						}
+						f.setStateHard(Aids.CANNON_FLIGHT);
+						// 140 人体炮弹 (sub_426990 case 0x8C, 28096-28102): 抛物线
+						f.velX = f.facing * 450;
+						f.velZ = -350;
+						f.gravity = 30;
+						kd.res.SoundBank.playSe("Taihou");
+					} else if( sel == 2 || sel == 141 ) {
+						f.airborne = true;
+						f.setStateHard(Aids.CANNON_FLIGHT2);
+						// 141 机关滑行 (case 0x8D, 28121-28126): 水平直线, +352=-v/90 线性减速,
+						// 无重力无竖直位移, 落地判定整段跳过 (LABEL_654, 17321) — 与 140 抛物线轨迹完全不同
+						f.velX = f.facing * 600;
+						f.decX = -Std.int(f.velX / 90);
 						kd.res.SoundBank.playSe("Taihou");
 					}
+					// exitSel ≥3: 仅传送, 不改动作 (C 不写 +432)
 					break;
 				}
 			}
