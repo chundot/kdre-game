@@ -1,0 +1,24 @@
+#INIT
+LoadBmp, Stage\Stage03_Obj.bmp
+EntryPat,   0, 0, 112, 48, -1, 3,
+EntryPat, 336, 0,  40, 40, -1, 1,
+#INITEND
+
+#PUT
+ 0,  24, 72,  0, *BELTCOMBEYOR,
+ 2, 456, 16, 40, *ANA, 0,  -40,
+#PUTEND
+
+#MOVE
+*BELTCOMBEYOR, 1, 0, 12,
+      1, 1, 12,
+      1, 2, 12,
+      255,
+*ANA, 1, 3, 255,
+      255,
+#MOVEEND
+
+#ETCDATA
+0,  59, 1, 1,
+1, 415, 15, -64, 1, -1,
+#ETCDATAEND

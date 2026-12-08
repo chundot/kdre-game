@@ -1,0 +1,20 @@
+#INIT
+LoadBmp, Stage\Stage02_Obj.bmp
+EntryPat, 0,0,32,152,-1,-1,
+#INITEND
+
+#PUT
+ 0, 24, 0, 0, *LEFT,
+ 0,312, 0, 0,*RIGHT,
+#PUTEND
+
+#MOVE
+*LEFT,  1, 0, 2,
+        1, 1, 2,
+        1, 2, 4,
+      255,
+*RIGHT, 1, 3, 2,
+        1, 4, 2,
+        1, 5, 4,
+      255,
+#MOVEEND

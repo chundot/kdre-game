@@ -1,0 +1,4 @@
+#INIT
+BgmFileName, Stage01.wav
+#INITEND
+

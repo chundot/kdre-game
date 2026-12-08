@@ -1,0 +1,18 @@
+# Haxe / heaps 构建输出
+bin/
+
+# 资源打包产物 (tools/pack_assets.mjs --out / --dist)
+assets/
+dist/
+
+# 原版运行时生成的本地配置与不分发二进制
+KD/KD.exe
+KD/KD.ini
+KD/Save*.dat
+KD/KDMapEditor/KDMapEditor.exe
+
+# 测试 / 临时
+_diagnostics/
+_screenshots/
+_chrome-profile/
+node_modules/
