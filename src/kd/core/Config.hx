@@ -14,6 +14,7 @@ package kd.core;
  */
 class Config {
 
+	public static var language:String = kd.i18n.Locale.initial();
 	public static var fpsDisplay:Bool = false;
 	/** GameSpeed (KD.ini [Config], C +2496): idx+1=N；N==1全速，其余跳过frame%N==0。 */
 	public static var speedIndex:Int = 0;
@@ -99,6 +100,7 @@ class Config {
 	/** 应用 localStorage JSON 存档 (KD.ini 导入后重放, 保持「ini 打底 < 本地改动」优先级) */
 	static function applyJson(o:haxe.DynamicAccess<Dynamic>) {
 		{
+				if( kd.i18n.Locale.languages.contains(o.get("language")) ) language = o.get("language");
 				if( o.exists("fps") ) fpsDisplay = o.get("fps") == true;
 				if( o.exists("spd") ) {
 					var v:Int = o.get("spd");
@@ -279,7 +281,7 @@ class Config {
 			var kb = [];
 			for( row in keyBindings ) kb.push(row.copy());
 			var s = haxe.Json.stringify({
-				fps: fpsDisplay, spd: speedIndex, hs: hitStop, sc: sameChar,
+				language: language, fps: fpsDisplay, spd: speedIndex, hs: hitStop, sc: sameChar,
 				dd: damageDisplay, wc: weaponCount, abg: attackButtonGuard,
 				rmt: randomMartialType, sr: survivalRecords.copy(), wp: wp, kb: kb,
 				isp: itemSpawn, ff: friendlyFire, cm: comboMove,

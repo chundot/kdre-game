@@ -1,6 +1,8 @@
 package kd.ui;
 
 import kd.res.Assets;
+import kd.i18n.Locale;
+import kd.core.Config;
 
 /**
  * ConfigState — 完整复刻原版设置菜单 (KD.exe 状态 5, 6, 7)。
@@ -18,35 +20,9 @@ import kd.res.Assets;
  */
 class ConfigState extends h2d.Object {
 
-	static final ITEMS = [
-		"ＦＰＳの　ひょうじ",
-		"ゲームスピード",
-		"ヒットストップ",
-		"どうキャラたいせん",
-		"ダメージひょうじ",
-		"ぶきのかず",
-		"こうげきボタンガード",
-		"ランダムかくとうタイプ",
-		"ぶきのしゅつげんりつ",
-		"キーコンフィグ",
-		"ＫＤ．ｉｎｉの　エクスポート",
-		"ＫＤ．ｉｎｉの　インポート",
-	];
-
-	static final DESCS = [
-		"ＯＮにすると　ＦＰＳをひょうじします",
-		"ゲームスピードを　せっていできます",
-		"ＯＮにすると　ヒットストップを　しようします",
-		"ＯＮにすると　おなじキャラで　たいせんできるように　なります",
-		"ＯＮにすると　ダメージを　ひょうじします",
-		"しようする　ぶきのかずを　せっていできます",
-		"ＯＮにすると　こうげきボタンによる　ガードを　しようします",
-		"ＯＮにすると　キャラを　ランダムで　けっていしたとき\nかくとうタイプも　ランダムで　けっていされるように　なります",
-		"ぶきの　しゅつげんする　かくりつを　へんこうできます",
-		"キーコンフィグモードに　うつります",
-		"げんざいの　せっていを　ＫＤ．ｉｎｉとして　ほぞんします",
-		"ファイルから　ＫＤ．ｉｎｉを　よみこみます",
-	];
+	static final ITEMS = ["fps", "speed", "hitStop", "sameChar", "damage", "weapons",
+		"guard", "randomStyle", "rates", "keys", "export", "import", "language"];
+	static inline var LANGUAGE_ROW = 12;
 
 	// 14 种武器对应的 CG 帧号 (KD.exe dword_4B719C)
 	static final WEAPON_CG_FRAMES = [8, 21, 22, 23, 36, 53, 59, 67, 72, 84, 99, 123, 157, 183];
@@ -125,10 +101,9 @@ class ConfigState extends h2d.Object {
 	var keyCaptureStates:Array<Int> = []; // 2=入场持键待释放，0=空闲，1=已按下待提交。
 	var joyCaptureStates:Array<Int> = []; // 摇杆侧同款 (扫码 -4..15 → 20 槽)
 	var keyReleaseRun = 2;
-	/** 行 → 键位槽 (DEVICE 行不可改) */
-	static final KEY_ROW_SLOTS = [-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
-	static final KEY_ROW_NAMES = ["DEVICE", "UP", "DOWN", "LEFT", "RIGHT", "A", "B", "C", "A+B", "A+C", "SELECT", "START"];
-	static final KEY_ROW_YS = [32, 52, 62, 72, 82, 102, 112, 122, 132, 142, 162, 172];
+	static final ROW_KEYS = ["device", "up", "down", "left", "right", "a", "b", "c", "ab", "ac", "select", "start"];
+	static final KEY_ROW_YS = [30, 44, 56, 68, 80, 95, 107, 119, 131, 143, 159, 171];
+
 
 	var descRoot:h2d.Object;
 	var tickCount = 0;
@@ -164,10 +139,27 @@ class ConfigState extends h2d.Object {
 	// =========================================================================
 	// STATE 5: 主设置菜单
 	// =========================================================================
+	function label(parent:h2d.Object, x:Int, y:Int, text:String, centered = false):h2d.Object {
+		if( Config.language == "ja" )
+			return KFont.drawMulti(parent, x, y, text, centered ? 4 : 0);
+		return MenuFont.draw(parent, x, y, text, centered);
+	}
+
+	function changeLanguage(step:Int) {
+		var choices = Locale.languages;
+		Config.language = choices[(choices.indexOf(Config.language) + choices.length + step) % choices.length];
+		Config.save();
+		for( root in [mainRoot, weaponRoot, keyRoot] ) root.removeChildren();
+		buildMainMenu();
+		buildWeaponMenu();
+		buildKeyMenu();
+		updateDesc();
+	}
+
 	function buildMainMenu() {
 		// 标题窗口 (13,1 / 14x3)
 		UiKit.menuWindowTiles(mainRoot, 13, 1, 14, 3, true);
-		KFont.drawText(mainRoot, 160, 16, "コンフィグ　メニュー", 4);
+		label(mainRoot, 160, 16, Locale.text("config.title"), true);
 
 		// 主窗口 (10,5 / 20x18: 160x144, Y=40..184)
 		UiKit.menuWindowTiles(mainRoot, 10, 5, 20, 18, true);
@@ -195,11 +187,13 @@ class ConfigState extends h2d.Object {
 			if( idx >= ITEMS.length ) break;
 			var y = 60 + i * 16;
 			// 选项名称 (104, y)
-			KFont.drawText(itemRoot, 104, y, ITEMS[idx]);
+			label(itemRoot, 104, y, Locale.text("config." + ITEMS[idx]));
 			// C sub_4557D1: 数值为半宽，速度x192，其余x200。
 			var valStr = getValueString(idx);
 			if( valStr != "" ) {
-				KFont.drawHalf(itemRoot, idx == 1 ? 192 : 200, y, valStr);
+				if( idx == LANGUAGE_ROW ) MenuFont.draw(itemRoot, 182, y, valStr);
+				else if( Config.language == "ja" ) KFont.drawHalf(itemRoot, idx == 1 ? 192 : 200, y, valStr);
+				else MenuFont.draw(itemRoot, 200, y, valStr);
 			}
 		}
 		cursorIcon.y = 60 + (sel - scrollOffset) * 16;
@@ -207,14 +201,15 @@ class ConfigState extends h2d.Object {
 
 	function getValueString(idx:Int):String {
 		return switch( idx ) {
-			case 0: fpsDisplay ? "ON" : "OFF";
+			case 0: fpsDisplay ? Locale.text("value.on") : Locale.text("value.off");
 			case 1: SPEEDS[speedIndex % SPEEDS.length];
-			case 2: hitStop ? "ON" : "OFF";
-			case 3: sameChar ? "ON" : "OFF";
-			case 4: damageDisplay ? "ON" : "OFF";
+			case 2: hitStop ? Locale.text("value.on") : Locale.text("value.off");
+			case 3: sameChar ? Locale.text("value.on") : Locale.text("value.off");
+			case 4: damageDisplay ? Locale.text("value.on") : Locale.text("value.off");
 			case 5: Std.string(weaponCount);
-			case 6: attackButtonGuard ? "ON" : "OFF";
-			case 7: randomMartialType ? "ON" : "OFF";
+			case 6: attackButtonGuard ? Locale.text("value.on") : Locale.text("value.off");
+			case LANGUAGE_ROW: Locale.text("language.name");
+			case 7: randomMartialType ? Locale.text("value.on") : Locale.text("value.off");
 			default: "";
 		};
 	}
@@ -225,7 +220,7 @@ class ConfigState extends h2d.Object {
 	function buildWeaponMenu() {
 		// 标题窗口 (2,1 / 25x3: 200x24)
 		UiKit.menuWindowTiles(weaponRoot, 2, 1, 25, 3, true);
-		KFont.drawText(weaponRoot, 24, 18, "のこりポイント");
+		label(weaponRoot, 24, 18, Locale.text("weapon.points"));
 		weaponTitlePoints = new h2d.Object(weaponRoot);
 
 		// 主窗口 (2,4 / 36x19: 288x152)
@@ -336,7 +331,11 @@ class ConfigState extends h2d.Object {
 		UiKit.menuWindowTiles(keyRoot, 1, 1, 38, 22, true);
 
 		// 左侧行标 (顺序对应原版状态 7 相位 2 的 11 键: Up/Down/Left/Right/T1..T5/Select/Start)
-		for( i in 0...KEY_ROW_NAMES.length ) KFont.drawHalf(keyRoot, 16, KEY_ROW_YS[i], KEY_ROW_NAMES[i]);
+		for( i in 0...ROW_KEYS.length ) {
+			var row = Locale.text("controls." + ROW_KEYS[i]);
+			if( Config.language == "ja" ) KFont.drawHalf(keyRoot, 16, KEY_ROW_YS[i], row);
+			else MenuFont.draw(keyRoot, 16, KEY_ROW_YS[i], row);
+		}
 
 		// 值列实时读 Config.keyBindings (子容器, 每次刷新清空防文字堆叠)
 		keyValsRoot = new h2d.Object(keyRoot);
@@ -371,9 +370,9 @@ class ConfigState extends h2d.Object {
 
 	static function keyName(vk:Int):String {
 		return switch( vk ) {
-			case 37: "Left"; case 38: "Up"; case 39: "Right"; case 40: "Down";
-			case 16: "Shift"; case 17: "Ctrl"; case 18: "Alt"; case 13: "Enter"; case 9: "Tab"; case 32: "Space";
-			case 8: "Backspace"; case 27: "Esc";
+			case 37: Locale.text("key.left"); case 38: Locale.text("key.up"); case 39: Locale.text("key.right"); case 40: Locale.text("key.down");
+			case 16: "Shift"; case 17: "Ctrl"; case 18: "Alt"; case 13: Locale.text("key.enter"); case 9: "Tab"; case 32: Locale.text("key.space");
+			case 8: Locale.text("key.backspace"); case 27: "Esc";
 			default: vk >= 65 && vk <= 90 ? String.fromCharCode(vk)
 				: vk >= 48 && vk <= 57 ? String.fromCharCode(vk)
 				: vk >= 112 && vk <= 135 ? "F" + (vk - 111)
@@ -386,6 +385,11 @@ class ConfigState extends h2d.Object {
 		for( vk in 1...256 )
 			if( hxd.Key.isDown(vk) ) return true;
 		return false;
+	}
+
+	function drawBinding(center:Int, y:Int, text:String) {
+		if( Config.language == "ja" ) KFont.drawHalf(keyValsRoot, center - 4 * text.length, y, text);
+		else MenuFont.draw(keyValsRoot, center, y, text, true);
 	}
 
 	function refreshKeyMenu() {
@@ -401,18 +405,19 @@ class ConfigState extends h2d.Object {
 				var dev = kd.core.Config.initDevices[p];
 				var isJoy = dev >= 0 && kd.core.Config.joyBindings[p] != null;
 				KFont.drawHalf(keyValsRoot, center - 8, 16, (p + 1) + "P");
-				KFont.drawHalf(keyValsRoot, center - 8, KEY_ROW_YS[0], isJoy ? "JS" + (dev + 1) : "KB");
+				var device = isJoy ? Locale.text("controls.pad") + (dev + 1) : Locale.text("controls.keyboard");
+				drawBinding(center, KEY_ROW_YS[0], device);
 				var binds = isJoy ? kd.core.Config.joyBindings[p] : kd.core.Config.keyBindings[p];
 				for( s in 0...11 ) {
 					var name = isJoy ? joyName(binds[s]) : keyName(binds[s]);
-					KFont.drawHalf(keyValsRoot, center - 4 * name.length, KEY_ROW_YS[s + 1], name);
+					drawBinding(center, KEY_ROW_YS[s + 1], name);
 				}
 			}
 		}
 		var column = keyPlayerSel - keyScroll;
 		if( keyDeviceSelect ) {
 			keyCursor.x = 76 + 52 * column;
-			keyCursor.y = 32;
+			keyCursor.y = KEY_ROW_YS[0];
 		} else if( keyCaptureSlot < 0 ) {
 			keyCursor.x = 78 + 52 * column;
 			keyCursor.y = 16;
@@ -427,18 +432,15 @@ class ConfigState extends h2d.Object {
 	// =========================================================================
 	function updateDesc() {
 		if( descRoot != null ) descRoot.remove();
-		if( mode == 0 ) {
-			descRoot = KFont.drawMulti(this, 16, 208, DESCS[sel]);
-		} else if( mode == 1 ) {
-			descRoot = KFont.drawMulti(this, 16, 208, weaponEditing
-				? "ポイントを　わりふって　ください\nLERIで　１ずつ　UPDOで　５ずつ　ぞうげんします"
-				: "へんこうする　ぶきを　えらんでください\nセレクトで　すべての　ぶきを　" + (weaponRemaining() != 0 ? "１０" : "０") + "ポイントに　します");
-		} else if( mode == 2 ) {
-			descRoot = KFont.drawText(this, 16, 208, keyCaptureSlot >= 0
-				? "しようする　ボタンを　おしてください"
-				: keyDeviceSelect ? "しようする　デバイスを　えらんでください"
-				: "せっていを　へんこうする　プレイヤーを　えらんでください");
-		}
+		var message = switch( mode ) {
+			case 1:
+				var points = weaponRemaining() != 0 ? 10 : 0;
+				StringTools.replace(Locale.text(weaponEditing ? "weapon.edit" : "weapon.pick"), "{n}",
+					Config.language == "ja" ? KFont.fw(points) : Std.string(points));
+			case 2: Locale.text(keyCaptureSlot >= 0 ? "controls.capture" : keyDeviceSelect ? "controls.deviceHelp" : "controls.player");
+			default: Locale.text("help." + ITEMS[sel]);
+		};
+		descRoot = label(this, 16, 208, message);
 	}
 
 	public function tick() {
@@ -487,9 +489,10 @@ class ConfigState extends h2d.Object {
 					case 5: weaponCount = (weaponCount + 9 + change) % 9;
 					case 6: attackButtonGuard = !attackButtonGuard;
 					case 7: randomMartialType = !randomMartialType;
+					case LANGUAGE_ROW: changeLanguage(change);
 					default:
 				}
-				if( sel < 8 ) kd.res.SoundBank.playSe("Cursour");
+				if( sel < 8 || sel == LANGUAGE_ROW ) kd.res.SoundBank.playSe("Cursour");
 				refreshMainItems();
 			}
 
@@ -522,6 +525,7 @@ class ConfigState extends h2d.Object {
 						updateDesc();
 					case 10: exportIni();
 					case 11: importIni();
+					case LANGUAGE_ROW: if( change == 0 ) changeLanguage(1);
 				}
 			}
 

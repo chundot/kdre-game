@@ -12,14 +12,14 @@
 //   assets/<id>.<hash>.pack.gz      gzip 预压缩版 (运行时 DecompressionStream 解压)
 //
 // 分包策略:
-//   core = 全部非 BGM 文件 (启动门槛 ~8MB, gz ~5MB)
-//   bgm  = KD/BGM/** 惰性加载 (mp3 时 ~3.5MB; 未转码 26MB)
+//   core = 全部非 BGM 文件 (启动门槛 ~4.2MB, gz ~0.5MB)
+//   bgm  = KD/BGM/** 惰性加载 (mp3 时 ~6.9MB; 未转码 26MB)
 //
 // BGM 转码: wav(8bit PCM 22050) → mp3 (libmp3lame VBR q6 单声道, 需 PATH 有 ffmpeg)。
 //   manifest 键名仍是 "BGM/x.wav" (逻辑名不变), 载荷为 mp3 字节 —
 //   hxd.res.Sound.getData() 按魔数分派 ('I'/255→Mp3Data), 游戏代码零改动。
 
-import { execFileSync, execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as crypto from "node:crypto";
@@ -176,6 +176,7 @@ function main() {
     fs.mkdirSync(path.join(d, "assets"), { recursive: true });
     fs.copyFileSync(path.join(GAME, "index.html"), path.join(d, "index.html"));
     fs.copyFileSync(path.join(GAME, "bin", "kd.js"), path.join(d, "bin", "kd.js"));
+    fs.copyFileSync(path.join(ROOT, "i18n", "OFL.txt"), path.join(d, "OFL.txt"));
     for (const f of fs.readdirSync(OPT.out)) fs.copyFileSync(path.join(OPT.out, f), path.join(d, "assets", f));
     let total = 0, count = 0;
     for (const r of walk(d)) { total += fs.statSync(path.join(d, r)).size; count++; }

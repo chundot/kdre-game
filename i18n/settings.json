@@ -1,0 +1,287 @@
+{
+  "config.fps": {
+    "ja": "ＦＰＳの　ひょうじ",
+    "en": "Show FPS",
+    "zh-CN": "显示帧率"
+  },
+  "help.fps": {
+    "ja": "ＯＮにすると　ＦＰＳをひょうじします",
+    "en": "Show the frame rate.",
+    "zh-CN": "显示每秒帧数。"
+  },
+  "config.speed": {
+    "ja": "ゲームスピード",
+    "en": "Game speed",
+    "zh-CN": "游戏速度"
+  },
+  "help.speed": {
+    "ja": "ゲームスピードを　せっていできます",
+    "en": "Adjust the game speed.",
+    "zh-CN": "调整游戏运行速度。"
+  },
+  "config.hitStop": {
+    "ja": "ヒットストップ",
+    "en": "Hit stop",
+    "zh-CN": "打击停顿"
+  },
+  "help.hitStop": {
+    "ja": "ＯＮにすると　ヒットストップを　しようします",
+    "en": "Pause briefly on impact.",
+    "zh-CN": "命中时产生短暂停顿。"
+  },
+  "config.sameChar": {
+    "ja": "どうキャラたいせん",
+    "en": "Same fighter",
+    "zh-CN": "同角色对战"
+  },
+  "help.sameChar": {
+    "ja": "ＯＮにすると　おなじキャラで　たいせんできるように　なります",
+    "en": "Allow players to pick the same fighter.",
+    "zh-CN": "允许多名玩家选择同一角色。"
+  },
+  "config.damage": {
+    "ja": "ダメージひょうじ",
+    "en": "Show damage",
+    "zh-CN": "显示伤害"
+  },
+  "help.damage": {
+    "ja": "ＯＮにすると　ダメージを　ひょうじします",
+    "en": "Show damage numbers.",
+    "zh-CN": "显示命中造成的伤害。"
+  },
+  "config.weapons": {
+    "ja": "ぶきのかず",
+    "en": "Weapon count",
+    "zh-CN": "武器数量"
+  },
+  "help.weapons": {
+    "ja": "しようする　ぶきのかずを　せっていできます",
+    "en": "Set the number of weapons.",
+    "zh-CN": "设置场上的武器数量。"
+  },
+  "config.guard": {
+    "ja": "こうげきボタンガード",
+    "en": "Attack guard",
+    "zh-CN": "攻击键防御"
+  },
+  "help.guard": {
+    "ja": "ＯＮにすると　こうげきボタンによる　ガードを　しようします",
+    "en": "Allow guarding with attack buttons.",
+    "zh-CN": "允许使用攻击键防御。"
+  },
+  "config.randomStyle": {
+    "ja": "ランダムかくとうタイプ",
+    "en": "Random style",
+    "zh-CN": "随机流派"
+  },
+  "help.randomStyle": {
+    "ja": "ＯＮにすると　キャラを　ランダムで　けっていしたとき\nかくとうタイプも　ランダムで　けっていされるように　なります",
+    "en": "Random fighters also get a random style.",
+    "zh-CN": "随机选人时同时随机选择流派。"
+  },
+  "config.rates": {
+    "ja": "ぶきのしゅつげんりつ",
+    "en": "Weapon odds",
+    "zh-CN": "武器出现率"
+  },
+  "help.rates": {
+    "ja": "ぶきの　しゅつげんする　かくりつを　へんこうできます",
+    "en": "Adjust how often each weapon appears.",
+    "zh-CN": "调整每种武器的出现概率。"
+  },
+  "config.keys": {
+    "ja": "キーコンフィグ",
+    "en": "Key bindings",
+    "zh-CN": "按键设置"
+  },
+  "help.keys": {
+    "ja": "キーコンフィグモードに　うつります",
+    "en": "Change device and button bindings.",
+    "zh-CN": "设置玩家的输入设备和按键。"
+  },
+  "config.export": {
+    "ja": "ＫＤ．ｉｎｉの　エクスポート",
+    "en": "Export KD.ini",
+    "zh-CN": "导出KD.ini"
+  },
+  "help.export": {
+    "ja": "げんざいの　せっていを　ＫＤ．ｉｎｉとして　ほぞんします",
+    "en": "Save the current settings as KD.ini.",
+    "zh-CN": "将当前设置保存为KD.ini文件。"
+  },
+  "config.import": {
+    "ja": "ＫＤ．ｉｎｉの　インポート",
+    "en": "Import KD.ini",
+    "zh-CN": "导入KD.ini"
+  },
+  "help.import": {
+    "ja": "ファイルから　ＫＤ．ｉｎｉを　よみこみます",
+    "en": "Load settings from a KD.ini file.",
+    "zh-CN": "从KD.ini文件读取设置。"
+  },
+  "config.title": {
+    "ja": "コンフィグ　メニュー",
+    "en": "Settings",
+    "zh-CN": "设置"
+  },
+  "config.language": {
+    "ja": "Language",
+    "en": "Language",
+    "zh-CN": "语言"
+  },
+  "help.language": {
+    "ja": "Language: Left / Right",
+    "en": "Press Left or Right to change language.",
+    "zh-CN": "按左右键切换语言。"
+  },
+  "language.name": {
+    "ja": "日本語",
+    "en": "English",
+    "zh-CN": "简体中文"
+  },
+  "value.on": {
+    "ja": "ON",
+    "en": "On",
+    "zh-CN": "开"
+  },
+  "value.off": {
+    "ja": "OFF",
+    "en": "Off",
+    "zh-CN": "关"
+  },
+  "weapon.points": {
+    "ja": "のこりポイント",
+    "en": "Points left",
+    "zh-CN": "剩余点数"
+  },
+  "weapon.edit": {
+    "ja": "ポイントを　わりふって　ください\nLERIで　１ずつ　UPDOで　５ずつ　ぞうげんします",
+    "en": "Left / Right: 1 point. Up / Down: 5 points.",
+    "zh-CN": "左右键调整1点，上下键调整5点。"
+  },
+  "weapon.pick": {
+    "ja": "へんこうする　ぶきを　えらんでください\nセレクトで　すべての　ぶきを　{n}ポイントに　します",
+    "en": "Choose a weapon.\nSelect sets all weapons to {n} points.",
+    "zh-CN": "选择武器。\n按选择键将所有武器设为{n}点。"
+  },
+  "controls.capture": {
+    "ja": "しようする　ボタンを　おしてください",
+    "en": "Press the button to bind.",
+    "zh-CN": "按下要绑定的键。"
+  },
+  "controls.deviceHelp": {
+    "ja": "しようする　デバイスを　えらんでください",
+    "en": "Choose an input device.",
+    "zh-CN": "选择输入设备。"
+  },
+  "controls.player": {
+    "ja": "せっていを　へんこうする　プレイヤーを　えらんでください",
+    "en": "Choose a player to configure.",
+    "zh-CN": "选择要设置的玩家。"
+  },
+  "controls.keyboard": {
+    "ja": "KB",
+    "en": "KB",
+    "zh-CN": "键盘"
+  },
+  "controls.pad": {
+    "ja": "JS",
+    "en": "Pad",
+    "zh-CN": "手柄"
+  },
+  "controls.device": {
+    "ja": "DEVICE",
+    "en": "Device",
+    "zh-CN": "设备"
+  },
+  "controls.up": {
+    "ja": "UP",
+    "en": "Up",
+    "zh-CN": "上"
+  },
+  "controls.down": {
+    "ja": "DOWN",
+    "en": "Down",
+    "zh-CN": "下"
+  },
+  "controls.left": {
+    "ja": "LEFT",
+    "en": "Left",
+    "zh-CN": "左"
+  },
+  "controls.right": {
+    "ja": "RIGHT",
+    "en": "Right",
+    "zh-CN": "右"
+  },
+  "controls.a": {
+    "ja": "A",
+    "en": "A",
+    "zh-CN": "A"
+  },
+  "controls.b": {
+    "ja": "B",
+    "en": "B",
+    "zh-CN": "B"
+  },
+  "controls.c": {
+    "ja": "C",
+    "en": "C",
+    "zh-CN": "C"
+  },
+  "controls.ab": {
+    "ja": "A+B",
+    "en": "A+B",
+    "zh-CN": "A+B"
+  },
+  "controls.ac": {
+    "ja": "A+C",
+    "en": "A+C",
+    "zh-CN": "A+C"
+  },
+  "controls.select": {
+    "ja": "SELECT",
+    "en": "Select",
+    "zh-CN": "选择"
+  },
+  "controls.start": {
+    "ja": "START",
+    "en": "Start",
+    "zh-CN": "开始"
+  },
+  "key.left": {
+    "ja": "Left",
+    "en": "Left",
+    "zh-CN": "左"
+  },
+  "key.up": {
+    "ja": "Up",
+    "en": "Up",
+    "zh-CN": "上"
+  },
+  "key.right": {
+    "ja": "Right",
+    "en": "Right",
+    "zh-CN": "右"
+  },
+  "key.down": {
+    "ja": "Down",
+    "en": "Down",
+    "zh-CN": "下"
+  },
+  "key.enter": {
+    "ja": "Enter",
+    "en": "Enter",
+    "zh-CN": "回车"
+  },
+  "key.space": {
+    "ja": "Space",
+    "en": "Space",
+    "zh-CN": "空格"
+  },
+  "key.backspace": {
+    "ja": "Bksp",
+    "en": "Bksp",
+    "zh-CN": "退格"
+  }
+}
