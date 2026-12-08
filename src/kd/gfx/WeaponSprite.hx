@@ -23,8 +23,12 @@ class WeaponSprite extends h2d.Object {
 	public var shadowGfx:Null<h2d.Bitmap> = null;
 
 	public function setShadow(tile:h2d.Tile) {
-		if( shadowGfx == null ) shadowGfx = new h2d.Bitmap(tile, this);
-		else shadowGfx.tile = tile;
+		if( shadowGfx == null ) {
+			shadowGfx = new h2d.Bitmap(tile);
+			addChildAt(shadowGfx, 0);
+		} else {
+			shadowGfx.tile = tile;
+		}
 		shadowGfx.x = -8;
 		shadowGfx.y = 0;
 	}

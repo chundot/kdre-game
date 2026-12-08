@@ -76,7 +76,8 @@ class FighterSprite extends h2d.Object {
 
 	public function setShadow(tile:h2d.Tile) {
 		if( shadowGfx == null ) {
-			shadowGfx = new h2d.Bitmap(tile, this);
+			shadowGfx = new h2d.Bitmap(tile);
+			addChildAt(shadowGfx, 0);
 		} else {
 			shadowGfx.tile = tile;
 		}

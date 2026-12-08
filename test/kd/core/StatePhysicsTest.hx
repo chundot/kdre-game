@@ -67,10 +67,11 @@ class StatePhysicsTest {
 		var rollCrashOk = testRollCrashVelocity();
 		var yamadaWaveOk = testYamadaJutsuWave();
 		var auraPunchOk = testAuraPunchCharge();
+		var combineAiFixesOk = testCombineAiFixes();
 		var ok = seqOk && inputOk && damageOk && claimOk && guardOk && guardBreakOk && evadeOk && knockdownOk && crossingOk && wallOk && screenEdgeOk && shadowOk
 			&& teleportOk && throwOk && dashOk && guardCorpseOk && bodyProjOk && fireballHitOk && tripleOk && tripleLandOk && boxerThrowOk && boxerFrontOk && kungfuFrontOk
 			&& deathRouteOk && weaponRunOk && hitBendHoldOk && jumpSpecialsOk && highSpinKickOk && tornadoAttackOk && spinSteerOk
-			&& landingCancelOk && headbuttOk && torpedoPassiveOk && deadFallLandItemOk && slopeSlideCycleOk && saveAnteroomCpuOk && battleTeamsKnockoutOk && judoOk && dashJumpKickDownedOk && auditOk && skillDispatchOk && throw103Ok && cpuAiOk && combineOk && combineMotionOk && moveListOk && gateAllOk && dashGrabOk && rollCrashOk && yamadaWaveOk && auraPunchOk;
+			&& landingCancelOk && headbuttOk && torpedoPassiveOk && deadFallLandItemOk && slopeSlideCycleOk && saveAnteroomCpuOk && battleTeamsKnockoutOk && judoOk && dashJumpKickDownedOk && auditOk && skillDispatchOk && throw103Ok && cpuAiOk && combineOk && combineMotionOk && moveListOk && gateAllOk && dashGrabOk && rollCrashOk && yamadaWaveOk && auraPunchOk && combineAiFixesOk;
 
 		trace('[STATEPHYS] ==== ${ok ? "PASS ✓" : "FAIL ✗"} '
 			+ '(seq=$seqOk input=$inputOk dmg=$damageOk claim=$claimOk '
@@ -78,7 +79,7 @@ class StatePhysicsTest {
 			+ 'teleport=$teleportOk throw242=$throwOk dashcancel=$dashOk '
 			+ 'guardCorpse=$guardCorpseOk bodyProj=$bodyProjOk fireballHit=$fireballHitOk tripleFace=$tripleOk tripleLand=$tripleLandOk boxerThrow=$boxerThrowOk boxerFront=$boxerFrontOk kungfuFront=$kungfuFrontOk '
 			+ 'deathRoute=$deathRouteOk weaponRun=$weaponRunOk hitBendHold=$hitBendHoldOk jumpSpecials=$jumpSpecialsOk highSpinKick=$highSpinKickOk tornadoAttack=$tornadoAttackOk spinSteer=$spinSteerOk '
-			+ 'landingCancel=$landingCancelOk headbutt=$headbuttOk torpedoPassive=$torpedoPassiveOk deadFallLand=$deadFallLandItemOk dashJumpKickDowned=$dashJumpKickDownedOk combineMotion=$combineMotionOk moveList=$moveListOk gateAll=$gateAllOk) ====');
+			+ 'landingCancel=$landingCancelOk headbutt=$headbuttOk torpedoPassive=$torpedoPassiveOk deadFallLand=$deadFallLandItemOk dashJumpKickDowned=$dashJumpKickDownedOk combineMotion=$combineMotionOk moveList=$moveListOk gateAll=$gateAllOk combineAiFixes=$combineAiFixesOk) ====');
 		return {
 			ok: ok,
 			seq: seqOk,
@@ -1037,7 +1038,86 @@ class StatePhysicsTest {
 			&& !kd.stage.StageMap.shadowVisibleForFlags(4, true, 1, 0)          // mode 2 异奇偶
 			&& kd.stage.StageMap.shadowVisibleForFlags(12, false, 1, 1)         // mode 2 + force
 			&& !kd.stage.StageMap.shadowVisibleForFlags(6, true, 0, 0);         // mode 3 不画
-		return report('地块 flags 控制空中/落地影子及 mode2 奇偶帧', ok);
+
+		var mapData:kd.parsers.Types.StageMapData = {
+			version: 2, headerByte13: 0, widthInTiles: 4, heightInTiles: 1,
+			cells: [
+				{ x: 0, y: 0, height: 4, terrainType: 0, drawOmit: 0, vx: 0, vy: 0, slope: 0, flags: 2, frictionA: 50, frictionB: 100, damageFloorId: 0, hazardType: 0 },
+				{ x: 1, y: 0, height: 2, terrainType: 11, drawOmit: 32, vx: -30, vy: 0, slope: 0, flags: 12, frictionA: 50, frictionB: 100, damageFloorId: 0, hazardType: 2 },
+				{ x: 2, y: 0, height: 4, terrainType: 0, drawOmit: 0, vx: 0, vy: 0, slope: 2, flags: 3, frictionA: 50, frictionB: 100, damageFloorId: 0, hazardType: 0 },
+				{ x: 3, y: 0, height: 255, terrainType: 7, drawOmit: 0, vx: 0, vy: 0, slope: 0, flags: 0, frictionA: 50, frictionB: 100, damageFloorId: 0, hazardType: 5 }
+			],
+			damageFloors: []
+		};
+		var map = new kd.stage.StageMap(mapData, 32);
+		var ay = map.anchorY();
+		var dryOk = map.shadowWorldY(4, 4, 0) == ay + 4 - 16 - 2;
+		var waterGroundY = map.shadowWorldY(12, 4, 0);
+		var waterSurfaceOk = waterGroundY == ay + 4 - 8 - 2 - 32;
+
+		var f = new Fighter();
+		f.wx = 1200;
+		f.wy = 400;
+		f.wz = -800; // 站在水格河床 (height=2 → 8px)
+		@:privateAccess kd.fighter.FighterPhysics.updateDrawOmit(f, map, 12, 4, 8);
+		var groundedOmitOk = f.drawOmit == 32;
+		f.wz = -4800; // 起跳离开水面 40px >= drawOmit(32)
+		@:privateAccess kd.fighter.FighterPhysics.updateDrawOmit(f, map, 12, 4, 8);
+		var airOmitOk = f.drawOmit == 0 && map.shadowWorldY(12, 4, 0) == waterGroundY;
+
+		var flatSlopeOk = map.shadowWorldY(20, 4, 0) == ay + 4 - 16 - 2; // bit0=1 忽略 slope=2 抬升
+		var pitFallbackOk = map.shadowWorldY(28, 4, 12) == ay + 4 - 12 - 2;
+
+		var splashBattle = new Battle();
+		splashBattle.map = map;
+		var sf = new Fighter();
+		sf.battle = splashBattle;
+		sf.wx = 1200;
+		sf.wy = 400;
+		sf.wz = -4800; // 水面上方 8px (height=8, drawOmit=32 → 水面在 40px)
+		sf.groundRefPx = 8;
+		sf.velZ = 1000;
+		sf.gravity = 30;
+		sf.airborne = true;
+		sf.drawOmit = 0;
+		sf.actionId = Aids.TAKEOFF;
+		sf.subActionId = Aids.TAKEOFF;
+		@:privateAccess kd.fighter.FighterPhysics.integrateZ(sf, map, function(_) {}); // wz=-3800 → 穿过水面且仍悬空
+		var splashSurfaceY = map.surfaceWorldY(12, 4, 8);
+		var fighterSplashAirOk = sf.airborne
+			&& sf.drawOmit == 2
+			&& splashBattle.fx.length == 1
+			&& splashBattle.fx[0].type == 20
+			&& splashBattle.fx[0].x == 12
+			&& splashBattle.fx[0].y == splashSurfaceY
+			&& splashSurfaceY == ay + 4 - 8 - 32;
+		for( _ in 0...5 ) {
+			if( !sf.airborne ) break;
+			@:privateAccess kd.fighter.FighterPhysics.integrateZ(sf, map, function(_) {});
+		}
+		var fighterSplashNoDupOk = !sf.airborne && sf.wz == -800 && splashBattle.fx.length == 1;
+
+		var sw = new WeaponEnt(splashBattle);
+		sw.active = true;
+		sw.wtype = 0;
+		sw.state = WeaponEnt.FLY;
+		sw.thrown = true;
+		sw.x = 1200;
+		sw.y = 400;
+		sw.z = -4800;
+		sw.vz = 1200;
+		sw.az = 30;
+		sw.drawOmit = 0;
+		sw.update(); // vz=1230, z=-3570 → heightAbove=27, drawOmit=5
+		var weaponSplashOk = splashBattle.fx.length == 2
+			&& sw.drawOmit == 5
+			&& splashBattle.fx[1].type == 20
+			&& splashBattle.fx[1].x == 12
+			&& splashBattle.fx[1].y == splashSurfaceY;
+
+		return report('地块 flags 控制空中/落地影子、mode2 奇偶帧与水面投影/入水水花偏移',
+			ok && dryOk && waterSurfaceOk && groundedOmitOk && airOmitOk && flatSlopeOk && pitFallbackOk
+			&& fighterSplashAirOk && fighterSplashNoDupOk && weaponSplashOk);
 	}
 
 	static function testHitBendHoldTsukami():Bool {
@@ -1892,12 +1972,12 @@ class StatePhysicsTest {
 		}
 		var dashOk = dashHits >= 4 && dashHits <= 80;
 
-		// 4. 前方坑格 → 摇杆反向
+		// 4. 步行遇不可跨宽坑 → 摇杆反向; 单格坑有跳链时正常向前跨坑起跳 (不被 pitAhead 反向)
 		var pitData:kd.parsers.Types.StageMapData = {
 			version: 2, headerByte13: 0, widthInTiles: 16, heightInTiles: 4,
 			cells: [for( cy in 0...4 ) for( cx in 0...16 ) {
-				x: cx, y: cy, height: (cx == 3 && cy == 1) ? 255 : 0,
-				terrainType: (cx == 3 && cy == 1) ? 7 : 1,
+				x: cx, y: cy, height: (cx >= 3 && cx <= 11) ? 255 : 0,
+				terrainType: (cx >= 3 && cx <= 11) ? 7 : 1,
 				drawOmit: 0, vx: 0, vy: 0, slope: 0, flags: 0,
 				frictionA: 50, frictionB: 100, damageFloorId: 0, hazardType: 0
 			}],
@@ -1907,12 +1987,31 @@ class StatePhysicsTest {
 		pp.b.map = new kd.stage.StageMap(pitData, 128);
 		pp.f.wx = 1600; // 16px = col 2
 		pp.f.wy = 800;  // 8px  = row 1
-		pp.e.wx = 8000; pp.e.wy = 800;
+		pp.e.wx = 10400; pp.e.wy = 800; // 坑对岸不可达
 		pp.brain.mode = 2;
 		pp.brain.target = pp.e;
 		clearNav(pp.f, pp.brain);
 		pp.brain.navigate(pp.f.input);
 		var pitOk = pp.f.input.left == true && pp.f.input.right == false;
+
+		var hopPitData:kd.parsers.Types.StageMapData = {
+			version: 2, headerByte13: 0, widthInTiles: 16, heightInTiles: 4,
+			cells: [for( cy in 0...4 ) for( cx in 0...16 ) {
+				x: cx, y: cy, height: (cx == 3 && cy == 1) ? 255 : 0,
+				terrainType: (cx == 3 && cy == 1) ? 7 : 1,
+				drawOmit: 0, vx: 0, vy: 0, slope: 0, flags: 0,
+				frictionA: 50, frictionB: 100, damageFloorId: 0, hazardType: 0
+			}],
+			damageFloors: []
+		};
+		var phop = pair();
+		phop.b.map = new kd.stage.StageMap(hopPitData, 128);
+		phop.f.wx = 1600; phop.f.wy = 800;
+		phop.e.wx = 8000; phop.e.wy = 800;
+		phop.brain.mode = 2; phop.brain.target = phop.e;
+		clearNav(phop.f, phop.brain);
+		phop.brain.navigate(phop.f.input);
+		pitOk = pitOk && phop.f.input.aDown && phop.f.input.bDown && phop.f.input.right && !phop.f.input.left;
 
 		// 5. UseCombineMove → Select+A/B 可写出; 关闭则不写
 		kd.core.Config.comboMove = true;
@@ -2779,7 +2878,7 @@ class StatePhysicsTest {
 			var f = new Fighter();
 			f.battle = b;
 			f.input = new PlayerInput(0);
-			f.actionId = f.subActionId = Aids.IDLE;
+			f.setStateHard(Aids.IDLE);
 			f.facing = 1;
 			f.wx = 1000; f.wy = 1000;
 			f.hp = f.maxHp = 200;
@@ -3122,7 +3221,7 @@ class StatePhysicsTest {
 		function mkf(b:Battle):Fighter {
 			var f = new Fighter();
 			f.specials = [0x22];
-			f.actionId = f.subActionId = Aids.IDLE;
+			f.setStateHard(Aids.IDLE);
 			f.input = new PlayerInput(0);
 			f.hp = f.maxHp = 100;
 			f.wx = 5000; f.wy = 1000; f.wz = 0;
@@ -3523,7 +3622,7 @@ class StatePhysicsTest {
 		kd.core.Config.comboMove = true;
 		function mk(b:Battle, team:Int, wx:Int):Fighter {
 			var f = new Fighter();
-			f.actionId = f.subActionId = Aids.IDLE;
+			f.setStateHard(Aids.IDLE);
 			f.wx = wx; f.wy = 10000; f.wz = 0;
 			f.hp = f.maxHp = 500;
 			f.punch = f.kick = f.thw = f.defense = f.agl = 40;
@@ -3742,7 +3841,7 @@ class StatePhysicsTest {
 			f.hp = f.maxHp = 1000;
 			f.punch = f.kick = f.thw = f.defense = f.agl = 40;
 			f.input = new PlayerInput(0);
-			f.actionId = f.subActionId = Aids.IDLE;
+			f.setStateHard(Aids.IDLE);
 			f.facing = 1;
 			b.addFighter(f, team);
 			return f;
@@ -4042,5 +4141,243 @@ class StatePhysicsTest {
 				+ ' |rev=$rNone/$r83/$rBoth');
 		}
 		return report('出招表对齐: 双击闩188/167 · 踢树次序+空中升级 · 蓄力门 · 148扫描命中 · 154帧梯 · 落地取消武器门 · rev叠乘', all);
+	}
+
+	/** 人物合体与 AI 行为全面修复回归校验 */
+	@:privateAccess
+	static function testCombineAiFixes():Bool {
+		Battle.inputLock = false;
+		var savedCombo = kd.core.Config.comboMove;
+		kd.core.Config.comboMove = true;
+		var map = new kd.stage.StageMap({
+			version: 2, headerByte13: 0, widthInTiles: 32, heightInTiles: 16,
+			cells: [for( cy in 0...16 ) for( cx in 0...32 ) {
+				x: cx, y: cy, height: 0, terrainType: 1, drawOmit: 0,
+				vx: 0, vy: 0, slope: 0, flags: 0, frictionA: 50, frictionB: 100, damageFloorId: 0, hazardType: 0
+			}],
+			damageFloors: []
+		}, 256);
+
+		function clearNav(f:Fighter, brain:kd.fighter.CpuBrain) {
+			f.input.left = f.input.right = f.input.up = f.input.down = false;
+			f.input.pressedA = f.input.pressedB = f.input.pressedC = f.input.pressedSelect = false;
+			f.input.aDown = f.input.bDown = f.input.cDown = false;
+			brain.holdABLeft = 0;
+			brain.dashCooldown = 0;
+		}
+
+		function mkF(b:Battle, team:Int, wx:Int, wy:Int = 4000):Fighter {
+			var f = new Fighter();
+			f.battle = b;
+			f.team = team;
+			f.wx = wx; f.wy = wy; f.wz = 0;
+			f.hp = f.maxHp = 200;
+			f.setStateHard(Aids.IDLE);
+			f.input = new PlayerInput(-1);
+			b.addFighter(f, team);
+			return f;
+		}
+
+		// 1. 空中跳上头顶: 同队上头开气场; 异队上头无气场且投出为 GRAB1
+		var b1 = new Battle(); b1.map = map;
+		var carrier = mkF(b1, 0, 4000);
+		var rider = mkF(b1, 0, 4100);
+		rider.setStateHard(Aids.TAKEOFF);
+		rider.airborne = true;
+		rider.wz = -3250;
+		rider.velZ = 300;
+		rider.gravity = 30;
+		rider.physics(map, null);
+		var headMountAllyOk = carrier.holdPartner == rider && rider.carriedBy == carrier
+			&& carrier.combineAura >= 0 && carrier.isCombineLeader && carrier.partnerTarget == rider;
+
+		var b1e = new Battle(); b1e.map = map;
+		var eCar = mkF(b1e, 0, 4000);
+		var eRid = mkF(b1e, 1, 4100);
+		eRid.setStateHard(Aids.TAKEOFF);
+		eRid.airborne = true; eRid.wz = -3250; eRid.velZ = 300; eRid.gravity = 30;
+		eRid.physics(map, null);
+		var headMountEnemy = eCar.holdPartner == eRid && eRid.carriedBy == eCar && eCar.combineAura < 0;
+		eCar.punchAttack();
+		eRid.commitState(); eCar.commitState();
+		var enemyRiderThrowOk = headMountEnemy && eRid.actionId == Aids.GRAB1 && eCar.holdPartner == null;
+
+		// 2. 举尸起身触发 84 (COMBINE_FLY) + carrier.combineCount 递增
+		var b2 = new Battle(); b2.map = map;
+		var lCar = mkF(b2, 0, 5000);
+		var lRid = mkF(b2, 0, 5000);
+		var lEnemy = mkF(b2, 1, 10000);
+		lCar.holdPartner = lRid;
+		lRid.carriedBy = lCar;
+		lRid.setStateHard(Aids.HELD_FRONT);
+		lRid.getupArmed = 1; lRid.getupTimer = 1;
+		@:privateAccess lRid.tickState(); // getupTimer->0 -> GETUP
+		lRid.commitState();
+		lCar.combineAura = 200; // 命中窗内
+		lCar.punchAttack();
+		lRid.commitState(); lCar.commitState();
+		var downedGetup84Ok = lRid.actionId == Aids.COMBINE_FLY && lCar.combineCount == 1;
+
+		// 3. 被举者受击/KO/伤害地板/大炮/撞墙/落坑 双向解绑 + 84/85 startFreeFall豁免 + Select+C 不拆85 + 85 hitStop不耗invuln
+		var b3 = new Battle(); b3.map = map;
+		var hCar = mkF(b3, 0, 5000);
+		var hRid = mkF(b3, 0, 5000);
+		hCar.holdPartner = hRid; hRid.carriedBy = hCar;
+		hRid.hurtFull(20, lEnemy, 1);
+		hRid.commitState();
+		var hurtRiderDetachOk = hCar.holdPartner == null && hRid.carriedBy == null;
+
+		var ff85 = mkF(b3, 0, 5000);
+		ff85.setStateHard(Aids.COMBINE_ATTACK);
+		ff85.invuln = 300;
+		ff85.combineHidden = true;
+		ff85.hitStop = 10;
+		ff85.tick();
+		var invulnHoldOk = ff85.invuln == 300;
+		@:privateAccess ff85.startFreeFall();
+		var ffExemptOk = ff85.actionId == Aids.COMBINE_ATTACK && ff85.subActionId == Aids.COMBINE_ATTACK;
+		ff85.dissolveCombine();
+		var selectCKeep85Ok = ff85.actionId == Aids.COMBINE_ATTACK && ff85.subActionId == Aids.COMBINE_ATTACK;
+
+		// 4. 倒地被举禁跳 & 举人禁捡武器
+		var b4 = new Battle(); b4.map = map;
+		var dCar = mkF(b4, 0, 3000);
+		var dRid = mkF(b4, 1, 3000);
+		dCar.holdPartner = dRid; dRid.carriedBy = dCar;
+		dRid.setStateHard(Aids.HELD_FRONT);
+		dRid.input.pressedA = dRid.input.aDown = dRid.input.bDown = true;
+		dRid.tick();
+		var downedNoJumpOk = dRid.carriedBy == dCar && dRid.actionId == Aids.HELD_FRONT;
+
+		var wpLie = new kd.core.WeaponEnt(b4);
+		wpLie.active = true; wpLie.state = kd.core.WeaponEnt.LIE; wpLie.x = 3000; wpLie.y = 4000; wpLie.z = 0;
+		b4.weapons = [wpLie];
+		dCar.input.pressedA = dCar.input.aDown = true;
+		@:privateAccess var pickedWhileCarry = dCar.tryPickup();
+		var carryNoPickupOk = !pickedWhileCarry && !dCar.holdWeapon;
+
+		// 5. 3人队不抢 82 + inviteCombine 顺延第二名空闲 CPU
+		var b5 = new Battle(); b5.map = map;
+		var tA = mkF(b5, 0, 4000); tA.facing = 1;
+		var tB = mkF(b5, 0, 5200); tB.facing = -1;
+		tA.setStateHard(Aids.COMBINE_WAIT);
+		tB.setStateHard(Aids.COMBINE_WAIT);
+		tA.partnerTarget = tB; tB.partnerTarget = tA;
+		var tC = mkF(b5, 0, 3000); tC.facing = 1;
+		tC.brain = new kd.fighter.CpuBrain(tC, 2);
+		var found82 = b5.findCombinePartner(tC);
+		var noHijack82Ok = found82 == null;
+
+		var b5i = new Battle(); b5i.map = map;
+		var inviter = mkF(b5i, 0, 4000);
+		var busyCpu = mkF(b5i, 0, 4800); busyCpu.brain = new kd.fighter.CpuBrain(busyCpu, 2); busyCpu.holdWeapon = true;
+		var freeCpu = mkF(b5i, 0, 8000); freeCpu.brain = new kd.fighter.CpuBrain(freeCpu, 2);
+		var invited = b5i.inviteCombine(inviter, 1);
+		var fallbackInviteOk = invited == freeCpu && freeCpu.brain.mode == 6;
+
+		// 6. AI 回归: invuln/敌82 不发呆, 抱持52出招, 空中不误触发jumpLandsOk与空踢可达, 道具高度z, 徒手攻击率, standoff防劫持, 生存换人重算人格
+		var ba = new Battle(); ba.map = map;
+		var cpu = mkF(ba, 0, 1000);
+		var en = mkF(ba, 1, 5000);
+		cpu.punch = 80; cpu.kick = 80; cpu.weapon = 1; cpu.wt = 1; // agg < 0 徒手高手
+		var br = new kd.fighter.CpuBrain(cpu, 2);
+		cpu.brain = br;
+		br.mode = 2; br.target = en;
+		cpu.invuln = 300;
+		clearNav(cpu, br);
+		br.navigate(cpu.input);
+		var invulnRushOk = cpu.input.right && br.mode == 0;
+
+		cpu.invuln = 0; en.wx = 5000;
+		en.setStateHard(Aids.COMBINE_WAIT);
+		br.mode = 2;
+		clearNav(cpu, br);
+		br.navigate(cpu.input);
+		var break82Ok = cpu.input.right && br.mode == 0;
+
+		en.setStateHard(Aids.IDLE);
+		cpu.setStateHard(Aids.HOLD_FRONT);
+		clearNav(cpu, br);
+		br.navigate(cpu.input);
+		var holdClinchActOk = cpu.input.pressedA || cpu.input.pressedB;
+
+		cpu.setStateHard(Aids.TAKEOFF);
+		cpu.airborne = true; cpu.velX = 150;
+		cpu.punch = 0; cpu.kick = 100; br.initPersonality(); // punchPref = 0 → 空中偏踢
+		@:privateAccess br.holdABLeft = 4;
+		@:privateAccess br.climbJumpHold = false;
+		var sawAirKick = false;
+		for( _ in 0...4 ) {
+			@:privateAccess br.holdABLeft = 2;
+			br.tick();
+			if( cpu.input.pressedB && !cpu.input.pressedA ) sawAirKick = true;
+		}
+		var airKickOk = sawAirKick;
+
+		// 模式4 道具正像素高度 z=24 > 3px: itemHigher 应起跳攀登且在脚下不空按 A
+		ba.map = null;
+		cpu.setStateHard(Aids.IDLE); cpu.airborne = false; cpu.wz = 0;
+		cpu.wx = 1000; cpu.wy = 4000;
+		var highItem = { x: 24.0, y: 40.0, z: 24, type: 1, age: 0 };
+		ba.items = [highItem];
+		br.mode = 4; @:privateAccess br.targetItem = highItem;
+		@:privateAccess br.holdABLeft = 0; @:privateAccess br.dashCooldown = 0;
+		clearNav(cpu, br);
+		br.navigate(cpu.input);
+		var itemHighOk = cpu.input.aDown && cpu.input.bDown;
+		highItem.x = 10.0;
+		@:privateAccess br.holdABLeft = 0; @:privateAccess br.dashCooldown = 0;
+		clearNav(cpu, br);
+		br.navigate(cpu.input);
+		itemHighOk = itemHighOk && !cpu.input.pressedA;
+		ba.map = map;
+
+		ba.items = [];
+		cpu.velX = 0;
+		cpu.airborne = false;
+		// 徒手高手 (aggression <= -50) 近身出招率仍 > 0, 且 cDown 时不被 pressedA 劫持
+		cpu.punch = 100; cpu.kick = 100; cpu.weapon = 1; cpu.wt = 1; br.initPersonality();
+		cpu.wx = 1000; en.wx = 2400; en.wy = 4000; en.wz = 0;
+		var unarmedHits = 0;
+		for( _ in 0...40 ) {
+			clearNav(cpu, br);
+			br.mode = 0; br.target = en;
+			br.navigate(cpu.input);
+			if( cpu.input.pressedA || cpu.input.pressedB ) unarmedHits++;
+		}
+		var unarmedMeleeOk = unarmedHits > 0;
+
+		cpu.wx = 1000; en.wx = 2400;
+		en.attackDepth = 8;
+		en.setStateHard(Aids.AURA_PUNCH_CHARGE); en.animTick = 105; en.facing = -1;
+		var guardSteal = false;
+		var sawGuardC = false;
+		for( _ in 0...40 ) {
+			cpu.setStateHard(Aids.IDLE);
+			br.mode = 0; br.target = en;
+			cpu.tick();
+			if( @:privateAccess br.guardCount > 0 ) {
+				sawGuardC = true;
+				if( cpu.input.pressedA || cpu.subActionId != Aids.GUARD ) guardSteal = true;
+			}
+		}
+		var guardNoStealOk = sawGuardC && !guardSteal;
+
+		br.resetForNewChar();
+		var resetOk = br.mode == 0 && @:privateAccess br.target == null && br.combineTimer == 0;
+
+		kd.core.Config.comboMove = savedCombo;
+		var all = headMountAllyOk && enemyRiderThrowOk && downedGetup84Ok && hurtRiderDetachOk
+			&& invulnHoldOk && ffExemptOk && selectCKeep85Ok && downedNoJumpOk && carryNoPickupOk
+			&& noHijack82Ok && fallbackInviteOk && invulnRushOk && break82Ok && holdClinchActOk
+			&& airKickOk && itemHighOk && unarmedMeleeOk && guardNoStealOk && resetOk;
+		if( !all ) {
+			trace('[STATEPHYS] combineAiFixes detail: headMount=$headMountAllyOk/$enemyRiderThrowOk'
+				+ ' getup84=$downedGetup84Ok detach=$hurtRiderDetachOk invuln=$invulnHoldOk ff=$ffExemptOk selC=$selectCKeep85Ok'
+				+ ' noJump=$downedNoJumpOk noPick=$carryNoPickupOk noHijack=$noHijack82Ok invFall=$fallbackInviteOk'
+				+ ' aiInv=$invulnRushOk ai82=$break82Ok aiHold=$holdClinchActOk airKick=$airKickOk'
+				+ ' itemH=$itemHighOk unarmed=$unarmedMeleeOk guardSteal=$guardNoStealOk(saw=$sawGuardC,steal=$guardSteal) reset=$resetOk');
+		}
+		return report('合体与AI修复全套回归校验', all);
 	}
 }

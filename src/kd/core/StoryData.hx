@@ -275,7 +275,7 @@ class StoryData {
 			for( i in 0...rows.length ) if( !used[i] && --pick == 0 ) { r = i; break; }
 			used[r] = true;
 			remaining--;
-			var slots = rows[r].slots;
+			var slots = rows[r].slots.copy();
 			var flag = [false, false, false];
 			var val = [-1, -1, -1];
 			var tent:Array<Int> = [];   // 本行暂写成员 (≤2), sub_4667C7 同队去重用

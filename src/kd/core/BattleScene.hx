@@ -323,7 +323,7 @@ class BattleScene {
 					s < rosterDurs.length ? rosterDurs[s] : 0);
 			if( !isHuman ) {
 				f.playerIdx = -1;
-				f.brain = new kd.fighter.CpuBrain(f, 2);
+				f.brain = new kd.fighter.CpuBrain(f, survivalDifficulty + 1);
 			}
 			var team = s < rosterTeams.length ? rosterTeams[s] : s;
 			battle.addFighter(f, team);
@@ -372,7 +372,8 @@ class BattleScene {
 				f.input = new kd.core.PlayerInput.ReplayInput(pi, rp.providers[pi]);
 			} else {
 				f.playerIdx = -1;
-				f.brain = new kd.fighter.CpuBrain(f, rp.difficulty + 1);
+				var cpuDiff = (rp.mode == 0 || rp.mode == 3) ? rp.difficulty + 1 : 2;
+			f.brain = new kd.fighter.CpuBrain(f, cpuDiff);
 			}
 			var sp = new FighterSprite(root);
 			f.sprite = sp;
@@ -509,7 +510,7 @@ class BattleScene {
 			var pal = 1; // 生存 CPU = 02p (C 38959-38962: +193=人类数)
 			var f = makeFighter(charId, pal, s, null);
 			f.playerIdx = -1;
-			f.brain = new kd.fighter.CpuBrain(f, 2);
+			f.brain = new kd.fighter.CpuBrain(f, survivalDifficulty + 1);
 			applySurvivalScale(f, true);
 			battle.addFighter(f, 1);
 			pendingSpawn.push({ f: f, slot: s });
@@ -569,6 +570,7 @@ class BattleScene {
 		f.setChar(Assets.chars[charId], charId);
 		f.playerIdx = -1;
 		applySurvivalScale(f, true);
+		if( f.brain != null ) f.brain.resetForNewChar();
 		// +177/+176 由 revive() 的 1 入场待机态接管 (L20763-20768): 120 tick 不可行动且闪烁, 出口同灭
 		spObject(f, f.sprite, 1); // 生存 CPU = 02p (C 38959-38962: +193=人类数); SkinColor 覆盖键仍随 Skin 列
 	}
@@ -994,11 +996,8 @@ class BattleScene {
 				sp.shadowGfx.visible = shadowVisible;
 				sp.shadowGfx.alpha = 1;
 				if( shadowVisible ) {
-					var gy:Null<Int> = battle.map.groundPx(xPx, yPx);
-					if( gy == kd.stage.StageMap.PIT || gy == kd.stage.StageMap.WALL ) gy = f.groundRefPx;
 					var worldX = Math.floor(f.wx / 100);
-					var worldY = Math.floor(battle.map.anchorY() + f.wy / 100.0 - gy);
-					if( f.drawOmit > 0 ) worldY -= f.drawOmit; // 站在水中时阴影上移贴在水表面 (sub_40230C L10138-10139)
+					var worldY = battle.map.shadowWorldY(xPx, yPx, f.groundRefPx);
 					sp.shadowGfx.x = worldX - sp.x - 8; // Shadow.bmp 宽 16px，以脚点居中
 					sp.shadowGfx.y = worldY - sp.y;
 				}
@@ -1155,8 +1154,7 @@ class BattleScene {
 					ws.shadowGfx.visible = svis;
 					if( svis ) {
 						var sworldX = Math.floor(w.x / 100.0);
-						var sworldY = Math.floor(battle.map.anchorY() + w.y / 100.0 - gy);
-						if( w.drawOmit > 0 ) sworldY -= w.drawOmit;
+						var sworldY = battle.map.shadowWorldY(wxPx, wyPx, 0);
 						ws.shadowGfx.x = sworldX - ws.x - 8; // Shadow.bmp 宽 16px, 落点居中
 						ws.shadowGfx.y = sworldY - ws.y;
 					}
@@ -1172,6 +1170,7 @@ class BattleScene {
 				if( f.sprite != null && f.sprite.parent == stage.charRoot ) {
 					var sortY:Float = f.wy;
 					if( f.steppedBy != null ) sortY -= 10000; // 被踩者在下层 (防遮挡, wy 单位为 100/px)
+					else if( f.carriedBy != null ) sortY = f.carriedBy.wy + 50; // 头顶被举者在搬运者上方绘制
 					else if( f.mountTarget != null || f.actionId == Aids.STOMP_STAND || f.actionId == Aids.ACTION_STOMP_RAPID || f.actionId == Aids.STOMP_HIT || f.actionId == Aids.MOUNT_JUMP ) sortY += 10000; // 骑乘者在上层
 					// C +223 受害渲染层 = 攻层±1 (wy 平局决胜, 释放转 44/46 后残留 — 倒地受害仍画在攻方身后):
 					// 59 = 攻-1 (骑乘段 46..49 = 攻+1); 60 TY1 = 攻+1, TY0/3 = 攻-1, TY2 tick<20 = 攻+1 其后 = 攻-1
@@ -1222,6 +1221,7 @@ class BattleScene {
 			// 拾取文字条最后置顶 (C 特效池整批绘制于 L41048-41049, 在角色 pass 41040 与弹字 41041-41047
 			// 之后 — 文字条恒在角色/道具/弹字之上; 旧实现被后续角色 addChild 压回 → 被角色遮挡)
 			if( fxRoot != null && fxRoot.parent == stage.charRoot ) stage.charRoot.addChild(fxRoot);
+			if( combineRoot != null && combineRoot.parent == stage.charRoot ) stage.charRoot.addChild(combineRoot);
 			// 判定框调试覆盖: 攻击框红 / 受击框绿 (脚点原点, y 向下为正 — 与 attackBox/hurtBox 同源)
 			if( debugBox ) {
 				if( debugGfx == null ) debugGfx = new h2d.Graphics(stage.charRoot);

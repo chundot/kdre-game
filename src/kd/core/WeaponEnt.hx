@@ -558,6 +558,7 @@ class WeaponEnt {
 		} else {
 			hazardTimer = 0;
 		}
+		var wasThrown = thrown;
 		switch( state ) {
 			case LIE:
 				// state0 else 支 (L74460-74472): 每 tick 清全部速度/加速度/+168, +20 重写为姿势表姿势类 7 列 (躺地图按类型);
@@ -795,11 +796,12 @@ class WeaponEnt {
 		} else if( !(isFactoryBall && (state == FLY || state == ROLL)) ) {
 			flashKind = 0;
 		}
-		updateDrawOmit();
+		updateDrawOmit(wasThrown || thrown);
 	}
 
-	inline function updateDrawOmit() {
-		if( state == HELD || battle == null || battle.map == null ) {
+	inline function updateDrawOmit(allowSplash:Bool = false) {
+		var prevOmit = drawOmit;
+		if( state == HELD || state == BOOM || battle == null || battle.map == null ) {
 			drawOmit = 0;
 			return;
 		}
@@ -808,12 +810,19 @@ class WeaponEnt {
 		var cell = battle.map.cellOf(xPx, yPx);
 		if( cell != null && (cell.terrainType == 11 || cell.terrainType == 12 || cell.drawOmit > 0) ) {
 			var gz = gpAt(x, y);
+			if( (cell.flags & 1) != 0 && !StageMap.isPitCell(cell) && !StageMap.isWallCell(cell) ) {
+				gz = cell.height * 4;
+			}
 			if( gz != kd.stage.StageMap.WALL && gz != kd.stage.StageMap.PIT ) {
 				var heightAbove = Std.int((-z - gz * 100) / 100);
 				if( heightAbove < 0 ) heightAbove = 0;
 				var baseOmit = cell.drawOmit > 0 ? cell.drawOmit : 8;
 				var omit = baseOmit - heightAbove;
 				drawOmit = omit > 0 ? omit : 0;
+				if( allowSplash && prevOmit <= 0 && drawOmit > 0 && cell.terrainType == 11 ) {
+					kd.res.SoundBank.playSe("SplashDown");
+					battle.pushFx({ owner: null, type: 20, age: -1, x: xPx, y: battle.map.surfaceWorldY(xPx, yPx, gz), param: 0 });
+				}
 			} else {
 				drawOmit = 0;
 			}
@@ -1173,13 +1182,6 @@ class WeaponEnt {
 			case 8, 9, 10: "Down01";
 			default: "Bound02";
 		});
-		// 落水水花 (L74613-74622: 武器/物件落到 tile 11 → SplashDown + type20 碎片, 世界锚定)
-		var lx = Std.int(x / 100), ly = Std.int(y / 100);
-		var lcell = battle.map != null ? battle.map.cellOf(lx, ly) : null;
-		if( lcell != null && lcell.terrainType == 11 ) {
-			kd.res.SoundBank.playSe("SplashDown");
-			battle.pushFx({ owner: null, type: 20, age: -1, x: lx, y: Std.int(battle.map.anchorY() + ly - g), param: 0 });
-		}
 		ax = ay = 0; // 触地清水平加速度 (L73195-73197)
 		// 引信触地 (L73182-73193): 最后触者 (+56=thrower) 持 0x8A → +84=0 即炸; 否则 −20 钳 0
 		if( isBomb(wtype) && fuse > 0 ) {

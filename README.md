@@ -11,8 +11,8 @@ test.hxml             调试/自检构建配置（继承 project.hxml + -cp test
 package.json          常用 npm 脚本入口
 src/                  生产 Haxe 源码
   Main.hx             入口（60Hz 定步主循环、FPS 显示、加载失败屏）
-  kd/core/            外层状态机（Game）、战斗控制器（Battle）、场景/武器/输入/配置/故事数据
-  kd/fighter/         角色状态机（Fighter）、ActionID 表（Aids）、动作序列（SeqTable）、CPU AI
+  kd/core/            外层状态机（Game）、战斗控制器与子模块（Battle/Combat/Weapons/Targets/StageHazards）
+  kd/fighter/         角色状态机与拆分子模块（Fighter/States/Physics/Grapple/Damage/Anim）、Aids/SeqTable/AI
   kd/stage/           地形物理（StageMap）、关卡渲染（StageView）、机关虚拟机（StageVm）
   kd/gfx/             角色/武器精灵、BMP→瓦片
   kd/parsers/         原版数据解析（CharData/Pair/Stage/Replay/Save/Shift-JIS…）

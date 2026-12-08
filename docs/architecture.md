@@ -13,10 +13,12 @@ KD/                   原版运行时资源（Graphic / Data / Stage / Demo / So
 i18n/                 多语言词条与编译期生成的位图字库（settings.json / metrics.json / ui.bmp）
 src/
   Main.hx             hxd.App 入口：60Hz 定步主循环、FPS 显示、资源加载失败屏
-  kd/core/            外层状态机（Game）、战斗控制器（Battle）、战斗场景装配（BattleScene）、
+  kd/core/            外层状态机（Game）、战斗控制器与子模块（Battle / BattleCombat / BattleWeapons /
+                      BattleTargets / BattleStageHazards）、战斗场景装配（BattleScene）、
                       武器实体（WeaponEnt）、输入/配置/RNG/故事与胜抜き数据
-  kd/fighter/         角色状态机与物理（Fighter）、ActionID 常量（Aids）、动作序列表（SeqTable）、
-                      CPU AI（CpuBrain）、角色图库辅助（CharGfx）
+  kd/fighter/         角色状态机与物理（Fighter + 拆分子模块 FighterStates / FighterPhysics /
+                      FighterGrapple / FighterDamage / FighterAnim）、ActionID 常量（Aids）、
+                      动作序列表（SeqTable）、CPU AI（CpuBrain）、角色图库辅助（CharGfx）
   kd/stage/           地形高度/坡度/落穴判定（StageMap）、关卡渲染视图（StageView）、
                       关卡机关虚拟机（StageVm）
   kd/gfx/             BMP→Tile 转换（Bmp2Tile）、角色/武器精灵（FighterSprite / WeaponSprite）
@@ -54,11 +56,18 @@ tools/                资源打包与 dist 组装（pack_assets.mjs）、i18n �
 每个战斗逻辑 tick 严格按以下阶段推进：
 
 1. **输入与意图**（`Fighter.tick()`）：读取玩家输入或 `CpuBrain` 决策，只写入待提交动作 `subActionId`，不直接推进 `animTick`。
-2. **状态提交**（`Fighter.commitState()`）：受 `hitStop` 冻结；若 `subActionId` 与当前 `actionId` 不同，则提交状态（`animTick = 1` 并执行 `onEnterState`），否则递增 `animTick` 并运行 `tickState`（支持链式提交）。
-3. **抱持同步与物理积分**（`Fighter.physics()` / `integrateZ()`）：同步被背负/举起角色位置，执行速度积分、地面摩擦、斜坡/墙壁/落穴判定，并在落地时通过 `landDispatch()` 写入下一拍待提交状态。
-4. **交互与结算**：处理投技释放、武器实体更新（`WeaponEnt`）、逐帧攻击框与受击框命中检测（`applyHit` / `weaponHits` / 命中冷却）、`StageVm` 关卡机关与攻击盒、`StageView` 相机推进以及 KO / 胜利姿势结算。
+2. **状态提交**（`Fighter.commitState()` → `FighterStates` / `FighterAnim`）：受 `hitStop` 冻结；若 `subActionId` 与当前 `actionId` 不同，则提交状态（`animTick = 1` 并执行 `onEnterState`），否则递增 `animTick` 并运行 `tickState`（支持链式提交）。
+3. **抱持同步与物理积分**（`FighterPhysics` / `FighterGrapple`）：同步被背负/举起角色位置，执行速度积分、地面摩擦、斜坡/墙壁/落穴判定，并在落地时通过 `landDispatch()` 写入下一拍待提交状态。
+4. **交互与结算**（`BattleCombat` / `BattleWeapons` / `BattleTargets` / `BattleStageHazards` / `FighterDamage`）：处理投技释放、武器实体更新（`WeaponEnt`）、逐帧攻击框与受击框命中检测（`applyHit` / `weaponHits` / 命中冷却；`lastHit` 与 `weaponClaims` 使用 `Battle.pairKey(a, b)` 编码为 `Int` 键消除每帧字符串分配）、`StageVm` 关卡机关与攻击盒、`StageView` 相机推进以及 KO / 胜利姿势结算。
 
-### 4.2 定点坐标与投影约定
+### 4.2 战斗与角色子模块拆分
+
+为控制核心文件体积与职责边界，`Battle` 与 `Fighter` 的主体逻辑拆分为同包无状态静态辅助类（通过 `@:allow(kd.core)` / `@:allow(kd.fighter)` 直接访问宿主状态，外层仍保留同名薄转发方法与既有调用契约）：
+
+- **`kd.core.Battle*`**：`Battle`（主循环调度、团队/赛果与粒子/震屏，保留 `Battle.intersect` / `Battle.pairKey` 内联辅助）、`BattleCombat`（拳脚与必杀攻击盒判定、连击与防御结算）、`BattleWeapons`（武器投掷/掉落/反弹与归属抢占）、`BattleTargets`（索敌/合体/抓投/援助对象筛选）、`BattleStageHazards`（关卡攻击盒、落穴/冰面/边界与动态视角结算）。
+- **`kd.fighter.Fighter*`**：`Fighter`（字段定义、输入意图、状态提交与对外公开 API）、`FighterStates`（`tickState` / `strikeTickTail` / `onEnterState` / `loadGetupTimer` 主状态机分派）、`FighterPhysics`（`physics` / `integrateZ` / `landDispatch` 地形碰撞与运动积分）、`FighterGrapple`（抓投/背负/合体同步与释放）、`FighterDamage`（受击反应、命中冷却与击飞速度结算）、`FighterAnim`（序列帧步进、双角色叠加位置与贴图同步）。
+
+### 4.3 定点坐标与投影约定
 
 - 世界坐标使用定点整数语义：**100 单位 = 1 屏幕像素**，地图图块 8×8 px = 800 单位。
 - `wx` 为水平坐标，`wy` 为纵深行方向，`wz` 为高度（**向上为负**；站在高度 `h` px 地面时 `wz = -100 * h`，下落时 `wz` 增大）。

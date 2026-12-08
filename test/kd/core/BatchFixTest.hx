@@ -1594,7 +1594,7 @@ class BatchFixTest {
 			check("高墙目标: 按转向点走向路径 (left|up)", cpu.input.left || cpu.input.up);
 			kd.core.Config.comboMove = savedCombo2;
 
-			// 跳链: 单行地图中央一列立面 → 首步为跳链 (jump=+1)
+			// 跳链: 实心高墙(terrainType=0, height=255) 不生成穿墙跳链 (wp2 == null)
 			var cells2 = [];
 			for( cx in 0...8 ) {
 				cells2.push({
@@ -1614,7 +1614,29 @@ class BatchFixTest {
 			cpu2.wx = 3600; cpu2.wy = 400; // 格 (4,0), 紧邻墙左
 			var brain2 = new kd.fighter.CpuBrain(cpu2, 2);
 			var wp2 = @:privateAccess brain2.pathStep(60, 4); // 目标格 (7,0)
-			check("跳链首步跨墙 (jump=+1 落点格6)", wp2 != null && wp2.jump == 1 && wp2.x == 52);
+			check("跳链遇实心墙阻断 (wp2 == null)", wp2 == null);
+
+			// 跳链: 坑格 (terrainType=7, height=255) 可跨坑生成跳链 (jump=+1 落点格6)
+			var cellsPit = [];
+			for( cx in 0...8 ) {
+				cellsPit.push({
+					x: cx, y: 0, height: cx == 5 ? 255 : 0, terrainType: cx == 5 ? 7 : 0, drawOmit: 0, vx: 0, vy: 0, slope: 0,
+					flags: 0, frictionA: 50, frictionB: 100, damageFloorId: 0, hazardType: 0
+				});
+			}
+			var stMapPit = new StageMap({
+				version: 0, headerByte13: 0, widthInTiles: 8, heightInTiles: 1,
+				cells: cellsPit, damageFloors: StageData.DEFAULT_V0_DAMAGE_FLOORS
+			}, 64);
+			var bp = new Battle();
+			bp.map = stMapPit;
+			var cpup = new Fighter();
+			cpup.battle = bp;
+			cpup.jmp = 60;
+			cpup.wx = 3600; cpup.wy = 400;
+			var brainp = new kd.fighter.CpuBrain(cpup, 2);
+			var wpp = @:privateAccess brainp.pathStep(60, 4);
+			check("跳链首步跨坑 (jump=+1 落点格6)", wpp != null && wpp.jump == 1 && wpp.x == 52);
 
 			// 路径登阶不限目标距: row1 x0-19 立面 + row0 全 24px 台 — 唯一路径首步为上台阶,
 			// 目标 160px 远 — 旧 dist<120 门拦住 → 顶着台缘空走; 寻路下台阶即跳
@@ -2371,15 +2393,14 @@ class BatchFixTest {
 
 			check("按 B 键双方退出 COMBINE_WAIT",
 				f1.actionId != Aids.COMBINE_WAIT && f2.actionId != Aids.COMBINE_WAIT);
-			check("按 B 键取消后解除 partnerTarget 引用",
-				f1.partnerTarget == null && f2.partnerTarget == null);
-			// C L11625-11631: 仅按下者跳开, 伙伴原地回待机不跳
-			check("仅按下者跳开 (f1 → 7/8)", f1.actionId == Aids.TAKEOFF || f1.actionId == Aids.DASH);
-			check("伙伴仅回待机不跳 (f2 → 3, 非 7/8)",
-				f2.actionId == Aids.IDLE && f2.actionId != Aids.TAKEOFF && f2.actionId != Aids.DASH);
+			check("按 B 键取消后解除 partnerTarget 与领队引用",
+				f1.partnerTarget == null && f2.partnerTarget == null && !f1.isCombineLeader && !f2.isCombineLeader);
+			// C L11625-11631: 双方均退回 IDLE (不再强迫反向后跳)
+			check("B取消后双方回到待机 IDLE (不强迫后跳)",
+				f1.actionId == Aids.IDLE && f2.actionId == Aids.IDLE);
 		}
 
-		// 45. 测试 CpuBrain 在 Action 82 中主动按 A 触发合体
+		// 45. 测试 CpuBrain 在 Action 82 中: CPU+CPU 领队按概率主动按 A, 人类搭档不抢按 A
 		{
 			var b = new Battle();
 			b.map = map;
@@ -2397,12 +2418,28 @@ class BatchFixTest {
 			cpu.partnerTarget = teammate;
 			teammate.partnerTarget = cpu;
 			cpu.isCombineLeader = true;
-			cpu.combineAura = 200; // 气场槽在时窗内 CPU 才按 A (C: 时窗外按 A 落普通投)
+			cpu.combineAura = 200; // 气场槽在时窗内 CPU 才按 A
 			b.fighters = [cpu, teammate];
 
 			var brain = new kd.fighter.CpuBrain(cpu, 2);
-			brain.tick();
-			check("CPU在 COMBINE_WAIT 待机 animTick >= 10 且时窗内主动按下 A 键", cpu.input.pressedA == true);
+			// 人类搭档 (teammate.brain == null) 时 CPU 不抢按 A
+			var humanSteal = false;
+			for( _ in 0...40 ) {
+				cpu.input.pressedA = false;
+				brain.tick();
+				if( cpu.input.pressedA ) humanSteal = true;
+			}
+			check("CPU在 COMBINE_WAIT 搭档为人类时不抢按 A", !humanSteal);
+
+			// CPU+CPU 搭档且为领队时 5%/tick 在时窗内触发 A
+			teammate.brain = new kd.fighter.CpuBrain(teammate, 2);
+			var cpuFired = false;
+			for( _ in 0...150 ) {
+				cpu.input.pressedA = false;
+				brain.tick();
+				if( cpu.input.pressedA ) { cpuFired = true; break; }
+			}
+			check("CPU+CPU 领队在 COMBINE_WAIT 时窗内可按 A 发动", cpuFired);
 
 			cpu.input.pressedA = false;
 			cpu.combineAura = 50; // 时窗外不按 A
@@ -3580,8 +3617,8 @@ class BatchFixTest {
 			var pitData:StageMapData = {
 				version: 2, headerByte13: 0, widthInTiles: 16, heightInTiles: 4,
 				cells: [for( cy in 0...4 ) for( cx in 0...16 ) {
-					x: cx, y: cy, height: (cx == 3 && cy == 1) ? 255 : 0,
-					terrainType: (cx == 3 && cy == 1) ? 7 : 1,
+					x: cx, y: cy, height: (cx >= 3 && cx <= 11) ? 255 : 0,
+					terrainType: (cx >= 3 && cx <= 11) ? 7 : 1,
 					drawOmit: 0, vx: 0, vy: 0, slope: 0, flags: 0,
 					frictionA: 50, frictionB: 100, damageFloorId: 0, hazardType: 0
 				}],
@@ -3589,12 +3626,31 @@ class BatchFixTest {
 			};
 			b.map = new kd.stage.StageMap(pitData, 128);
 			cpu.wx = 1600; cpu.wy = 800;
-			enemy.wx = 8000; enemy.wy = 800;
+			enemy.wx = 10400; enemy.wy = 800;
 			brain.mode = 2; brain.target = enemy;
 			cpu.input.left = cpu.input.right = false;
 			brain.holdABLeft = 0; brain.dashCooldown = 0;
 			brain.navigate(cpu.input);
-			check("前方坑格时摇杆反向 (不继续走入坑)", cpu.input.left && !cpu.input.right);
+			check("前方宽坑不可跨过时步行摇杆反向 (不走入坑)", cpu.input.left && !cpu.input.right);
+
+			var hopPitData:StageMapData = {
+				version: 2, headerByte13: 0, widthInTiles: 16, heightInTiles: 4,
+				cells: [for( cy in 0...4 ) for( cx in 0...16 ) {
+					x: cx, y: cy, height: (cx == 3 && cy == 1) ? 255 : 0,
+					terrainType: (cx == 3 && cy == 1) ? 7 : 1,
+					drawOmit: 0, vx: 0, vy: 0, slope: 0, flags: 0,
+					frictionA: 50, frictionB: 100, damageFloorId: 0, hazardType: 0
+				}],
+				damageFloors: []
+			};
+			b.map = new kd.stage.StageMap(hopPitData, 128);
+			cpu.wx = 1600; cpu.wy = 800;
+			enemy.wx = 8000; enemy.wy = 800;
+			brain.mode = 2; brain.target = enemy;
+			cpu.input.left = cpu.input.right = cpu.input.aDown = cpu.input.bDown = false;
+			brain.holdABLeft = 0; brain.dashCooldown = 0;
+			brain.navigate(cpu.input);
+			check("前方单格坑有跳链时向前跨坑起跳 (不被 pitAhead 反向)", cpu.input.aDown && cpu.input.bDown && cpu.input.right && !cpu.input.left);
 
 			kd.core.Config.comboMove = true;
 			cpu.wx = 1000; cpu.wy = 1000; enemy.wx = 6000; enemy.wy = 1000;

@@ -185,6 +185,30 @@ class StageMap {
 	}
 
 	/**
+	 * 地表/水面在舞台局部坐标系的投影 Y（像素）= anchorY + yPx - gy - cell.drawOmit。
+	 * 供水面影子（-2 居中）与入水水花 FX（sub_4126CE L18023-18027）共用。
+	 */
+	public function surfaceWorldY(xPx:Int, yPx:Int, fallbackGroundPx:Int = 0):Int {
+		var c = cellOf(xPx, yPx);
+		var gy = groundPx(xPx, yPx);
+		if( c != null && (c.flags & 1) != 0 && !isPitCell(c) && !isWallCell(c) ) {
+			gy = c.height * 4;
+		}
+		if( gy == PIT || gy == WALL ) gy = fallbackGroundPx;
+		var omit = c != null ? c.drawOmit : 0;
+		return anchorY() + yPx - gy - omit;
+	}
+
+	/**
+	 * 原版 sub_40230C L10118-10139 / sub_490D23 L71096-71106：
+	 * 影子在舞台局部坐标系的投影 Y（像素）= surfaceWorldY(...) - 2。
+	 * 使用地块自身的 cell.drawOmit，确保腾空时影子仍固定投射在水面上，不会随起跳下沉到水底。
+	 */
+	public function shadowWorldY(xPx:Int, yPx:Int, fallbackGroundPx:Int = 0):Int {
+		return surfaceWorldY(xPx, yPx, fallbackGroundPx) - 2;
+	}
+
+	/**
 	 * 传送带推力 (单位/tick)。冰坡 (terrain 13 + slope) 直接覆写为下坡推力
 	 * (sub_4126CE 16777-16793: 坡 1/2→30, 3/4→60, 5/6→120; 奇数坡朝 +x 升 → 下坡取负)。
 	 */
