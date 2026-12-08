@@ -1,0 +1,21 @@
+* text=auto eol=lf
+
+*.hx text eol=lf
+*.hxml text eol=lf
+*.mjs text eol=lf
+*.js text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.html text eol=lf
+*.py text eol=lf
+*.txt text eol=lf
+*.css text eol=lf
+
+*.bmp binary
+*.png binary
+*.wav binary
+*.mp3 binary
+*.dat binary
+*.bin binary
+*.pack binary
+*.gz binary

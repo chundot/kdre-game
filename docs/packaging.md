@@ -9,12 +9,12 @@
 ## 一键构建
 
 ```bash
-haxe project.hxml                 # 1. 编译 kd.js
-node tools/pack_assets.mjs --dist dist       # 2. 打包 + 组装 dist/
-python -m http.server 8081 -d dist           # 3. 本地验证
+haxe project.hxml                             # 1. 编译生产版 bin/kd.js
+node tools/pack_assets.mjs --dist dist        # 2. 打包 + 组装 dist/
+python -m http.server 8081 -d dist            # 3. 本地验证
 ```
 
-`dist/` 即自洽发布目录（index.html + bin/kd.js + assets/*），
+`dist/` 即自洽发布目录（`index.html` + `bin/kd.js` + `OFL.txt` + `assets/*`），
 扔到任意静态托管（GitHub Pages / Netlify / itch.io zip）即可，无需服务器配置。
 
 ## 产物
@@ -22,9 +22,9 @@ python -m http.server 8081 -d dist           # 3. 本地验证
 ```
 assets/                     # 构建产物，已 gitignore
   manifest.json                  路由表: files{path→[pack,off,len]} + packs{id→{u,g}}
-  core.<hash8>.pack              全部非 BGM 文件拼接 (305 项中 266 项, ~4.2MB)
+  core.<hash8>.pack              全部非 BGM 文件拼接 (266 项, ~4.2MB)
   core.<hash8>.pack.gz           gzip 预压缩 (~0.5MB, 浏览器 DecompressionStream 解压)
-  bgm.<hash8>.pack               KD/BGM/** mp3 化 (~7MB, mp3 无压缩收益不出 .gz)
+  bgm.<hash8>.pack               KD/BGM/** mp3 化 (35 项, ~6.9MB, mp3 无压缩收益不出 .gz)
 ```
 
 - **hash 文件名**：内容寻址 → 可设 `Cache-Control: immutable` 长缓存；
@@ -73,15 +73,18 @@ KD/ 根部 `*.txt/*.ini/*.bin/*.dat`（CharData/pair/kk_team/KD.ini/Replay.bin�
 
 ## 验证
 
-按 README 启动 headless Chrome。以下命令假设两个仓库位于同一父目录，并已按上文在 8081 端口启动 dist 服务。
+按 README 启动 headless Chrome，并在 8081 端口启动 `dist` 服务（若需运行 `autotest_diagnostic.mjs`，需先用 `haxe test.hxml` 编译再组装 `dist`；生产包验证可直接用 `net_probe.mjs` / `cdpdbg.mjs`）：
 
 ```bash
-node ../kdre/tools/autotest_diagnostic.mjs http://localhost:8081/index.html
-# Network 计数（一次性脚本 / DevTools）: 应只见 manifest+core(+bgm)
+# 调试构建 + 打包时的自动化回归
+node tools/autotest_diagnostic.mjs http://localhost:8081/index.html
+
+# 生产包无报错与资源请求核验
+node tools/net_probe.mjs http://localhost:8081/index.html
+node tools/cdpdbg.mjs http://localhost:8081/index.html 5
 ```
 
-实测（2026-09）：pack 模式 AUTOTEST 743/0；dist 独立服务 5 请求零缺失启动；
-散文件回退（隐藏 assets/）照常串行加载。
+实测：pack 模式 `dist` 独立服务可正常零缺失启动，散文件回退（无 `assets/` 时）照常串行加载。
 
 ## 注意事项
 
@@ -90,5 +93,5 @@ node ../kdre/tools/autotest_diagnostic.mjs http://localhost:8081/index.html
 - **循环点**：BGM 循环仍走 SoundBank LOOP_MS 查表，mp3 解码后 position 语义不变（浏览器
   decodeAudioData 按 LAME/Xing gapless 信息裁边），实测循环曲正常。
 - **60s 超时**：`Assets.checkDone` 起 60s 上限覆盖大包慢速下载。
-- **非目标产物**：kd.js 4.5MB 未压缩——静态托管自动 gzip/brotli 时可省 ~75%；
+- **非目标产物**：`bin/kd.js`（生产构建约 3.75MB 未压缩）在静态托管自动开启 gzip/brotli 时可省 ~75%；
   `python -m http.server` 无压缩，属本地验证环境差异，不影响发布。

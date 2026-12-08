@@ -1,0 +1,318 @@
+package kd.core;
+
+/**
+ * DebugRouter — 仅在 `-D kd_debug` (test.hxml) 构建下编入的浏览器调试句柄与 URL 直达路由。
+ * 生产构建 (project.hxml) 不包含本模块及相关测试/探针类。
+ */
+class DebugRouter {
+
+	public static function installGlobals() {
+		#if js
+		js.Syntax.code("window.__cfg = {0}", kd.core.Config);           // 调试句柄
+		js.Syntax.code("window.__key = {0}", hxd.Key);                   // 调试句柄: 键状态 (keyPressed)
+		js.Syntax.code("window.__kf = {0}", kd.ui.KFont);                // 调试句柄
+		js.Syntax.code("window.__sb = {0}", kd.res.SoundBank);           // 调试句柄: 音频
+		js.Syntax.code("window.__snd = {0}", hxd.snd.Manager.get());     // 调试句柄: 混音器
+		js.Syntax.code("window.__sd = {0}", kd.core.StoryData);          // 调试句柄: 故事数据
+		js.Syntax.code("window.__rp = {0}", kd.parsers.ReplayFile);      // 调试句柄: 回放文件解析
+		js.Syntax.code("window.__b64 = {0}", haxe.crypto.Base64);        // 调试句柄: b64 编解码
+		#end
+	}
+
+	public static function runPreGame():Bool {
+		#if js
+		var q = js.Browser.location.search;
+		if( q.indexOf("autotest") >= 0 ) {
+			AutoTest.seven = q.indexOf("seven") >= 0;
+			AutoTest.run();
+			return true;
+		}
+		if( q.indexOf("jumptest=1") >= 0 ) {
+			JumpTest.run();
+			return true;
+		}
+		if( q.indexOf("downprobe=1") >= 0 ) {
+			DeathDownProbe.run();
+			return true;
+		}
+		#end
+		return false;
+	}
+
+	public static function routeGame(game:Game):Bool {
+		#if js
+		// 调试钩子: 浏览器控制台/自动化可只读检查运行时状态
+		js.Syntax.code("window.__kd = {0}", game);
+		var q = js.Browser.location.search;
+		if( q.indexOf("demo=") >= 0 ) {
+			var m = ~/demo=([a-zA-Z0-9_]+)/;
+			var name = "Opening";
+			if( m.match(q) ) name = m.matched(1);
+			game.gotoDemo(name);
+			return true;
+		}
+		if( q.indexOf("menu=1") >= 0 ) {
+			game.gotoMenu();
+			return true;
+		}
+		if( q.indexOf("knockout_team=1") >= 0 ) {
+			game.mode = 3;
+			var s = new kd.ui.KnockoutTeamSelectState(game);
+			game.switchTo(s, () -> s.tick());
+			if( q.indexOf("test_preset=1") >= 0 ) {
+				kd.ui.KFont.ensure(() -> {
+					@:privateAccess s.promptSel[0] = 1;
+					var occ = @:privateAccess s.buildOccupiedMap();
+					game.knockout.loadPresetTeam(0, 0, occ);
+					@:privateAccess s.teamState[0] = 3;
+					@:privateAccess s.activeTeam = 1;
+					@:privateAccess s.teamState[1] = 1;
+					@:privateAccess s.memberSlot[1] = 0;
+					@:privateAccess s.editCharId[1] = 0;
+					@:privateAccess s.editType[1] = (kd.res.Assets.chars != null && kd.res.Assets.chars.length > 0) ? kd.res.Assets.chars[0].typeId : 0;
+					@:privateAccess s.refresh();
+				});
+			}
+			if( q.indexOf("test_cheer=1") >= 0 ) {
+				kd.ui.KFont.ensure(() -> {
+					@:privateAccess s.promptSel[0] = 1;
+					var occ = @:privateAccess s.buildOccupiedMap();
+					game.knockout.loadPresetTeam(0, 0, occ);
+					@:privateAccess s.teamState[0] = 3;
+					@:privateAccess s.activeTeam = 1;
+					@:privateAccess s.teamState[1] = 1;
+					@:privateAccess s.memberSlot[1] = 6;
+					@:privateAccess s.editCheerId[1] = 0;
+					@:privateAccess s.refresh();
+				});
+			}
+			if( q.indexOf("test_preset_browse=1") >= 0 ) {
+				kd.ui.KFont.ensure(() -> {
+					@:privateAccess s.teamState[0] = 4;
+					@:privateAccess s.memberSlot[0] = 7;
+					@:privateAccess s.presetIdx[0] = 0;
+					@:privateAccess s.applyPresetToTeam(0, 0);
+					@:privateAccess s.refresh();
+				});
+			}
+			if( q.indexOf("test_uniform=1") >= 0 ) {
+				kd.ui.KFont.ensure(() -> {
+					@:privateAccess s.promptSel[0] = 1;
+					var occ = @:privateAccess s.buildOccupiedMap();
+					game.knockout.loadPresetTeam(0, 0, occ);
+					@:privateAccess s.teamState[0] = 3;
+					@:privateAccess s.activeTeam = 1;
+					game.knockout.loadPresetTeam(1, 1, occ);
+					@:privateAccess s.teamState[1] = 2;
+					@:privateAccess s.editPalette[1] = 1;
+					@:privateAccess s.uniformSlot[1] = 0;
+					@:privateAccess s.refresh();
+				});
+			}
+			return true;
+		}
+		if( q.indexOf("knockout_plan=1") >= 0 ) {
+			game.mode = 3;
+			game.knockout.resetDefaults();
+			var s = new kd.ui.KnockoutStagePlanState(game);
+			game.switchTo(s, () -> s.tick());
+			return true;
+		}
+		if( q.indexOf("knockout_lineup=1") >= 0 ) {
+			game.mode = 3;
+			game.knockout.resetDefaults();
+			for( t in 0...4 ) game.knockout.loadPresetTeam(t, t, null);
+			game.knockout.stagePlan = [1, 2, 3];
+			var s = new kd.ui.KnockoutLineupState(game);
+			game.switchTo(s, () -> s.tick());
+			return true;
+		}
+		if( q.indexOf("knockout_battle=1") >= 0 ) {
+			game.mode = 3;
+			game.knockout.resetDefaults();
+			for( t in 0...4 ) game.knockout.loadPresetTeam(t, t, null);
+			game.knockout.stagePlan = [1, 2, 3];
+			for( t in 0...4 ) game.knockout.teams[t].active = [0];
+			var r = game.knockout.buildBattleRoster();
+			game.battleChars = r.chars;
+			game.battlePals = r.pals;
+			game.battleTypes = r.types;
+			game.battleTeams = r.teamIds;
+			game.battleControllers = r.controllers;
+			game.battleHps = r.hps;
+			game.battleWeapons = r.weapons;
+			game.battleWeaponDurs = r.weaponDurs;
+			game.participants = r.chars.length;
+			game.stageId = 1;
+			game.gotoBattle();
+			return true;
+		}
+		if( q.indexOf("knockout_result=1") >= 0 ) {
+			// 调试: 直进状态 24 (KK_Result1 名次发表) — 预设四队 + 伪造名次
+			game.mode = 3;
+			game.knockout.resetDefaults();
+			for( t in 0...4 ) game.knockout.loadPresetTeam(t, t, null);
+			game.knockout.roundPlacement = [1, 2, 3, 4];
+			game.knockout.stagePlan = [for( i in 0...game.knockout.gameCount ) 1];
+			game.knockout.playedCount = 1;
+			game.gotoKnockoutRoundResult();
+			return true;
+		}
+		if( q.indexOf("knockout_final=1") >= 0 ) {
+			// 调试: 直进状态 25/26 (KK_Result3 领奖台) — 预设四队 + 伪造总分
+			game.mode = 3;
+			game.knockout.resetDefaults();
+			for( t in 0...4 ) game.knockout.loadPresetTeam(t, t, null);
+			for( t in 0...4 ) game.knockout.teams[t].score = (4 - t) * 200;
+			game.knockout.playedCount = game.knockout.gameCount;
+			game.gotoKnockoutFinal();
+			return true;
+		}
+		if( q.indexOf("test_victory=1") >= 0 ) {
+			game.mode = 3;
+			game.knockout.resetDefaults();
+			for( t in 0...4 ) game.knockout.loadPresetTeam(t, t, null);
+			for( t in 0...4 ) game.knockout.teams[t].active = [0];
+			var r = game.knockout.buildBattleRoster();
+			game.battleChars = r.chars;
+			game.battlePals = r.pals;
+			game.battleTypes = r.types;
+			game.battleTeams = r.teamIds;
+			game.battleControllers = r.controllers;
+			game.battleHps = r.hps;
+			game.battleWeapons = r.weapons;
+			game.battleWeaponDurs = r.weaponDurs;
+			game.participants = r.chars.length;
+			game.stageId = 1;
+			game.gotoBattle();
+			haxe.Timer.delay(() -> {
+				var bs = Std.downcast(@:privateAccess game.stateObj, kd.ui.BattleState);
+				if( bs != null ) {
+					var bScene = @:privateAccess bs.battle;
+					if( bScene != null && bScene.battle != null ) {
+						for( f in bScene.battle.fighters ) {
+							if( f.team != 0 ) f.setState(kd.fighter.Aids.DEAD_GONE);
+						}
+						bScene.battle.checkFinish();
+					}
+				}
+			}, 1200);
+			return true;
+		}
+		if( q.indexOf("knockout_settings=1") >= 0 ) {
+			var ms = new kd.ui.MenuState(game);
+			game.switchTo(ms, () -> ms.tick());
+			kd.ui.KFont.ensure(() -> {
+				@:privateAccess ms.gotoPhase(10);
+				if( q.indexOf("scrolled=1") >= 0 ) {
+					@:privateAccess ms.knockoutSel = 3;
+					@:privateAccess ms.knockoutScroll = 1;
+					@:privateAccess ms.refreshKnockoutBasic();
+				}
+			});
+			return true;
+		}
+		if( q.indexOf("story_config=1") >= 0 ) {
+			game.gotoStoryConfig();
+			return true;
+		}
+		if( q.indexOf("story=") >= 0 ) {
+			// 调试: &story=16|17|18 直接进故事结算/ランキング/レベルアップ; &dt=2|3|4 每场队数
+			var mS = ~/[?&]story=([0-9]+)/;
+			if( mS.match(q) ) {
+				var per = 4;
+				var mD = ~/[?&]dt=([0-9]+)/;
+				if( mD.match(q) ) per = Std.parseInt(mD.matched(1));
+				var tn = 8;
+				var mT = ~/[?&]teams=([0-9]+)/;
+				if( mT.match(q) ) tn = Std.parseInt(mT.matched(1));
+				StoryDebug.setup(Std.parseInt(mS.matched(1)), per, tn);
+				game.gotoDebugState(Std.parseInt(mS.matched(1)));
+				return true;
+			}
+		}
+		if( q.indexOf("anteroom=1") >= 0 ) {
+			// 调试: &anteroom=1 直接进准备室 (可加 &phase=0|1|2 覆盖故事状态)
+			StoryDebug.setupAnteroom();
+			game.mode = 1;
+			var mp = ~/[?&]phase=([0-9]+)/;
+			game.storySelectPhase = mp.match(q) ? Std.parseInt(mp.matched(1)) : 2;
+			if( q.indexOf("charstatus=1") >= 0 ) {
+				game.storyEditIdx = 0;
+				game.gotoStoryCharSelect();
+				return true;
+			}
+			if( q.indexOf("confirm=1") >= 0 ) {
+				// 调试: &confirm=1 直接进 try用キャラ 确认子状态 (+2566=1)
+				game.storySelectPhase = 3;
+				game.storyEditIdx = 0;
+				game.gotoStoryCharSelect(true);
+				return true;
+			}
+			game.gotoAnteroom(0, false, false);
+			return true;
+		}
+		if( q.indexOf("story_partner=1") >= 0 ) {
+			StoryDebug.setupAnteroom();
+			game.mode = 1;
+			game.storySelectPhase = 1;
+			game.storyEditIdx = 0;
+			game.gotoStoryCharSelect(q.indexOf("confirm=1") >= 0);
+			return true;
+		}
+		if( q.indexOf("savesel=1") >= 0 ) {
+			// 调试: &savesel=1 存档槽界面 (mode=0 读档 / 1 存档)
+			StoryDebug.setupAnteroom();
+			var mm2 = ~/[?&]smode=([0-9]+)/;
+			var sm = mm2.match(q) ? Std.parseInt(mm2.matched(1)) : 0;
+			var ss = new kd.ui.SaveSelectState(game, sm, false);
+			game.installState(ss);
+			return true;
+		}
+		if( q.indexOf("battle=1") >= 0 ) {
+			// 调试: 跳过菜单直接进战斗 (P1 vs CPU, Stage01)
+			game.mode = 0;
+			game.p1Char = 0;
+			game.p2Char = 1;
+			game.p1Pal = 0;
+			game.p2Pal = 1;
+			game.p2Cpu = true;
+			// &stage=N: 指定场地 (调试地图读取/伤害地面)
+			var ms = ~/[?&]stage=([0-9]+)/;
+			if( ms.match(q) ) game.stageId = Std.parseInt(ms.matched(1));
+			// &mode=N: 强制子模式 (2=生存 — 验证 HUD 生存统计块/仅槽0)
+			var mm = ~/[?&]mode=([0-9]+)/;
+			if( mm.match(q) ) game.mode = Std.parseInt(mm.matched(1));
+			game.gotoBattle();
+			return true;
+		}
+		if( q.indexOf("anim=") >= 0 ) {
+			// 调试: 动画帧查看器 (?anim=1 或 ?anim=<人物号>; &st=<序列序号1起> &tk=<tick并暂停>;
+			// &fr=<帧号>[&lib=<库号0..5>] = 单帧浏览模式: 大精灵直接显示该图库帧, 脱离状态序列)
+			var startChar = 0;
+			var m2 = ~/anim=([0-9]+)/;
+			if( m2.match(q) ) startChar = Std.parseInt(m2.matched(1)) - 1;
+			var startSeq = 0;
+			var m3 = ~/[?&]st=([0-9]+)/;
+			if( m3.match(q) ) startSeq = Std.parseInt(m3.matched(1));
+			var startTick = -1;
+			var m4 = ~/[?&]tk=([0-9]+)/;
+			if( m4.match(q) ) startTick = Std.parseInt(m4.matched(1));
+			var startFrame = -1;
+			var m5 = ~/[?&]fr=([0-9]+)/;
+			if( m5.match(q) ) startFrame = Std.parseInt(m5.matched(1));
+			var startLib = 0;
+			var m6 = ~/[?&]lib=([0-9]+)/;
+			if( m6.match(q) ) startLib = Std.parseInt(m6.matched(1));
+			var viewer = new kd.ui.AnimViewerState(game, startChar, startSeq, startTick, startFrame, startLib);
+			game.installState(viewer);
+			return true;
+		}
+		if( q.indexOf("flow=1") >= 0 ) {
+			FlowTest.run(game);
+			return true;
+		}
+		#end
+		return false;
+	}
+}

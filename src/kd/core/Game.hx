@@ -151,10 +151,17 @@ class Game {
 		// 原版开机 = 外层状态机状态 1: Demo\Opening.txt 开场演示 (sub_456FC8, 2003 白底卡 + 开幕动画)
 		// → 完了/确认键跳过 (sub_476DC7) → sub_4571BB → 状态 2 标题 (docs/logic.md §6.1, resref §4)。
 		// 调试 query (battle=/menu=/demo=/anim=/flow=) 保持旧直达路径, 不播开场
-		var bootQ = #if js js.Browser.location.search #else "" #end;
+		#if (js && kd_debug)
+		var bootQ = js.Browser.location.search;
 		var debugBoot = bootQ.indexOf("battle=") >= 0 || bootQ.indexOf("menu=") >= 0
 			|| bootQ.indexOf("demo=") >= 0 || bootQ.indexOf("anim=") >= 0 || bootQ.indexOf("flow=") >= 0
-			|| bootQ.indexOf("anteroom=") >= 0 || bootQ.indexOf("savesel=") >= 0;
+			|| bootQ.indexOf("anteroom=") >= 0 || bootQ.indexOf("savesel=") >= 0
+			|| bootQ.indexOf("knockout_") >= 0 || bootQ.indexOf("test_victory=") >= 0
+			|| bootQ.indexOf("story_config=") >= 0 || bootQ.indexOf("story=") >= 0
+			|| bootQ.indexOf("story_partner=") >= 0;
+		#else
+		var debugBoot = false;
+		#end
 		if( debugBoot ) {
 			kd.res.SoundBank.playBgm("Title");
 			var s = new TitleState(this);
@@ -475,10 +482,10 @@ class Game {
 		});
 	}
 
-	public function gotoStoryCharSelect() {
+	public function gotoStoryCharSelect(forceConfirm:Bool = false) {
 		transitionTo(() -> {
 			kd.res.SoundBank.playBgm("CharSel");
-			var s = new kd.ui.StoryCharSelectState(this);
+			var s = new kd.ui.StoryCharSelectState(this, forceConfirm);
 			switchTo(s, () -> s.tick());
 		});
 	}

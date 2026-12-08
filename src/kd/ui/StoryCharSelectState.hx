@@ -40,14 +40,14 @@ class StoryCharSelectState extends h2d.Object {
 	var tickCount = 0;
 	var built = false;
 
-	public function new(game:kd.core.Game) {
+	public function new(game:kd.core.Game, forceConfirm:Bool = false) {
 		super();
 		this.game = game;
 		browseId = 0;
 		confirmSel = 0;
 		anteroomSlot = 0;
 		KFont.ensure(() -> {
-			if( kd.core.StoryDebug.forceCharSelectConfirm ) {
+			if( forceConfirm ) {
 				if( game.storySelectPhase == 3 ) phase3Confirm = true;
 				if( game.storySelectPhase == 1 ) phase1Confirm = true;
 				confirmSel = 0;

@@ -1,0 +1,14 @@
+{
+  "name": "kdre-game",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "haxe project.hxml",
+    "build:test": "haxe test.hxml",
+    "pack": "node tools/pack_assets.mjs",
+    "dist": "haxe project.hxml && node tools/pack_assets.mjs --dist dist",
+    "serve": "python -m http.server 8080",
+    "test:autotest": "node tools/autotest_diagnostic.mjs",
+    "test:autotest:seven": "node tools/autotest_diagnostic.mjs http://localhost:8080/index.html seven"
+  }
+}

@@ -1,0 +1,4 @@
+# KD debug & autotest build (includes test/ and kd_debug URL routes)
+project.hxml
+-cp test
+-D kd_debug
