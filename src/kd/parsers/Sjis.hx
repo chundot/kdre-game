@@ -11,12 +11,16 @@ class Sjis {
 	];
 
 	/** UTF-8 → SJIS 字节 (cp932); 不在字表的字符跳过。maxBytes 截断并保证尾 NUL 空间由调用方决定。 */
-	public static function encode(s:String):haxe.io.Bytes {
+	public static function encode(s:String, preserveGlyphCells:Bool = false):haxe.io.Bytes {
 		var out = new haxe.io.BytesOutput();
 		if( s != null ) for( i in 0...s.length ) {
 			var cp = s.charCodeAt(i);
 			var sj = cp >= 0x20 && cp <= 0x7E ? cp : UNICODE_TO_SJIS.get(cp);
-			if( sj == null ) continue;
+			if( sj == null ) {
+				if( !preserveGlyphCells ) continue;
+				// Stage titles count unrenderable cells for clipping and centering.
+				sj = cp >= 0xFF61 && cp <= 0xFF9F ? 0xA1 + cp - 0xFF61 : 0xFFFF;
+			}
 			if( sj < 0x100 ) out.writeByte(sj); else { out.writeByte(sj >> 8); out.writeByte(sj & 0xFF); }
 		}
 		return out.getBytes();

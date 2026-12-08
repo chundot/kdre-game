@@ -132,9 +132,11 @@ class KnockoutStagePlanState extends h2d.Object {
 			});
 			Kd.load('Stage/Stage${p2(idx)}_data.txt', b -> b, bytes -> {
 				if( bytes == null ) return;
-				var info = StageData.parseInfo(idx, Kd.bytesToSjis(bytes));
-				rawNames[idx] = readNameBytes(bytes);
-				names[idx] = Kd.bytesToSjis(rawNames[idx]);
+				var text = Kd.tryUtf8(bytes);
+				var info = StageData.parseInfo(idx, text == null ? Kd.bytesToSjis(bytes) : text);
+				var name = readNameBytes(bytes);
+				names[idx] = text == null ? Kd.bytesToSjis(name) : name.toString();
+				rawNames[idx] = text == null ? name : kd.parsers.Sjis.encode(names[idx], true);
 				helps[idx] = info.help;
 				if( idx == stageIdx ) refresh();
 			});

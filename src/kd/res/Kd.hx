@@ -5,7 +5,7 @@ import haxe.io.Bytes;
 /**
  * 资源加载器：与 viewer 相同的 /KD/ 约定，运行时 XHR 读取仓库 KD/ 原始资源。
  * - 二进制: XHR arraybuffer → haxe.io.Bytes
- * - 文本:   TextDecoder('shift-jis') 解码 (浏览器原生)
+ * - 文本:   优先读取 UTF-8，兼容原版 CP932 文本
  * 串行队列，前一项完成后推下一项。
  *
  * pack 模式 (tools/pack_assets.mjs 产物): 首请求先拉 assets/manifest.json，
@@ -48,7 +48,7 @@ class Kd {
 		queue.push((done:Void->Void) -> {
 			fetch(path, bytes -> {
 				if( bytes == null && !optional ) fail(path);
-				cb(bytes == null ? null : bytesToSjis(bytes));
+				cb(bytes == null ? null : decodeText(bytes));
 				done();
 			}, optional);
 		});
@@ -180,6 +180,21 @@ class Kd {
 		}
 		var f = queue.shift();
 		f(() -> run());
+	}
+
+	/** Bundled text is UTF-8. Original loose files may still contain CP932. */
+	public static function tryUtf8(b:Bytes):Null<String> {
+		#if js
+		try return js.Syntax.code("new TextDecoder('utf-8', { fatal: true }).decode({0})", b.getData())
+		catch (_:Dynamic) return null;
+		#else
+		return b.toString();
+		#end
+	}
+
+	static function decodeText(b:Bytes):String {
+		var text = tryUtf8(b);
+		return text == null ? bytesToSjis(b) : text;
 	}
 
 	/** Shift-JIS(CP932) → UTF-8 字符串 (浏览器 TextDecoder) */

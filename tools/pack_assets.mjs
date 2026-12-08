@@ -1,15 +1,15 @@
 // pack_assets.mjs — 打包 KD/ 资源为少量 .pack 文件 + manifest.json
 //
 // 用法:
-//   node tools/pack_assets.mjs                 # 输出到 game/assets/
+//   node tools/pack_assets.mjs                 # 输出到 assets/
 //   node tools/pack_assets.mjs --dist dist     # 并组装可部署目录 (index.html + bin/kd.js + assets/)
 //   node tools/pack_assets.mjs --no-mp3        # BGM 不转码 (保留 wav, bgm.pack ~26MB)
 //   node tools/pack_assets.mjs --no-gz         # 不生成 .pack.gz 预压缩
 //
 // 产物:
-//   game/assets/manifest.json            路由表 {packs:{id:{u,g}}, files:{path:[pack,off,len]}}
-//   game/assets/<id>.<hash>.pack         原始拼接数据 (hash 名 → 可长缓存)
-//   game/assets/<id>.<hash>.pack.gz      gzip 预压缩版 (运行时 DecompressionStream 解压)
+//   assets/manifest.json            路由表 {packs:{id:{u,g}}, files:{path:[pack,off,len]}}
+//   assets/<id>.<hash>.pack         原始拼接数据 (hash 名 → 可长缓存)
+//   assets/<id>.<hash>.pack.gz      gzip 预压缩版 (运行时 DecompressionStream 解压)
 //
 // 分包策略:
 //   core = 全部非 BGM 文件 (启动门槛 ~8MB, gz ~5MB)
