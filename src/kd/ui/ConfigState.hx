@@ -371,7 +371,7 @@ class ConfigState extends h2d.Object {
 
 	static function keyName(vk:Int):String {
 		return switch( vk ) {
-			case 37: "←"; case 38: "↑"; case 39: "→"; case 40: "↓";
+			case 37: "Left"; case 38: "Up"; case 39: "Right"; case 40: "Down";
 			case 16: "Shift"; case 17: "Ctrl"; case 18: "Alt"; case 13: "Enter"; case 9: "Tab"; case 32: "Space";
 			case 8: "Backspace"; case 27: "Esc";
 			default: vk >= 65 && vk <= 90 ? String.fromCharCode(vk)
