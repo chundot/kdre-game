@@ -49,6 +49,7 @@ class CpuBrain {
 	var throwSkillArmed:Bool = false; // +88≠0 等价: 持投掷系特技 (C 位域 (2·B)|A)
 	var pickupProb:Int = 50;      // +99 捡道具概率%
 	var holdABLeft:Int = 0;       // +155/156: A+B 按住剩余 tick (3=短 8=长)
+	var chargeHold:Int = 0;       // 蓄力拳 A 按住剩余 tick (C sub_420119 L22146-22159 写 20)
 	var dashCooldown:Int = 0;     // 冲刺攻击后摇 (原版由相位寄存器清零节流)
 	var dashLatchT:Int = 0;       // +84→+416==255 闩保持窗 (≤10t 松开期, C L10638-10688)
 	var jumpPursuit:Bool = false; // 跳跃追击意图 (复刻扩: 远距+跳跃技时空中续按 AB 出跳攻; C 无独立模式, 不入 mode — 6/7/8 是合体邀请专用)
@@ -201,6 +202,7 @@ class CpuBrain {
 		inp.pressedSelect = false;
 		inp.aDown = inp.bDown = inp.cDown = false;
 		inp.dashed = false;
+		inp.dashUp = inp.dashDown = false;
 		// +416==255 闩的 CPU 侧 +84 写源 (C L22132-22145): 触发后保持 ≤10 tick 松开窗,
 		// 供 RUN/188 态 0x36→188 / 0x19→167 消费 (L10837-11095)
 		if( dashLatchT > 0 && --dashLatchT == 0 ) inp.dashLatched = false;
@@ -233,7 +235,8 @@ class CpuBrain {
 		// C sub_4181B5 L18832-18850: +288→+304 同队 → rand%100<5 → sub_420FA1 时窗开 → +143=A;
 		// 窗外不按 — 普通输入分派里 A 举投时窗校验由 sub_417173 L18095 再做一次)
 		if( fighter.holdPartner != null && fighter.holdPartner.team == fighter.team
-			&& kd.core.Config.comboMove && Rnd.chance(0.05) && fighter.combineWindowOpen() ) {
+			&& (fighter.battle != null ? fighter.battle.comboMove : kd.core.Config.comboMove)
+			&& Rnd.chance(0.05) && fighter.combineWindowOpen() ) {
 			inp.pressedA = true;
 			return;
 		}
@@ -282,14 +285,17 @@ class CpuBrain {
 		if( holdABLeft > 0 ) {
 			holdABLeft--;
 			inp.aDown = inp.bDown = true;
-			if( !fighter.airborne || jumpPursuit ) {
-				inp.pressedA = inp.pressedB = true;
-			}
+			// C 虚拟键是电平 (L10407-10413: CPU 按住恒视为新按) — 空中也逐 tick 写新按,
+			// 原版靠 AID 切换天然节流; 旧码仅 jumpPursuit 放行导致无 6/7/8/43 的角色永不空中出招。
+			inp.pressedA = inp.pressedB = true;
 			setJoystickToward(inp, fighter.facing);
 		}
 		// C L19033-19047: 对峙防御块每 tick 求值, 凌驾 mode3 捡武器意图 —
 		// 敌意念拳威胁时守卫, 不因 picking 跳过 (威胁下捡武器键另有 cDown 抑制)
 		standoffTick(inp);
+		// AI 技能层 (C sub_420119 21937-22700): 蓄力拳 / 落地取消 / 上下双击技 / 空中特技。
+		// C 仅在 mode∉{2,6,7,8} 时运行 — mode 2 是犹豫/对峙, 不是普通追击。
+		if( mode != 2 && mode < 6 && skillLayer(inp) ) return;
 		// 目标状态反应 (§7.4-1: 各分支命中即 return, 跳过余下流程)
 		// 目标有效性 = C L18910: +128 存在且 +428!=80 — 78/79 尸身仍是合法目标
 		// (站立死亡尸 hp0/AID3-4 更可打; 39333 hp 门只用于追打倒地者; 命中扫描无 hp 门)
@@ -488,7 +494,9 @@ class CpuBrain {
 		var dist = Math.abs(dx);
 		var hasJumpSkill = f.hasSkill(6) || f.hasSkill(7) || f.hasSkill(8) || f.hasSkill(43);
 		jumpPursuit = dist > 100 && hasJumpSkill && Rnd.chance(0.15);
-		mode = 2;
+		// C L19010-19018: 普通追击 mode=0; 仅目标无敌或 20% 掷骰进入 mode=2
+		// (犹豫/对峙 — 技能层停止; 旧码恒写 2 使抓投/蓄力/双击/落地取消全部不可达)
+		mode = (target.invuln > 0 || Rnd.chance(0.20)) ? 2 : 0;
 	}
 
 	/** C L18977: 非 Boss、空手、rand%100<攻击性, 且 shouldPreferWeapon. 成功则锁定 150..449 tick. */
@@ -519,6 +527,99 @@ class CpuBrain {
 			if( d < bd ) { bd = d; best = w; }
 		}
 		return best;
+	}
+
+	/** AI 技能层 (C sub_420119 L21937-22700; 原版 CPU 主动技的主要入口)。
+	 *  调用条件 = mode∉{2,6,7,8} (见 tickInner)。返回 true = 本 tick 输入已写, 跳过导航。
+	 *  覆盖: 蓄力拳 0x14/0x15、落地取消 0x03/0x04/0x0C/0x0F/0x48、上下双击 0x22/0x23/0x27、
+	 *  空中 0x07/0x25/0x26。原版不用的 0x08/0x09 与 0x24 不在此列。 */
+	function skillLayer(inp:PlayerInput):Bool {
+		var f = fighter;
+		if( f.hp <= 0 || f.dead ) return false;
+		// --- 蓄力拳维持/释放 (L22148-22172) ---
+		if( f.actionId == Aids.AURA_PUNCH_CHARGE ) {
+			chargeHold = 0;
+			// tick<37 恒按住; ≥37 且正前 320px 同线有敌 → 松手打 162; 否则继续蓄到 113 自动释放
+			if( f.animTick < 37 || !enemyAhead(320) ) inp.aDown = true;
+			return true;
+		}
+		if( f.actionId == Aids.CHARGE_PUNCH_CHARGE ) {
+			chargeHold = 0;
+			if( f.chargeLevel >= 3 ) { inp.pressedC = true; inp.cDown = true; return true; } // +476==3 → C 存蓄
+			if( f.chargeLevel > 0 && enemyAhead(32) ) return true;                          // 正前 32px → 松手
+			inp.aDown = true;
+			return true;
+		}
+		if( chargeHold > 0 ) {
+			chargeHold--;
+			inp.aDown = true;
+			return true;
+		}
+		var groundIdle = !f.airborne && f.actionId >= Aids.IDLE && f.actionId <= Aids.WALK;
+		// --- 蓄力拳起手 (L22146-22159): 地面空手 5%/tick → 直接给 A 20 tick 按住量 ---
+		if( groundIdle && !f.holdWeapon && f.holding == null && f.heldBy == null && !inp.cDown ) {
+			if( f.hasSkill(0x14) && f.actionId != Aids.AURA_PUNCH_RELEASE && Rnd.chance(0.05) ) {
+				chargeHold = 20; inp.pressedA = true; inp.aDown = true; return true;
+			}
+			if( f.hasSkill(0x15) && f.actionId != Aids.CHARGE_PUNCH_RELEASE
+				&& f.storedChargeLevel < 3 && Rnd.chance(0.05) ) {
+				chargeHold = 20; inp.pressedA = true; inp.aDown = true; return true;
+			}
+		}
+		// --- 落地硬直取消 (L22111-22131): AID13 animTick≥2, 20%/tick, 正前 128px 同线 ---
+		if( f.actionId == Aids.HIT2 && f.animTick >= 2 && !f.holdWeapon && f.holding == null
+			&& f.heldBy == null && Rnd.chance(0.20) && enemyAhead(128) ) {
+			var hasA = f.hasSkill(0x04) || f.hasSkill(0x0F) || f.hasSkill(0x48); // 147/158/200
+			var hasB = f.hasSkill(0x03) || f.hasSkill(0x0C) || f.hasSkill(0x48); // 146/155/200
+			if( hasA || hasB ) {
+				if( hasA && (!hasB || Rnd.chance(punchPref / 100.0)) ) { inp.pressedA = true; inp.aDown = true; }
+				else { inp.pressedB = true; inp.bDown = true; }
+				return true;
+			}
+		}
+		// --- 上下双击技 (L22012-22211): C 写 AI+85 让纵向摇杆 0/±1 逐帧交替喂双击闩;
+		// 复刻 CPU 不跑输入状态机, 直接等价置 dashDown/dashUp (Fighter 消费点同闩)。 ---
+		if( groundIdle && !f.holdWeapon && f.holding == null && f.carriedBy == null && f.heldBy == null ) {
+			if( f.hasSkill(0x23) && enemyAhead(32) && Rnd.chance(0.05) ) { inp.dashDown = true; return true; } // 177
+			if( f.hasSkill(0x22) && anyLyingWeapon() && Rnd.chance(0.03) ) { inp.dashUp = true; return true; }  // 94
+		}
+		if( f.actionId == Aids.HIT_BEND && f.hasSkill(0x27) ) { inp.dashUp = true; return true; }                 // 96
+		// --- 空中特技 (L22070-22105) ---
+		if( f.airborne ) {
+			if( f.actionId == Aids.DASH && f.hasSkill(7) && enemyAhead(32) ) { // 150 ハイスピンキック
+				inp.down = true; inp.pressedDown = true; return true;
+			}
+			if( f.hasSkill(0x25) && enemyAhead(32) && Rnd.chance(0.05) ) {      // 179 じぶんぎょらい (下+A)
+				inp.down = true; inp.pressedDown = true; inp.pressedA = true; inp.aDown = true; return true;
+			}
+			if( f.hasSkill(0x26) && !f.morphOn && Rnd.chance(0.05) ) {           // 95 へんしん (下+A+B)
+				inp.down = true; inp.pressedDown = true;
+				inp.pressedA = true; inp.aDown = true;
+				inp.pressedB = true; inp.bDown = true;
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** C sub_4655EF: 正前 px 内、同纵深(≤5px)、同高(≤16px) 的有效目标。 */
+	function enemyAhead(px:Float):Bool {
+		var t = target;
+		var f = fighter;
+		if( t == null || t.gone() || t.hp <= 0 || f.facing == 0 ) return false;
+		var dx = t.wx - f.wx;
+		if( dx == 0 || (dx > 0) != (f.facing > 0) ) return false;
+		return Math.abs(dx) <= px * 100
+			&& Math.abs(t.wy - f.wy) <= 500
+			&& Math.abs(t.wz - f.wz) <= 1600;
+	}
+
+	/** C sub_420CD4: 场上存在可用的躺地武器 (やまだのじゅつ起手门)。 */
+	function anyLyingWeapon():Bool {
+		if( fighter.battle == null ) return false;
+		for( w in fighter.battle.weapons )
+			if( w.active && w.state == WeaponEnt.LIE ) return true;
+		return false;
 	}
 
 	/** 逐 tick 导航/攻击执行 (原版摇杆逐 tick 重写的等价) */
@@ -558,7 +659,7 @@ class CpuBrain {
 		if( mode == 3 && targetWeapon != null ) {
 			if( f.holdWeapon || f.holding != null || !shouldPreferWeapon(targetWeapon) ) {
 				targetWeapon = null;
-				mode = 2;
+				mode = 0;
 			} else {
 				navigatePickupWeapon(inp);
 				return;
@@ -569,7 +670,7 @@ class CpuBrain {
 		if( mode == 4 && targetItem != null ) {
 			if( f.battle == null || f.battle.items.indexOf(targetItem) < 0 ) {
 				targetItem = null;
-				mode = 2; // 道具已被吃或消失，恢复常规接近
+				mode = 0; // 道具已被吃或消失，恢复常规接近
 			} else {
 				var idx = targetItem.x - f.x;
 				var idy = targetItem.y - f.y;
@@ -1419,7 +1520,7 @@ class CpuBrain {
 		combineTimer = 0;
 		combineKind = 0;
 		combineBackoff = false;
-		if( mode == 6 || mode == 7 || mode == 8 ) mode = 2;
+		if( mode == 6 || mode == 7 || mode == 8 ) mode = 0;
 	}
 
 	/** 合体邀请前置门 (18964-18972): BossType2/3 不邀请; byte_4B99C8(=comboMove/mode2/4 禁);

@@ -28,6 +28,10 @@ class Battle {
 	public var weaponCountOverride:Null<Int> = null;
 	public var weaponCount(get, never):Int;
 	inline function get_weaponCount():Int return weaponCountOverride == null ? Config.weaponCount : weaponCountOverride;
+	/** 單場道具開關 (勝抜き注入; null 時沿用 Config) */
+	public var itemSpawnOverride:Null<Bool> = null;
+	public var itemSpawn(get, never):Bool;
+	inline function get_itemSpawn():Bool return itemSpawnOverride == null ? Config.itemSpawn : itemSpawnOverride;
 	var initialHeldWeaponCount:Int = 0;
 	public var effectiveWeaponCount(get, never):Int;
 	inline function get_effectiveWeaponCount():Int return Std.int(Math.max(weaponCount, initialHeldWeaponCount));
@@ -295,7 +299,7 @@ class Battle {
 		}
 
 		if( mode != 0 && mode != 1 && mode != 3 ) return;
-		if( !kd.core.Config.itemSpawn || f.airborne ) return;
+		if( !itemSpawn || f.airborne ) return;
 		var noHeavy = mode == 3; // C +116==4 勝抜き: rand%2 剔类型 8..14
 		var noWeapon = effectiveWeaponCount <= 0;
 		var hasDuo = false;
@@ -433,9 +437,15 @@ class Battle {
 		}
 		if( floorFlash != 0 ) {
 			floorFlashTick++;
-			if( floorFlashTick >= 8 ) { floorFlash = 0; floorFlashTick = 0; }
+			if( floorFlashTick >= 4 ) { floorFlash = 0; floorFlashTick = 0; }
 		}
 	}
+
+	/**
+	 * C sub_448929 L41020: 白/黑相位 = (tick/2)&1，0=黑、1=白（tick0 先黑）。
+	 * 原版逻辑 tick (L40366) 与渲染帧 (L41028) 各 ++ 一次，阈值 4 → 默认约 3 个可见帧。
+	 */
+	public static inline function floorFlashWhite(t:Int):Bool return ((t >> 1) & 1) != 0;
 
 	/** 伤害线火花条带白闪起算 (sub_451A0A L43162: +2544=1, +2545=0) */
 	public function startFloorFlash() {
@@ -1336,6 +1346,9 @@ class Battle {
 				+ Std.int(f.aglVal() * f.punchVal() * f.jmpVal() / 10000)
 				+ Std.int(f.stateArg0 * f.punchVal() / 180);
 			case 200: 0; // 0xC8 合体瞬移 (L34307-34333): 无 +240 — 伤害在后续 SA=50 合体链
+			// 201 BO超杀A (case 0xC9 L34581-34665): t1 写 +240 = 拳×2.5 + 拳×跳力/100 (L34601-34604);
+			// 命中结算读 +240 — 旧码漏 case 落 default 只算普通拳
+			case Aids.BOSS_SUPER_A: f.projAtk > 0 ? f.projAtk : f.punchVal();
 			// 85 合体绝招 tick61 (L28395-28620): 三属性取领队+伙伴均值; TY1→3×拳 TY2→3×腿 TY3→3×投
 			// TY4/无流派 → 拳+腿+投之和 (无 ×3); +254=1 防御减半已走 dmgMode
 			case Aids.COMBINE_ATTACK: {

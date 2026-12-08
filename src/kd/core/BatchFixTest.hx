@@ -1428,6 +1428,121 @@ class BatchFixTest {
 			check("主动抓投 ~50% 非每次成功 (非永续)", grabHits < 200);
 		}
 
+		// 37e. AI 技能层 (C sub_420119): 蓄力拳 / 落地取消 / 上下双击 / 空中特技
+		{
+			var b4 = new Battle();
+			b4.map = map;
+			var cpu = new Fighter();
+			cpu.battle = b4; cpu.playerIdx = -1; cpu.team = 0;
+			cpu.wx = 10000; cpu.wy = 0; cpu.wz = 0; cpu.facing = 1;
+			cpu.actionId = Aids.IDLE; cpu.animTick = 5;
+			cpu.input = new PlayerInput(0);
+			var en = new Fighter();
+			en.battle = b4; en.playerIdx = -1; en.team = 1;
+			en.wx = 13000; en.wy = 0; en.wz = 0; en.hp = 100; en.maxHp = 100;
+			b4.fighters = [cpu, en];
+			var brain4 = new kd.fighter.CpuBrain(cpu, 2);
+			@:privateAccess brain4.target = en;
+			brain4.mode = 0;
+
+			// 决策 mode: 普通追击 = 0, 目标无敌 = 2 (C L19010-19018)
+			var saw0 = false;
+			for( i in 0...100 ) { @:privateAccess brain4.decide(); if( brain4.mode == 0 ) saw0 = true; }
+			check("AI decide 普通目标可取 mode 0", saw0);
+			en.invuln = 10;
+			@:privateAccess brain4.decide();
+			check("AI decide 目标无敌 → mode 2", brain4.mode == 2);
+			en.invuln = 0;
+
+			// 蓄力按住 20 tick
+			@:privateAccess brain4.chargeHold = 2;
+			var inpC = new PlayerInput(0);
+			var r1 = @:privateAccess brain4.skillLayer(inpC);
+			check("AI 技能层 chargeHold → aDown", r1 && inpC.aDown);
+			check("AI 技能层 chargeHold 递减", @:privateAccess brain4.chargeHold == 1);
+
+			// 91 维持/释放 (t≥37 + 正前 320px 同线 → 松手)
+			cpu.actionId = Aids.AURA_PUNCH_CHARGE; cpu.animTick = 40; cpu.facing = 1;
+			en.wx = 10000 + 30000;
+			var inp91a = new PlayerInput(0);
+			@:privateAccess brain4.skillLayer(inp91a);
+			check("AI 91 t≥37 同线敌 → 松 A 释放", !inp91a.aDown);
+			en.wx = 10000 + 40000;
+			var inp91b = new PlayerInput(0);
+			@:privateAccess brain4.skillLayer(inp91b);
+			check("AI 91 无同线敌 → 继续蓄力", inp91b.aDown);
+
+			// 落地取消 0x04 → A (20%/tick)
+			cpu.actionId = Aids.HIT2; cpu.animTick = 3; cpu.specials = [0x04];
+			en.wx = 10000 + 1000;
+			var hitA = 0, hitBt = 0;
+			for( i in 0...300 ) {
+				var inp = new PlayerInput(0);
+				if( @:privateAccess brain4.skillLayer(inp) ) {
+					if( inp.pressedA ) hitA++;
+					if( inp.pressedB ) hitBt++;
+				}
+			}
+			check("AI 落地取消 0x04 → 按 A", hitA > 0 && hitBt == 0);
+
+			// 0x23 下双击 (5%/tick)
+			cpu.actionId = Aids.IDLE; cpu.animTick = 5; cpu.specials = [0x23];
+			var downHits = 0;
+			for( i in 0...300 ) {
+				var inp = new PlayerInput(0);
+				if( @:privateAccess brain4.skillLayer(inp) && inp.dashDown ) downHits++;
+			}
+			check("AI 0x23 → dashDown", downHits > 0);
+
+			// 0x22 上双击: 需场上有躺地武器
+			cpu.specials = [0x22];
+			var lie = new WeaponEnt(b4);
+			lie.active = true; lie.state = WeaponEnt.LIE; lie.x = 12000; lie.y = 0; lie.z = 0;
+			b4.weapons = [lie];
+			var upHits = 0;
+			for( i in 0...300 ) {
+				var inp = new PlayerInput(0);
+				if( @:privateAccess brain4.skillLayer(inp) && inp.dashUp ) upHits++;
+			}
+			check("AI 0x22 有躺地武器 → dashUp", upHits > 0);
+			b4.weapons = [];
+			var upHits2 = 0;
+			for( i in 0...300 ) {
+				var inp = new PlayerInput(0);
+				if( @:privateAccess brain4.skillLayer(inp) && inp.dashUp ) upHits2++;
+			}
+			check("AI 0x22 无躺地武器 → 不触发", upHits2 == 0);
+
+			// 0x27 弯腰硬直 → 上双击 (无概率门)
+			cpu.actionId = Aids.HIT_BEND; cpu.specials = [0x27];
+			var inp27 = new PlayerInput(0);
+			@:privateAccess brain4.skillLayer(inp27);
+			check("AI 0x27 → dashUp", inp27.dashUp);
+
+			// 空中 0x07 / 0x25 / 0x26
+			cpu.airborne = true; cpu.animTick = 5; cpu.actionId = Aids.DASH; cpu.specials = [7];
+			en.wx = 10000 + 1000;
+			var inp7 = new PlayerInput(0);
+			@:privateAccess brain4.skillLayer(inp7);
+			check("AI 0x07 空中前敌 → 下键", inp7.pressedDown && inp7.down);
+
+			cpu.specials = [0x25];
+			var hit25 = false;
+			for( i in 0...300 ) {
+				var inp = new PlayerInput(0);
+				if( @:privateAccess brain4.skillLayer(inp) && inp.pressedDown && inp.pressedA ) { hit25 = true; break; }
+			}
+			check("AI 0x25 → 下+A", hit25);
+
+			cpu.actionId = Aids.TAKEOFF; cpu.specials = [0x26];
+			var hit26 = false;
+			for( i in 0...300 ) {
+				var inp = new PlayerInput(0);
+				if( @:privateAccess brain4.skillLayer(inp) && inp.pressedDown && inp.pressedA && inp.pressedB ) { hit26 = true; break; }
+			}
+			check("AI 0x26 → 下+A+B", hit26);
+		}
+
 		// 37b. 寻路网格: 高墙挡路时 BFS 沿斜坡绕行 (C sub_424C9A 出口位 / sub_42142F BFS / sub_4219B1 首步)
 		{
 			var cells = [];
@@ -3835,6 +3950,7 @@ class BatchFixTest {
 			check("左格 damageFloorId 已清", stMap.cellAt(2, 1) != null && stMap.cellAt(2, 1).damageFloorId == 0);
 			check("右格 (bit3 延展) damageFloorId 已清", stMap.cellAt(3, 1) != null && stMap.cellAt(3, 1).damageFloorId == 0);
 			check("白闪启动", b.floorFlash == 1 && b.floorFlashTick == 0);
+			check("白闪相位先黑后白", !Battle.floorFlashWhite(0) && Battle.floorFlashWhite(2) && !Battle.floorFlashWhite(4));
 			check("同格不再有伤害线", stMap.damageFloorAt(20, 8) == null);
 			f.damageCooldown = 0;
 			var df2 = stMap.damageFloorAt(28, 8);
@@ -3852,7 +3968,7 @@ class BatchFixTest {
 			check("同排 type=1 BOMB 隐藏 (+12=0)", vm.objects.length == 1 && !vm.objects[0].alive && vm.objects[0].currentPat < 0);
 		}
 
-		// 81. かちぬき规则写入全局 Config；调色板按队伍桶
+		// 81. かちぬき规则注入单场 Battle overrides；不写全局 Config。
 		{
 			var saved = {
 				item: kd.core.Config.itemSpawn, wc: kd.core.Config.weaponCount,
@@ -3862,24 +3978,20 @@ class BatchFixTest {
 			var d = new KnockoutData();
 			d.item = false; d.weaponCount = 0; d.groundDamage = false;
 			d.deathTerrainMode = 1; d.combine = false; d.friendlyFire = true;
-			kd.core.Config.itemSpawn = d.item;
-			kd.core.Config.weaponCount = d.weaponCount;
-			kd.core.Config.terrainDamage = d.groundDamage;
-			kd.core.Config.deathTerrainMode = d.deathTerrainMode;
-			kd.core.Config.comboMove = d.combine;
-			kd.core.Config.friendlyFire = d.friendlyFire;
-			check("かちぬき アイテム OFF 写入 Config.itemSpawn", kd.core.Config.itemSpawn == false);
-			check("かちぬき 武器数 0 写入 Config.weaponCount", kd.core.Config.weaponCount == 0);
-			check("かちぬき ちけいダメージなし", kd.core.Config.terrainDamage == false);
-			check("かちぬき そくしちけいなし → mode 1", kd.core.Config.deathTerrainMode == 1 && !kd.core.Config.deathTerrain);
-			check("かちぬき 合体 OFF", kd.core.Config.comboMove == false);
-			check("かちぬき 友伤 ON", kd.core.Config.friendlyFire == true);
-			kd.core.Config.itemSpawn = saved.item;
-			kd.core.Config.weaponCount = saved.wc;
-			kd.core.Config.terrainDamage = saved.td;
-			kd.core.Config.deathTerrainMode = saved.dt;
-			kd.core.Config.comboMove = saved.cm;
-			kd.core.Config.friendlyFire = saved.ff;
+			var kb = new Battle();
+			d.applyBattleRules(kb);
+			check("かちぬき アイテム OFF → Battle.itemSpawn", !kb.itemSpawn);
+			check("かちぬき 武器数 0 → Battle.weaponCount", kb.weaponCount == 0);
+			check("かちぬき ちけいダメージなし → Battle.terrainDamage", !kb.terrainDamage);
+			check("かちぬき そくしちけいなし → Battle.deathTerrainMode 1", kb.deathTerrainMode == 1);
+			check("かちぬき 合体 OFF → Battle.comboMove", !kb.comboMove);
+			check("かちぬき 规则不写穿全局 Config",
+				kd.core.Config.itemSpawn == saved.item && kd.core.Config.weaponCount == saved.wc
+				&& kd.core.Config.terrainDamage == saved.td && kd.core.Config.deathTerrainMode == saved.dt
+				&& kd.core.Config.comboMove == saved.cm && kd.core.Config.friendlyFire == saved.ff);
+			// 对照: 未注入 override 时仍回退全局 Config
+			var nb = new Battle();
+			check("非勝抜き Battle 回退全局 Config", nb.itemSpawn == saved.item && nb.weaponCount == saved.wc);
 		}
 
 		// 82. Stage07 滚木桥: Opcode 2 单格重推导 (sub_45612D→sub_488FA2) — 可见相清刺抬地/隐身相装回刺
@@ -4739,6 +4851,12 @@ class BatchFixTest {
 			atk.animTick = 5;
 			@:privateAccess b.applyHit(atk, vic);
 			check("206 t<10 命中 → 201", atk.subActionId == Aids.BOSS_SUPER_A);
+			atk.punch = 100; atk.jmp = 100;
+			atk.setState(Aids.BOSS_SUPER_A);
+			atk.commitState();
+			var want201 = Std.int(atk.punchVal() * 2.5 + atk.punchVal() * atk.jmpVal() / 100);
+			check("201 t1 写入 +240 (拳×2.5+拳×跳/100)", atk.projAtk == want201);
+			check("201 命中威力消费 +240 (不再落默认拳值)", @:privateAccess b.attackPower(atk) == want201);
 			atk.actionId = Aids.BOSS_SUPER_D; atk.subActionId = Aids.BOSS_SUPER_D;
 			atk.animTick = 15;
 			@:privateAccess b.applyHit(atk, vic);

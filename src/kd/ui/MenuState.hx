@@ -573,6 +573,8 @@ class MenuState extends h2d.Object {
 
 	function applyKnockoutConfig() {
 		var d = game.knockout;
+		// 只持久化勝抜き専用 kk* 设置；通用规则由 KnockoutData.applyBattleRules 注入单场 Battle，
+		// 不再写 Config.itemSpawn/weaponCount/... (否则会污染普通对战/故事模式的设置并 save) 。
 		Config.kkGameNum = d.gameCount;
 		Config.kkIsTag = d.isTag;
 		Config.kkPlayerNum = d.playerCount;
@@ -583,12 +585,6 @@ class MenuState extends h2d.Object {
 		Config.kkBlackHole = d.deathTerrainMode;
 		Config.kkCombine = d.combine;
 		Config.kkHitSameTeam = d.friendlyFire;
-		Config.itemSpawn = d.item;
-		Config.weaponCount = d.weaponCount;
-		Config.terrainDamage = d.groundDamage;
-		Config.deathTerrainMode = d.deathTerrainMode;
-		Config.comboMove = d.combine;
-		Config.friendlyFire = d.friendlyFire;
 		Config.save();
 	}
 

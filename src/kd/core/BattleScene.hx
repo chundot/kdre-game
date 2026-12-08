@@ -127,6 +127,8 @@ class BattleScene {
 			battle.weaponCountOverride = 0;
 			battle.comboMoveOverride = false; // byte_4B99C8=0 本体强关 (非仅靠各门拦 mode)
 		}
+		// 勝抜き: 单场规则走 Battle overrides, 不写全局 Config (避免污染普通对战/故事模式)
+		if( mode == 3 && knockout != null && replay == null ) knockout.applyBattleRules(battle);
 		battle.friendlyFire = replay != null ? kd.core.Config.friendlyFire : (storyMulti ? kd.core.StoryData.friendlyFire
 			: (mode == 3 ? rosterFriendlyFire : (mode != 4 && battleMulti && kd.core.Config.friendlyFire)));
 
@@ -411,7 +413,7 @@ class BattleScene {
 			battle.comboMove ? 1 : 0,
 			kd.core.Config.hitStop ? 1 : 0,
 			kd.core.Config.attackButtonGuard ? 1 : 0,
-			kd.core.Config.itemSpawn ? 1 : 0,
+			battle.itemSpawn ? 1 : 0,
 			battle.friendlyFire ? 1 : 0,
 			kd.core.Config.sameChar ? 1 : 0
 		];
@@ -1243,16 +1245,21 @@ class BattleScene {
 				}
 			}
 		}
-		// 伤害线白闪 (sub_451A0A / 绘 L41011-41028): 320×176, (tick/2) 奇偶白/黑, 约 8 tick
+		// 伤害线白闪 (sub_451A0A / 绘 L41011-41028): 320×176, C 为 (tick/2)&1 → 先黑后白
 		if( battle.floorFlash != 0 ) {
-			if( floorFlashGfx == null ) floorFlashGfx = new h2d.Graphics(root);
-			root.addChild(floorFlashGfx);
+			if( floorFlashGfx == null ) floorFlashGfx = new h2d.Graphics();
+			// 原版层序: 填背景 → 绘角色 (L41017/L41040)。stage.root 0=bg, 1=obj, 2=char → 插到 1
+			if( floorFlashGfx.parent != stage.root ) stage.root.addChildAt(floorFlashGfx, 1);
+			floorFlashGfx.x = Math.floor(stage.scrollX); // 抵消舞台滚动, 固定屏幕坐标 (HUD 不受影响)
 			floorFlashGfx.clear();
-			var on = Std.int(battle.floorFlashTick / 2) % 2 == 0;
+			var on = Battle.floorFlashWhite(battle.floorFlashTick);
 			floorFlashGfx.beginFill(on ? 0xFFFFFF : 0x000000, 1);
 			floorFlashGfx.drawRect(0, 0, 320, 176);
 			floorFlashGfx.endFill();
 			floorFlashGfx.visible = true;
+			// C L41028: 渲染帧侧再 ++ 一次 (逻辑侧 Battle.updateFx 已 ++), 阈值 4
+			battle.floorFlashTick++;
+			if( battle.floorFlashTick >= 4 ) { battle.floorFlash = 0; battle.floorFlashTick = 0; }
 		} else if( floorFlashGfx != null ) {
 			floorFlashGfx.visible = false;
 		}

@@ -55,6 +55,19 @@ class KnockoutData {
 	public var friendlyFire:Bool = false;
 	public var sameChar:Bool = false;
 
+	/**
+	 * mode 3 单场规则 → Battle 局部 overrides（C +116 单场字节语义）。
+	 * 不写全局 Config：普通对战/故事模式仍使用自己的设置。
+	 * friendlyFire 由 BattleScene.rosterFriendlyFire 独立传递。
+	 */
+	public function applyBattleRules(b:Battle):Void {
+		b.itemSpawnOverride = item;
+		b.weaponCountOverride = weaponCount;
+		b.terrainDamageOverride = groundDamage;
+		b.deathTerrainModeOverride = deathTerrainMode;
+		b.comboMoveOverride = combine;
+	}
+
 	public static final PRESET_TEAMS:Array<{ cheer:String, name:String, members:Array<String> }> = [
 		{ cheer: "ももぞの", name: "ねっけつ", members: ["くにお", "すがた", "ななせ", "たかみね", "もりもと", "いちじょう"] },
 		{ cheer: "まみ", name: "はなぞの", members: ["りき", "さおとめ", "よしの", "しみず", "まえだ", "わしお"] },
